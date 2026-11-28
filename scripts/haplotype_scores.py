@@ -791,7 +791,7 @@ def harvest_rows(stream, spacer_hint=None):
 # scoring status
 
 
-def scores_are_defined(budget):
+def scores_are_defined(budget, obs=None):
     """Whether this run's shape lets the pipeline compute ANY score -- the ``do_scores``
     flag, reconstructed from the run's own PAM.
 
@@ -810,7 +810,49 @@ def scores_are_defined(budget):
     frames beside them correctly said it was never computed, from the identical -1.
     """
     pam = str(budget.get("pam") or "").strip()
-    return len(pam) == 3 if pam else True      # unknown PAM: do not invent a verdict
+    if not pam:
+        # Cannot verify. "Not computed" claims strictly LESS than "the model declined
+        # this target", so an unverifiable run gets the weaker statement, not the
+        # stronger one -- the opposite choice asserted a judgement from ignorance.
+        return False
+    if len(pam) != 3:
+        return False
+    if obs is not None and obs.spacer:
+        # THE OTHER TWO CLAUSES, reconstructed from the row itself. The producer tests
+        # len_pam != 3 OR guide_len != 20 OR pam_at_beginning, and the first version of
+        # this function implemented only the first -- while its own docstring quoted all
+        # three. Every shipped PAM file happens to make the first clause coincide with
+        # do_scores, so only a user-written PAM file reaches this; the docs tell users
+        # to write one, and a 21 nt spacer is documented as routine.
+        spacer = obs.spacer.strip()
+        if len(spacer) - len(pam) != 20:
+            return False
+        if _pam_is_five_prime(spacer, pam):
+            return False
+    return True
+
+
+def _pam_is_five_prime(spacer, pam):
+    """True ONLY where the PAM is definitely at the START of Spacer+PAM.
+
+    The guide is written with an N at every PAM POSITION -- a real cell reads
+    ACTGAAATCTGTAAGCAGGCNNN -- so the side is told by which end carries the run of Ns,
+    not by matching the motif against bases. A first version of this compared the motif
+    to the end characters and so read every ordinary 3-prime guide as 5-prime, because
+    the motif N matches nothing in the literal string "NNN".
+
+    This is the same reading PostProcess/extract_flanks.py:562 pam_side_from_spacer and
+    scripts/check_alt_pam.py already do. Ambiguous (Ns at both ends, or neither) returns
+    False: an unrecognised shape is not evidence of a 5-prime PAM, and the weaker claim
+    is the right one when the stronger cannot be checked.
+    """
+    seq = (spacer or "").replace("-", "").upper()
+    want = len(pam)
+    if not seq or want <= 0 or want >= len(seq):
+        return False
+    lead = len(seq) - len(seq.lstrip("N"))
+    trail = len(seq) - len(seq.rstrip("N"))
+    return lead >= want and trail < want
 
 
 def classify(obs, budget, axis_named):
@@ -848,7 +890,10 @@ def classify(obs, budget, axis_named):
     cfd, cfd_refused = num(obs.cfd)
     cb, cb_refused = num(obs.crispr_bulge)
     # The CFD writer ALSO emits the -1 sentinel ("no score calculated, append -1" --
-    # new_simple_analysis.py), and CFD is the one column present on all three blocks. On
+    # new_simple_analysis.py), and CFD is on two of the three blocks -- highest_CFD and
+    # fewest_mm+b, measured off a real run; the CRISPR-Bulge block carries only its own
+    # score. (An earlier comment here said "all three", a claim the producer contradicts
+    # and the fourth of its kind found in this file.) On
     # the two blocks with no CB column a refused CFD left cfd=None, cb=None and typed the
     # row "needs-realignment", which says the frame could not hold it; the truth is the
     # scorer reached it and declined. Same conflation, on the commoner axis.
@@ -864,7 +909,7 @@ def classify(obs, budget, axis_named):
         if declined:
             return cfd, cb, ST_SCORED_REFUSED % "+".join(declined), cb_refused
         return cfd, cb, ST_SCORED, cb_refused
-    if (cfd_refused or cb_refused) and not scores_are_defined(budget):
+    if (cfd_refused or cb_refused) and not scores_are_defined(budget, obs):
         # The -1 is the "not calculated" one, on EITHER axis, so this is checked before
         # the refusal branch below and without asking which axis carried it.
         return (None, None,
@@ -1029,6 +1074,13 @@ def file_header(source_path, source_kind, budget, threshold, recall, cap, strict
         "#   computed on the full stream before any cap (cap=%s). A cap may hide a" % (
             cap if cap else "none"),
         "#   sequence; it never hides a number.",
+        "#",
+        "# ONE SOURCE IS NARROWER THAN THIS FILE READS. The preferred",
+        "#   *_observed_haplotypes_raw sidecar is filtered on the highest_CFD and",
+        "#   highest_CRISPR_BULGE origins only (make_oh_sidecar._keep), while this file",
+        "#   harvests all three alignment blocks. A haplotype that is ALT only on",
+        "#   fewest_mm+b is not in it -- measured at 1,451 of 1,610,644 rows (0.09%) on",
+        "#   an NRR run. scope_reason on every row says which source was used.",
         "#",
         "# PRECONDITIONS. Per-haplotype enumeration is gated on a Tier-1 dict-less genotype",
         "#   store and is ABSENT ENTIRELY in population-level fast mode. An empty file from",
@@ -1305,6 +1357,15 @@ def build(results_dir, out_path, cap=0, strict=False,
         say("haplotype-scores: no --targets given, so row_reported_alignment_found "
             "is 'unknown' on every row (never 'yes')")
     say("haplotype-scores: source %s (%s)" % (source_kind, os.path.basename(source_path)))
+    if source_kind == "observed_haplotypes_raw":
+        say("haplotype-scores: NOTE this source is filtered on TWO of the three "
+            "alignment axes -- make_oh_sidecar._keep ORs the highest_CFD and "
+            "highest_CRISPR_BULGE origins and does not look at fewest_mm+b -- while "
+            "this file reads all three. A haplotype that is ALT only on fewest_mm+b is "
+            "therefore NOT in this companion (measured: 1,451 of 1,610,644 rows, 0.09%, "
+            "on an NRR run). For an enumeration over all three axes, point --results at "
+            "a run whose *_all_results_with_alternative_alignments table is present and "
+            "remove the sidecar.")
     say("haplotype-scores: budget %s from the run's .Params.txt" % budget_text(budget))
     if budget.get("_note"):
         say("haplotype-scores: NOTE %s" % budget["_note"])
@@ -1484,11 +1545,22 @@ def build(results_dir, out_path, cap=0, strict=False,
                          for m in sorted(guide_mismatch)[:3])))
 
     if wanted is not None:
+        # ROUTED BY THE CURATED ROW, NOT BY THE SOURCE. ref_only_anchors is only
+        # populated where the source happens to carry a REF row for that key, which the
+        # preferred sidecar mostly does not: it keeps only rows that are ALT on an axis.
+        # So on the DEFAULT source the four buckets below could not fire at all, and
+        # every REF-origin curated site -- 115 of 187 on the delivering run -- printed
+        # as "produced NO rows", "absent from this file", "not enumerated here", while
+        # the header tells the reader absent means not enumerated. The curated table
+        # already says these sites are REF; that is the fact to route on.
         ref_coarse = set(coarse_key(k) for k in ref_only_anchors)
-        ref_all = set(k for k in (wanted - seen_anchors)
-                      if k in ref_only_anchors
-                      or (coarse_key(k) in ref_coarse
-                          and coarse_key(k) in mismatched_coarse_all))
+        ref_all = set(
+            k for k in (wanted - seen_anchors)
+            if k in ref_only_anchors
+            or (coarse_key(k) in ref_coarse and coarse_key(k) in mismatched_coarse_all)
+            # the curated row itself declares this site REF-origin, or declares nothing
+            or (lambda r: r is not None and r is not _AMBIGUOUS
+                and (r.origin == "ref" or not r.origin_known))(reported.get(k)))
         # A curated row that says ALT while the source holds only REF rows is NOT "no
         # variant haplotype here". The user's own table says there is one; this source
         # does not have it. Calling that a clean is the worst answer available.

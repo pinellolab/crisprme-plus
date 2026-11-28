@@ -176,7 +176,9 @@ class HaplotypeScoresFixture(HaplotypeScoresMixin, unittest.TestCase):
         (_n, _s, unreconciled), text, msgs = self._run(rows, targets=tgt)
         self.assertEqual(unreconciled, ["chr1:100:+:%s" % SPACER],
                          "the site must be reported as unreconciled")
-        self.assertIn("row_reported_alignment_found", text)
+        self.assertIn("row_reported_alignment_found", text.splitlines()[
+            next(i for i, l in enumerate(text.splitlines())
+                 if l.startswith("site_key"))])
         body = [l for l in text.splitlines() if l and not l.startswith("#")]
         head, data = body[0].split("\t"), [l.split("\t") for l in body[1:]]
         i = head.index("row_reported_alignment_found")
@@ -483,7 +485,8 @@ class TestSiteIdentityAcrossDivergentBlocks(HaplotypeScoresMixin, unittest.TestC
         tgt = self._targets([("chr1", "100", "chr1;100;A;C (rs1)", "ALT")])
         (_n, _s, unreconciled), text, _msgs = self._run(rows, targets=tgt)
         self.assertEqual(unreconciled, [], text)
-        self.assertIn("\tyes", text)
+        self.assertEqual(set(r["row_reported_alignment_found"]
+                             for r in self._parse(text)), {"yes"})
 
 
 class TestTargetsKeyIsPerGuide(HaplotypeScoresMixin, unittest.TestCase):
@@ -534,7 +537,14 @@ class TestTargetsKeyIsPerGuide(HaplotypeScoresMixin, unittest.TestCase):
             ("chr1", "100", "chr1;100;A;T (rs9)", "ALT"),
         ])
         (_n, _s, unreconciled), text, _msgs = self._run(rows, targets=tgt)
-        self.assertIn("unknown(ambiguous-in-targets)", text)
+        # ASSERTED ON THE BODY. The header legend is generated from VERDICTS and so
+        # names every possible value, which made this assertIn pass even when every
+        # data row said n/a -- the flagship failure (an unknown wearing the clothes of
+        # a measured fact) in the one test named for it. The header improvement made
+        # every whole-text assertion in this file vacuous; they were all audited.
+        self.assertEqual(set(r["row_reported_alignment_found"]
+                             for r in self._parse(text)),
+                         {"unknown(ambiguous-in-targets)"})
         self.assertEqual(unreconciled, [],
                          "an ambiguous locus is not a reconciliation FAILURE")
 
@@ -722,7 +732,8 @@ class TestACapNeverDiscardsTheScoredAxis(HaplotypeScoresMixin, unittest.TestCase
 
 class TestARefusedCfdIsNotCalledUnalignable(HaplotypeScoresMixin, unittest.TestCase):
     """new_simple_analysis.py writes -1.000 into the CFD column when it computes no
-    score. CFD is the one column on all three blocks, so on the two with no CB column a
+    score. CFD is on two of the three blocks (highest_CFD and fewest_mm+b, measured off
+    a real run), so on a block with no CB column a
     refused CFD left both None and typed the row 'needs-realignment' -- saying the frame
     could not hold it when the scorer reached it and declined."""
 
@@ -1128,7 +1139,9 @@ class TestABudgetLabelIsNotAGate(HaplotypeScoresMixin, unittest.TestCase):
             fh.write(PARAMS.replace("Max_total_edits\t8\n", ""))
         _res, text, _msgs = self._run([_row("chr1", 100, HAP_ONE, 0.4, 0.9,
                                             "chr1_100_A_C")])
-        self.assertIn("?total", text, "the header must SHOW the gap, not hide it")
+        self.assertIn("?total",
+                      "\n".join(l for l in text.splitlines() if l.startswith("#")),
+                      "the header must SHOW the gap, not hide it")
         self.assertTrue(self._parse(text))
 
     def test_a_missing_scorer_still_writes(self):
@@ -1840,6 +1853,112 @@ class TestAnUnreadableCuratedRowIsCounted(HaplotypeScoresMixin, unittest.TestCas
                  targets=path)
         self.assertTrue([m for m in msgs if "too short to read" in m],
                         "the shortlist shrank silently: %s" % msgs)
+
+
+class TestAllThreeDoScoresClausesAreReconstructed(HaplotypeScoresMixin,
+                                                  unittest.TestCase):
+    """The producer's rule is `len_pam != 3 or guide_len != 20 or pam_at_beginning`
+    (new_simple_analysis.py:3083). The first version of scores_are_defined implemented
+    only the first clause while its own docstring quoted all three. Every shipped PAM
+    file happens to make the first coincide with do_scores, so this is reachable only
+    with a user-written PAM file -- which the docs tell users to write, and a 21 nt
+    spacer is documented as routine."""
+
+    def _params(self, pam):
+        with io.open(os.path.join(self.dir, ".Params.txt"), "w",
+                     encoding="utf-8") as fh:
+            fh.write(PARAMS.replace("Pam\tNRR", "Pam\t%s" % pam))
+
+    def _statuses(self, spacer, pam):
+        self._params(pam)
+        r = _row("chr1", 100, HAP_ONE, -1.0, -1.0, "chr1_100_A_C")
+        r[0] = spacer
+        _res, text, _msgs = self._run([r])
+        return set(x["score_status"] for x in self._parse(text))
+
+    def test_a_three_nt_pam_with_a_21_nt_guide_is_not_a_refusal(self):
+        """clause two: guide_len != 20."""
+        st = self._statuses("A" * 21 + "NNN", "NGG")
+        self.assertFalse([x for x in st if "model-refused" in x], st)
+        self.assertTrue(all("scores-not-defined" in x for x in st), st)
+
+    def test_a_five_prime_three_nt_pam_is_not_a_refusal(self):
+        """clause three: pam_at_beginning. The guide carries an N at every PAM
+        POSITION, so a LEADING run of Ns is a 5-prime PAM."""
+        st = self._statuses("NNN" + "A" * 20, "TTN")
+        self.assertFalse([x for x in st if "model-refused" in x], st)
+
+    def test_the_ordinary_shape_still_reports_a_real_refusal(self):
+        st = self._statuses("A" * 20 + "NNN", "NGG")
+        self.assertTrue([x for x in st if "model-refused" in x], st)
+
+    def test_an_unverifiable_run_claims_the_weaker_thing(self):
+        """No PAM recorded: "not computed" claims strictly less than "the model
+        declined this target", so that is what an unverifiable run gets."""
+        with io.open(os.path.join(self.dir, ".Params.txt"), "w",
+                     encoding="utf-8") as fh:
+            fh.write(PARAMS.replace("Pam\tNRR\n", ""))
+        r = _row("chr1", 100, HAP_ONE, -1.0, -1.0, "chr1_100_A_C")
+        _res, text, _msgs = self._run([r])
+        st = set(x["score_status"] for x in self._parse(text))
+        self.assertFalse([x for x in st if "model-refused" in x], st)
+
+    def test_the_real_guide_shape_reads_as_three_prime(self):
+        """A real Spacer+PAM cell is ACTGAAATCTGTAAGCAGGCNNN -- literal Ns at the PAM
+        positions. A first version matched the motif against those characters and so
+        read every ordinary 3-prime guide as 5-prime."""
+        self.assertFalse(hs._pam_is_five_prime("ACTGAAATCTGTAAGCAGGCNNN", "NRG"))
+        self.assertTrue(hs._pam_is_five_prime("NNNNACTGAAATCTGTAAGCAGGC", "TTTV"))
+        self.assertFalse(hs._pam_is_five_prime("ACTGAAATCTGTAAGCAGGC", "NGG"),
+                         "neither end is N: not evidence of a 5-prime PAM")
+
+
+class TestACuratedRefSiteIsNotCalledAGap(HaplotypeScoresMixin, unittest.TestCase):
+    """ref_only_anchors is only populated where the SOURCE carries a REF row, which the
+    preferred sidecar mostly does not -- it keeps only rows ALT on an axis. So on the
+    default source the REF buckets could not fire, and every REF-origin curated site
+    (115 of 187 on the delivering run) printed as 'produced NO rows', 'absent from this
+    file', 'not enumerated here'."""
+
+    def test_a_curated_ref_site_absent_from_the_source_is_not_a_gap(self):
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C")]
+        tgt = self._targets([("chr1", "100", "chr1;100;A;C (rs1)", "ALT"),
+                             ("chr9", "777", "chr9;777;G;T (rs7)", "REF")])
+        _res, _text, msgs = self._run(rows, targets=tgt)
+        gap = [m for m in msgs if "NO rows" in m]
+        self.assertFalse([m for m in gap if "chr9:777" in m],
+                         "a curated REF site was called 'not enumerated': %s" % gap)
+
+    def test_a_curated_alt_site_absent_from_the_source_is_still_a_gap(self):
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C")]
+        tgt = self._targets([("chr1", "100", "chr1;100;A;C (rs1)", "ALT"),
+                             ("chr9", "777", "chr9;777;G;T (rs7)", "ALT")])
+        _res, _text, msgs = self._run(rows, targets=tgt)
+        gap = [m for m in msgs if "NO rows" in m]
+        self.assertTrue(gap and "chr9:777" in gap[0], msgs)
+
+
+class TestTheGapSuppressionIsActuallyExercised(HaplotypeScoresMixin,
+                                               unittest.TestCase):
+    """The class written to pin round 4's matched_coarse subtraction never engaged it:
+    the suppression could be deleted and the suite stayed green while a curated gap was
+    silently swallowed."""
+
+    OTHER = "TTTTGGGGCCCCAAAATTTTNNN"
+    THIRD = "CCCCAAAATTTTGGGGCCCCNNN"
+
+    def test_a_third_curated_guide_that_produced_nothing_is_still_named(self):
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C"),
+                _row("chr1", 100, HAP_TWO, 0.5, 0.004, "chr1_100_A_C")]
+        rows[1][0] = self.OTHER              # a source guide matching no curated key
+        tgt = self._targets([
+            ("chr1", "100", "chr1;100;A;C (rs1)", "ALT", SPACER),    # matches exactly
+            ("chr1", "100", "chr1;100;A;T (rs9)", "ALT", self.THIRD),  # produced nothing
+        ])
+        _res, _text, msgs = self._run(rows, targets=tgt)
+        gap = [m for m in msgs if "NO rows" in m]
+        self.assertTrue(gap, "the curated guide that produced nothing was swallowed")
+        self.assertIn(self.THIRD, gap[0])
 
 
 if __name__ == "__main__":
