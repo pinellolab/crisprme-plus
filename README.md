@@ -3160,8 +3160,12 @@ carrier count — an order that **reads no score**, so the cap can drop a higher
 haplotype before a lower-scoring one. Every other per-site product has the same shape for
 the same reason: `integrated_results` keeps one representative per axis, the
 observed-haplotypes companion keys on the variant set, `extract-flanks` on carrier count.
-None of them attaches a score to a haplotype, so "give me every ALT above a threshold"
-could not be asked.
+The observed-haplotypes companion comes closest — it carries **both** scores per
+haplotype — but it is **gated to sites with two or more distinct haplotypes**, so a site
+with a single observed ALT haplotype gets no row there at all, and it carries no
+never-blank status, no per-site roll-up computed before a cap, and no reconciliation
+against the site's own reported alignment. "Give me every ALT above a threshold, with a
+reason wherever there is no number" could not be asked of any of them.
 
 `scripts/haplotype_scores.py` writes that file — one row per **site × haplotype ×
 alignment frame**, each with its score and a never-blank `score_status`:

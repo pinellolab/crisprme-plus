@@ -705,12 +705,24 @@ class TestACapNeverDiscardsTheScoredAxis(HaplotypeScoresMixin, unittest.TestCase
                          "the cap kept the CFD row and dropped the scored one")
         self.assertEqual(body[0]["above_threshold"], "yes")
 
-    def test_the_file_never_claims_more_above_threshold_than_it_shows(self):
-        rows = [_row("chr1", 100, HAP_ONE, 0.6, 0.004, "chr1_100_A_C")]
+    def test_the_counter_is_the_true_total_even_under_a_cap(self):
+        """COUNT BEFORE CAP, asserted the right way round.
+
+        This asserted n_above_threshold == the number of yes rows SHOWN, which is the
+        opposite of the file's stated contract: the counters come from the full stream,
+        so a cap must leave the counter HIGHER than what is visible. As written it would
+        have passed only while the cap hid nothing, and it pinned "a cap may hide a
+        number" as correct.
+        """
+        rows = [_row("chr1", 100, HAP_ONE, 0.6, 0.9, "chr1_100_A_C"),
+                _row("chr1", 100, HAP_TWO, 0.5, 0.8, "chr1_100_A_G")]
         _res, text, _msgs = self._run(rows, cap=1)
         body = self._parse(text)
-        shown = len([r for r in body if r["above_threshold"] == "yes"])
-        self.assertEqual(int(body[0]["n_above_threshold"]), shown)
+        shown = len(set(r["variant_set"] for r in body
+                        if r["above_threshold"] == "yes"))
+        total = int(body[0]["n_above_threshold"])
+        self.assertEqual(total, 2, "the counter must be the TRUE total, not the shown")
+        self.assertGreater(total, shown, "the cap hid a haplotype and the counter knew")
 
     def test_rank_says_which_score_it_used(self):
         rows = [_row("chr1", 100, HAP_ONE, 0.6, 0.004, "chr1_100_A_C")]
@@ -1913,21 +1925,49 @@ class TestAllThreeDoScoresClausesAreReconstructed(HaplotypeScoresMixin,
                          "neither end is N: not evidence of a 5-prime PAM")
 
 
-class TestACuratedRefSiteIsNotCalledAGap(HaplotypeScoresMixin, unittest.TestCase):
-    """ref_only_anchors is only populated where the SOURCE carries a REF row, which the
-    preferred sidecar mostly does not -- it keeps only rows ALT on an axis. So on the
-    default source the REF buckets could not fire, and every REF-origin curated site
-    (115 of 187 on the delivering run) printed as 'produced NO rows', 'absent from this
-    file', 'not enumerated here'."""
+class TestACuratedRefSiteAbsentFromTheSourceIsStillACountedGap(HaplotypeScoresMixin,
+                                                                unittest.TestCase):
+    """The curated origin EXPLAINS an absence; it does not create a presence.
 
-    def test_a_curated_ref_site_absent_from_the_source_is_not_a_gap(self):
+    This class previously asserted the opposite -- that a curated REF site absent from
+    the source must NOT be named as a gap -- which is how the round-5 fix came to
+    announce "PRESENT in <source> ... carry only reference rows" about a file that does
+    not contain the site, and positively declare "no variant haplotype here". A curated
+    row is REF-origin because the site's TOP-CFD alignment is reference; the same locus
+    can still carry a lower-scoring ALT haplotype this source never held. The fourth
+    test of mine to pin the wrong contract.
+    """
+
+    def test_it_is_still_counted_and_named(self):
         rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C")]
         tgt = self._targets([("chr1", "100", "chr1;100;A;C (rs1)", "ALT"),
                              ("chr9", "777", "chr9;777;G;T (rs7)", "REF")])
         _res, _text, msgs = self._run(rows, targets=tgt)
         gap = [m for m in msgs if "NO rows" in m]
-        self.assertFalse([m for m in gap if "chr9:777" in m],
-                         "a curated REF site was called 'not enumerated': %s" % gap)
+        self.assertTrue(gap and "chr9:777" in gap[0],
+                        "a site the source does not hold went unnamed: %s" % msgs)
+
+    def test_the_curated_origin_is_offered_as_the_explanation(self):
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C")]
+        tgt = self._targets([("chr1", "100", "chr1;100;A;C (rs1)", "ALT"),
+                             ("chr9", "777", "chr9;777;G;T (rs7)", "REF")])
+        _res, _text, msgs = self._run(rows, targets=tgt)
+        note = [m for m in msgs if "REF-origin in the curated" in m]
+        self.assertTrue(note, msgs)
+        self.assertIn("did not enumerate", note[0])
+
+    def test_it_is_never_called_present(self):
+        """The false clean. Nothing may say the source holds a site it does not."""
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C")]
+        tgt = self._targets([("chr5", "500", "chr5;500;G;T (rs5)", "REF")])
+        _res, _text, msgs = self._run(rows, targets=tgt)
+        self.assertFalse([m for m in msgs if "PRESENT in" in m],
+                         "claimed presence in a file without the site: %s" % msgs)
+        # The positive CLAIM, not the phrase: the explanatory line below deliberately
+        # quotes it in order to say this is NOT that.
+        self.assertFalse([m for m in msgs
+                          if "That is 'no variant haplotype here'" in m],
+                         "positively declared a clean: %s" % msgs)
 
     def test_a_curated_alt_site_absent_from_the_source_is_still_a_gap(self):
         rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C")]
@@ -1959,6 +1999,45 @@ class TestTheGapSuppressionIsActuallyExercised(HaplotypeScoresMixin,
         gap = [m for m in msgs if "NO rows" in m]
         self.assertTrue(gap, "the curated guide that produced nothing was swallowed")
         self.assertIn(self.THIRD, gap[0])
+
+
+class TestAMeasuredZeroIsNotAnUnmeasuredOne(HaplotypeScoresMixin, unittest.TestCase):
+    """probe_source already refuses a source with no data rows, so an empty companion
+    past that point means the source WAS read and held no variant haplotype. That is a
+    fact; "never enumerated" is not. A bare empty file reads as the second, and the
+    shipped gate rightly fails it."""
+
+    def _all_ref(self):
+        return [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C", origin="ref")]
+
+    def test_it_says_so_on_stderr(self):
+        _res, _text, msgs = self._run(self._all_ref())
+        self.assertTrue([m for m in msgs if "nothing to score" in m], msgs)
+
+    def test_the_file_carries_the_marker(self):
+        _res, text, _msgs = self._run(self._all_ref())
+        self.assertIn("ZERO ALT HAPLOTYPES, MEASURED", text)
+
+    def test_the_shipped_gate_accepts_it(self):
+        import check_haplotype_scores as chk
+        self._write_source(self._all_ref())
+        out = os.path.join(self.dir, "zero.tsv")
+        hs.build(self.dir, out, log=lambda m: None)
+        self.assertEqual([v.name for v in chk.check(out)], [],
+                         "a measured zero failed the gate shipped beside it")
+
+    def test_the_gate_still_fails_an_unexplained_empty_file(self):
+        import check_haplotype_scores as chk
+        path = os.path.join(self.dir, "bare.tsv")
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write("# a companion with no explanation for being empty\n")
+            fh.write("site_key\tchrom\n")
+        self.assertIn("no-rows", [v.name for v in chk.check(path)])
+
+    def test_a_populated_run_carries_no_marker(self):
+        _res, text, _msgs = self._run(
+            [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C")])
+        self.assertNotIn("ZERO ALT HAPLOTYPES", text)
 
 
 if __name__ == "__main__":

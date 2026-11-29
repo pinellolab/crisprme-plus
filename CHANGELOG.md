@@ -20,7 +20,10 @@ and the `release-crisprme` skill.
   `score_status`. Answers "give me every ALT above a threshold, not one
   representative per site": each of the existing per-site products collapses the
   observed haplotypes by a different key (score per axis, variant set, carrier
-  count), so none of them attaches a score to a haplotype. Written as a companion
+  count); the observed-haplotypes companion does carry both scores per haplotype
+  but only at sites with two or more distinct haplotypes, and none of them
+  carries a never-blank status, a roll-up computed before a cap, or a
+  reconciliation against the site's own reported alignment. Written as a companion
   file rather than extra columns because both scorers address the results row by
   negative index, so a trailing column silently corrupts every variant row's score.
   Carriers are reported with their zygosity, population and superpopulation and are

@@ -9,12 +9,13 @@ twice wrong about the real schema, and a fixture that is not the real shape is n
 coverage. The strongest evidence available at any point came from running on a real run
 and checking the output: that is what this does, mechanically, on any results folder.
 
-It reads a companion TSV (and optionally the run it came from) and checks ONLY the things
-the file promises about itself. It computes no biology and makes no judgement about
+It reads a companion TSV and checks ONLY the things the file promises about itself. The
+operating point is taken from the file's own header; --threshold supplies it for a file
+whose header does not state one, and a check that cannot run says so rather than passing. It computes no biology and makes no judgement about
 whether a score is right -- it asserts that the file cannot be MISREAD.
 
     python3 scripts/check_haplotype_scores.py --tsv <companion>.tsv
-    python3 scripts/check_haplotype_scores.py --results Results/<job> --tsv out.tsv
+    python3 scripts/check_haplotype_scores.py --tsv <companion>.tsv --threshold 1.9e-4
 
 Exit 0 when every invariant holds, 1 otherwise, with each violation named and counted and
 a sample of offending rows. Intended for the release checklist and for anyone who wants to
@@ -79,8 +80,15 @@ def check(path, threshold=None):
         mark("no-header", "the file has no column header").hit({})
         return list(v.values())
     if not body:
-        mark("no-rows", "the file has a header and no rows: that is 'never enumerated' "
-                        "wearing the clothes of 'nothing found'").hit({})
+        # A MEASURED zero is fine; an unexplained one is not. haplotype_scores writes a
+        # marker when it read the source and found no variant haplotype at all, which is
+        # a fact. Without that marker an empty file is "never enumerated" wearing the
+        # clothes of "nothing found", and those must not look alike.
+        if any("ZERO ALT HAPLOTYPES, MEASURED" in c for c in comments):
+            return list(v.values())
+        mark("no-rows", "the file has a header and no rows, and does not say the source "
+                        "was read and held none: that is 'never enumerated' wearing the "
+                        "clothes of 'nothing found'").hit({})
         return list(v.values())
 
     # The threshold the file itself declares, so this script needs no module import.

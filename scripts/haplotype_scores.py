@@ -909,6 +909,9 @@ def classify(obs, budget, axis_named):
         if declined:
             return cfd, cb, ST_SCORED_REFUSED % "+".join(declined), cb_refused
         return cfd, cb, ST_SCORED, cb_refused
+    # A run with no CRISPR-Bulge environment writes -1 into every CB cell for the same
+    # reason a non-scorable PAM does: nothing ran. The budget's Scorer label is the only
+    # evidence available here, so where it names no scorer the weaker claim is made.
     if (cfd_refused or cb_refused) and not scores_are_defined(budget, obs):
         # The -1 is the "not calculated" one, on EITHER axis, so this is checked before
         # the refusal branch below and without asking which axis carried it.
@@ -1019,9 +1022,19 @@ class Site(object):
 # the header -- preconditions travel WITH the data
 
 
-def file_header(source_path, source_kind, budget, threshold, recall, cap, strict):
+ZERO_MARKER = ("# ZERO ALT HAPLOTYPES, MEASURED. The source was read and holds no "
+               "variant haplotype at all")
+
+
+def file_header(source_path, source_kind, budget, threshold, recall, cap, strict,
+                measured_zero=False):
     lines = [
         "# CRISPRme+ per-haplotype scores. One row per SITE x HAPLOTYPE x FRAME.",
+    ] + ([ZERO_MARKER + " -- every row of it is reference. This file is",
+          "#   empty because there was nothing to score, NOT because nothing scored "
+          "above",
+          "#   the threshold. Those are different facts and a bare empty file reads as",
+          "#   the second."] if measured_zero else []) + [
         "#",
         "# WHAT THIS IS. Every other per-site product collapses the observed haplotypes to",
         "# one representative, each by a different key (score per axis; variant set; carrier",
@@ -1109,8 +1122,9 @@ def file_header(source_path, source_kind, budget, threshold, recall, cap, strict
         "# --targets NAMES SITES THIS FILE MAY NOT HOLD. The curated Position is the",
         "#   merged representative's start; this source is written pre-merge, so some",
         "#   sites sit a few bp away and some were never enumerated. Sites that produced",
-        "#   no rows are COUNTED AND NAMED on stderr, never fuzzy-matched -- a window",
-        "#   would merge distinct sites. Absent here is 'not enumerated', not 'clean'.",
+        "#   no rows are COUNTED on stderr, with the first five NAMED and the count of",
+        "#   the rest given; they are never fuzzy-matched, since a window would merge",
+        "#   distinct sites. Absent here is 'not enumerated', not 'clean'.",
         "#",
         "# row_reported_alignment_found=no means the site's OWN reported alignment is on",
         "#   none of the haplotypes written: the list is what we could reconstruct, not",
@@ -1553,13 +1567,29 @@ def build(results_dir, out_path, cap=0, strict=False,
         # as "produced NO rows", "absent from this file", "not enumerated here", while
         # the header tells the reader absent means not enumerated. The curated table
         # already says these sites are REF; that is the fact to route on.
+        # THE CURATED ORIGIN EXPLAINS AN ABSENCE; IT DOES NOT CREATE A PRESENCE.
+        #
+        # Routing a key into this bucket on reported[k].origin alone -- with no evidence
+        # the SOURCE holds anything there -- announced "PRESENT in <source> ... carry
+        # only reference rows" about a file that does not contain the site, and
+        # positively declared "no variant haplotype here". A curated row is REF-origin
+        # because the site's TOP-CFD alignment is reference; the same locus can still
+        # carry a lower-scoring ALT haplotype this source never held, so that is a FALSE
+        # CLEAN -- printed about the majority of a real shortlist, since the preferred
+        # sidecar keeps only ALT rows and so holds few REF-origin sites at all.
+        #
+        # Evidence of presence is ref_only_anchors and nothing else. A curated REF site
+        # the source does not hold stays in `missing`, where it is counted and named --
+        # with its curated origin added, so the reader is told why it may legitimately
+        # have no ALT haplotype WITHOUT being told the source examined it.
         ref_coarse = set(coarse_key(k) for k in ref_only_anchors)
         ref_all = set(
             k for k in (wanted - seen_anchors)
             if k in ref_only_anchors
-            or (coarse_key(k) in ref_coarse and coarse_key(k) in mismatched_coarse_all)
-            # the curated row itself declares this site REF-origin, or declares nothing
-            or (lambda r: r is not None and r is not _AMBIGUOUS
+            or (coarse_key(k) in ref_coarse and coarse_key(k) in mismatched_coarse_all))
+        curated_ref = set(
+            k for k in (wanted - seen_anchors - ref_all)
+            if (lambda r: r is not None and r is not _AMBIGUOUS
                 and (r.origin == "ref" or not r.origin_known))(reported.get(k)))
         # A curated row that says ALT while the source holds only REF rows is NOT "no
         # variant haplotype here". The user's own table says there is one; this source
@@ -1657,10 +1687,21 @@ def build(results_dir, out_path, cap=0, strict=False,
                 "here'. The curated Position is the merged representative's start while "
                 "this source is written pre-merge, so some sites sit a few bp away, and "
                 "they are NOT fuzzy-matched because a window would merge distinct sites. "
-                "First missing: %s"
+                "First missing: %s%s"
                 % (len(missing), len(wanted), os.path.basename(source_path),
                    ", ".join("%s:%s%s" % (m[0], m[1], (" guide %s" % m[2]) if m[2] else "")
-                             for m in missing[:5])))
+                             for m in missing[:5]),
+                   ("" if len(missing) <= 5 else
+                    " (and %d more -- the full list is every key not named above)"
+                    % (len(missing) - 5))))
+            _cref = sorted(k for k in missing if k in curated_ref)
+            if _cref:
+                say("haplotype-scores:   of those, %d are REF-origin in the curated "
+                    "table, so an ALT haplotype may never have existed there -- but "
+                    "this source did not enumerate them either, which is a different "
+                    "statement from 'no variant haplotype here'. %s"
+                    % (len(_cref),
+                       ", ".join("%s:%s" % (m[0], m[1]) for m in _cref[:5])))
 
     # A mis-keyed comparison looks exactly like a catastrophic finding. Before reporting
     # per-site failures, ask whether the reported alignments resemble the haplotype
@@ -1689,11 +1730,25 @@ def build(results_dir, out_path, cap=0, strict=False,
             % (len(matched), len(checked), len(checked) - len(matched),
                os.path.basename(targets) if targets else "the curated table"))
 
+    if not sites:
+        # A MEASURED ZERO, SAID OUT LOUD. probe_source already refused if the source had
+        # no data rows, so reaching here means the source WAS read and held no variant
+        # haplotype -- every row reference, or none inside --targets. That is a fact,
+        # unlike "never enumerated", and the two must not render alike: a bare empty
+        # file reads as the second. The marker below is what the shipped gate reads to
+        # tell them apart, so an empty companion can be trusted instead of merely
+        # looking clean.
+        say("haplotype-scores: the source holds NO variant haplotype%s -- every row it "
+            "carries is reference. This file is empty because there was nothing to "
+            "score, NOT because nothing scored above the threshold."
+            % (" within the %d site(s) --targets names" % len(wanted)
+               if wanted is not None else ""))
+
     n_rows = 0
     unreconciled = []
     with io.open(out_path, "w", encoding="utf-8", newline="") as out:
         out.write(file_header(source_path, source_kind, budget, threshold, recall,
-                              cap, strict))
+                              cap, strict, measured_zero=not sites))
         # THE WRITER MATCHES THE READER. With the default dialect a cell holding a
         # double quote came back out as ""a""b,c"" -- a file written as CSV while every
         # reader in this project, including this file's own, parses it as a TSV. A TSV
@@ -1856,9 +1911,11 @@ def main(argv=None):
                         "matching CRISPRme's --max-total-edits/-1 'off' convention). "
                         "Counts are always the true totals.")
     p.add_argument("--targets", default=None,
-                   help="the run's curated results table (Chromosome, Position, "
-                        "Aligned_protospacer+PAM), so each site's own reported alignment "
-                        "can be reconciled against the haplotypes written. Without it "
+                   help="the run's curated results table. It must carry Chromosome, "
+                        "Position and Variant; REF/ALT_origin and a guide column "
+                        "(Spacer+PAM/crRNA/Guide) are read when present and change what "
+                        "can be said. Reconciliation is on the VARIANT SET, never the "
+                        "alignment string. Without this flag "
                         "row_reported_alignment_found is 'unknown', never 'yes'.")
     p.add_argument("--strict", action="store_true",
                    help="exit non-zero if any site's reported alignment is on none of "
