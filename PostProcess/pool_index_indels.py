@@ -80,8 +80,16 @@ ncpus = None
 variant_index = None
 LOG_DIR = None
 NO_TARGETS = None
-# computed by main() and handed to the workers with the rest
+# computed by main(); the workers need them, so they are declared and seeded too
+build_pam = None
 build_pam_arg = None
+
+# THE AUTHORITATIVE SET: every module global index_indels and its callees read. A spawn
+# child imports this module without the parent's argv, so anything missing here is a
+# NameError in the worker. test_pool_spawn_safety recomputes it from the AST and fails
+# if the code drifts from this list.
+WORKER_GLOBALS = ("LOG_DIR", "NO_TARGETS", "bMax", "build_pam", "build_pam_arg",
+                  "indels_folder", "ref_name", "true_pam", "vcf_name")
 
 
 def _fake_genome_is_empty(fake_dir):
@@ -357,9 +365,11 @@ def main():
         # the initializer rebinds values the child already inherited -- inert. Under
         # spawn it is the only way the child learns them, since it imported this module
         # without ever seeing the parent's argv.
-        _cfg = {k: globals()[k] for k in (
-            "indels_folder", "pam_file", "true_pam", "ref_name", "vcf_name", "bMax",
-            "ncpus", "variant_index", "LOG_DIR", "NO_TARGETS", "build_pam_arg")}
+        # EVERY global index_indels and its callees read, derived from the CALL
+        # GRAPH rather than from memory. Seeding build_pam_arg but not build_pam left
+        # the workers raising NameError -- caught by the index-build benchmark in CI,
+        # which is the one gate that actually runs this path.
+        _cfg = {k: globals()[k] for k in WORKER_GLOBALS}
         with Pool(processes=int(ncpus), initializer=_init_worker,
                   initargs=(_cfg,)) as pool:
             statuses = pool.map(index_indels, chrs)

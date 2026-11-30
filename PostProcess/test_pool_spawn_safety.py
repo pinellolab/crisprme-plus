@@ -182,5 +182,99 @@ class TestTheAuditThatFoundTheSecondOne(unittest.TestCase):
                          "under spawn: %s" % offenders)
 
 
+def _globals_the_worker_reads(name, entry):
+    """Every module global ``entry`` and its callees read, from the call graph.
+
+    This is the check that would have caught the NameError: the seeded set was written
+    from memory and missed ``build_pam``, so every worker died on the index-build
+    benchmark -- the one CI gate that actually runs this path.
+    """
+    tree = _tree(name)
+    funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    module_assigns = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            module_assigns |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+    main = funcs.get("main")
+    if main:                       # names main() binds into globals() for the parent
+        for node in ast.walk(main):
+            if isinstance(node, ast.Assign):
+                module_assigns |= {t.id for t in node.targets
+                                   if isinstance(t, ast.Name)}
+    seen, need = set(), set()
+
+    def walk(fname):
+        if fname in seen or fname not in funcs:
+            return
+        seen.add(fname)
+        fn = funcs[fname]
+        local = {a.arg for a in fn.args.args}
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Assign):
+                local |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+            elif isinstance(node, ast.For) and isinstance(node.target, ast.Name):
+                local.add(node.target.id)
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                if node.id in module_assigns and node.id not in local:
+                    need.add(node.id)
+                if node.id in funcs:
+                    walk(node.id)
+
+    walk(entry)
+    return need
+
+
+class TestEveryGlobalTheWorkerReadsIsSeeded(unittest.TestCase):
+    """Under spawn a worker imports the module WITHOUT the parent's argv, so any global
+    it reads and the initializer does not set is a NameError at run time -- after the
+    expensive setup, in every worker at once. The first version of the fix seeded
+    build_pam_arg and not build_pam, and CI caught it on the index-build benchmark.
+
+    This recomputes the needed set from the call graph, so the list in the source
+    cannot drift from what the code actually reads.
+    """
+
+    ENTRIES = {"pool_index_indels.py": "index_indels",
+               "pool_search_indels.py": "search_indels"}
+
+    def _declared(self, name):
+        tree = _tree(name)
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id == "WORKER_GLOBALS":
+                        return set(ast.literal_eval(node.value))
+        return None
+
+    def test_each_script_declares_the_set(self):
+        for name in POOL_SCRIPTS:
+            self.assertIsNotNone(self._declared(name),
+                                 "%s has no WORKER_GLOBALS" % name)
+
+    def test_the_declared_set_covers_what_the_worker_reads(self):
+        for name, entry in self.ENTRIES.items():
+            need = _globals_the_worker_reads(name, entry)
+            declared = self._declared(name) or set()
+            missing = sorted(need - declared)
+            self.assertEqual(missing, [],
+                             "%s: the worker reads %s but the initializer does not "
+                             "seed them -- a NameError in every worker under spawn"
+                             % (name, missing))
+
+    def test_every_seeded_name_exists_at_module_level(self):
+        """A name seeded but never declared is a KeyError when the parent builds the
+        config -- a crash before any work starts."""
+        for name in POOL_SCRIPTS:
+            tree = _tree(name)
+            bound = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign):
+                    bound |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+            for n in (self._declared(name) or set()):
+                self.assertIn(n, bound, "%s seeds %r, which is never assigned"
+                              % (name, n))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -236,6 +236,15 @@ def _init_worker(cfg):
 
 # Declared so the module imports cleanly in a spawn child before _init_worker runs.
 log_indels_dir = None
+
+# THE AUTHORITATIVE SET: every module global search_indels and its callees read. A
+# spawn child imports this module without the parent's argv, so anything missing here
+# is a NameError in the worker. test_pool_spawn_safety recomputes it from the AST.
+WORKER_GLOBALS = ("CHROMVIEWPREFIX", "NO_TARGETS", "bDNA", "bMax", "bRNA",
+                  "current_working_directory", "guide_file", "guide_name",
+                  "index_library", "log_indels_dir", "max_edits", "mm", "pam_file",
+                  "pam_name", "prune_pam_flag", "ref_folder", "ref_name", "true_pam",
+                  "variant_index", "vcf_dir", "vcf_name")
 ref_folder = None
 ref_name = None
 vcf_dir = None
@@ -735,8 +744,8 @@ def main():
     os.chdir(output_folder)
     # with Pool(processes=t) as pool:
     # Seeded, not left to re-derive: inert under fork, required under spawn.
-    _cfg = _read_config(sys.argv)
-    _cfg["log_indels_dir"] = log_indels_dir
+    # Every module global search_indels and its callees read, from the call graph.
+    _cfg = {k: globals()[k] for k in WORKER_GLOBALS}
     with Pool(processes=threads, initializer=_init_worker, initargs=(_cfg,)) as pool:
         outcomes = pool.map(search_indels, chrs)
     if REFUSED in outcomes:
