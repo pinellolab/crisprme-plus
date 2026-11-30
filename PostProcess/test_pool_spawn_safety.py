@@ -360,5 +360,52 @@ class TestTheSeededValuesAreActuallyPopulated(unittest.TestCase):
             self.assertIn(n, cfg, "%s was declared but not seeded" % n)
 
 
+class TestAConstantIsNotConfiguration(unittest.TestCase):
+    """Sweeping a CONSTANT into the argv-derived config left a None placeholder at
+    module level, so the ``.no_targets`` record was written under the name ``None``.
+
+    test_indel_empty_chromosome asserts both pool scripts declare this record name
+    identically at module level -- a cross-script guard that caught it. This keeps the
+    distinction visible from inside the spawn-safety suite too, since the restructuring
+    that caused it lives here.
+    """
+
+    CONSTANTS = {"pool_index_indels.py": {"NO_TARGETS": ".no_targets"},
+                 "pool_search_indels.py": {"NO_TARGETS": ".no_targets",
+                                           "CHROMVIEWPREFIX": ".crisprme-test-view-"}}
+
+    def test_each_constant_keeps_its_value_at_module_level(self):
+        for name, wanted in self.CONSTANTS.items():
+            tree = _tree(name)
+            got = {}
+            for node in tree.body:
+                if not isinstance(node, ast.Assign):
+                    continue
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id in wanted:
+                        try:
+                            got[t.id] = ast.literal_eval(node.value)
+                        except ValueError:
+                            got[t.id] = "<not a literal>"
+            for const, value in wanted.items():
+                self.assertEqual(got.get(const), value,
+                                 "%s: %s is %r, not %r -- a constant swept into the "
+                                 "config leaves a placeholder here and the record is "
+                                 "written under the wrong name"
+                                 % (name, const, got.get(const), value))
+
+    def test_the_two_scripts_agree_on_the_shared_one(self):
+        vals = []
+        for name in POOL_SCRIPTS:
+            for node in _tree(name).body:
+                if isinstance(node, ast.Assign) and any(
+                        isinstance(t, ast.Name) and t.id == "NO_TARGETS"
+                        for t in node.targets):
+                    vals.append(ast.literal_eval(node.value))
+        self.assertEqual(len(set(vals)), 1,
+                         "the two scripts name the no-targets record differently: %s"
+                         % vals)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -53,7 +53,6 @@ def _read_config(argv):
         "LOG_DIR": os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(indels_folder))),
             "Dictionaries", f"log_indels_{vcf_name}"),
-        "NO_TARGETS": ".no_targets",
     }
 
 
@@ -79,7 +78,10 @@ bMax = None
 ncpus = None
 variant_index = None
 LOG_DIR = None
-NO_TARGETS = None
+# A CONSTANT, not configuration. Sweeping it into _read_config left a None
+# placeholder here, and test_indel_empty_chromosome asserts both pool scripts declare
+# this record name identically at module level -- a cross-script guard that caught it.
+NO_TARGETS = ".no_targets"
 # computed by main(); the workers need them, so they are declared and seeded too
 build_pam = None
 build_pam_arg = None
