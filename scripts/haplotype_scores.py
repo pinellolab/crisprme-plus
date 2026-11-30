@@ -60,6 +60,7 @@ from __future__ import print_function
 import argparse
 import collections
 import csv
+import glob
 import io
 import os
 import re
@@ -340,7 +341,62 @@ PANEL_1000G = re.compile(r"^(NA|HG)\d")
 PANEL_HGDP = re.compile(r"^HGDP\d")
 
 
-def carrier_breakdown(text, ancestry=None):
+ZYGOSITY_GLOB = "*carrier_zygosity.tsv"
+
+
+def read_zygosity(results_dir):
+    """``{(chrom, canonical variant set): {sample: copies}}`` from the run's own
+    carrier-zygosity companion, or ``{}``.
+
+    WHY THIS EXISTS. The per-haplotype results columns give BARE sample names, so this
+    file could only ever say "unknown" about zygosity -- a true answer, but an avoidable
+    one: the enumerator computes the copy count and the search now writes it out of band
+    (``<out>.carrier_zygosity.tsv``, keyed exactly as the phase companion). Reading it
+    turns every row of a PHASED run from "unknown" into the measurement.
+
+    ONLY PHASED RUNS HAVE ONE, and absence stays "unknown" rather than becoming "0".
+    An unphased individual's haplotypes are not resolved, so the companion has no row
+    for them -- and a missing row must never render as "no homozygous carriers".
+    """
+    try:
+        paths = sorted(glob.glob(os.path.join(results_dir, ZYGOSITY_GLOB)))
+    except OSError:
+        return {}
+    out = {}
+    for path in paths:
+        try:
+            with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
+                reader = csv.reader(fh, delimiter="\t", quoting=csv.QUOTE_NONE)
+                header = None
+                for row in reader:
+                    if not row or row[0].startswith("#"):
+                        continue
+                    if header is None:
+                        header = [c.strip() for c in row]
+                        continue
+                    rec = dict(zip(header, row))
+                    key = (rec.get("Chromosome", "").strip(),
+                           canonical_variants(rec.get("SNP", "")))
+                    if not key[1]:
+                        continue
+                    per = {}
+                    for tok in (rec.get("Carrier_copies") or "").split(","):
+                        tok = tok.strip()
+                        if not tok or tok.upper() == "NA" or ":" not in tok:
+                            continue
+                        sid, _, n = tok.rpartition(":")
+                        try:
+                            per[sid.strip()] = int(n)
+                        except ValueError:
+                            continue
+                    if per:
+                        out.setdefault(key, {}).update(per)
+        except (OSError, csv.Error):
+            continue      # a companion is ADDITIVE: it never costs the file
+    return out
+
+
+def carrier_breakdown(text, ancestry=None, copies=None):
     """``(n, homozygous, heterozygous, panels)`` from a ``SAMPLE:slot`` carrier string.
 
     WHY THIS IS A COLUMN AND NOT A NOTE. 1000G and HGDP lines are commercially available, so
@@ -371,6 +427,21 @@ def carrier_breakdown(text, ancestry=None):
         per[sample.strip()].add(slot.strip())
     if not per:
         return 0, "0", "0", "-", "unknown", "unknown"
+    if not any_slot and copies:
+        # THE RUN'S OWN COMPANION SAYS. A phased run writes each carrier's copy count to
+        # <out>.carrier_zygosity.tsv; only carriers IT names are counted, so a carrier
+        # absent from it (an unphased individual, whose haplotypes are not resolved)
+        # leaves the pair as a partial count rather than being called heterozygous by
+        # default. Stated as "N+" so a reader can see the count is a floor.
+        known = dict((sid, n) for sid, n in copies.items() if sid in per)
+        if known:
+            hom = sum(1 for n in known.values() if n >= 2)
+            het = sum(1 for n in known.values() if n == 1)
+            partial = len(known) < len(per)
+            fmt = (lambda v: "%d+" % v) if partial else (lambda v: str(v))
+            return (len(per), fmt(hom), fmt(het), _panel_text(per),
+                    _ancestry_text(per, ancestry, "population"),
+                    _ancestry_text(per, ancestry, "superpopulation"))
     if not any_slot:
         # THE SOURCE DOES NOT SAY. Only the SAMPLE:slot form (extract-flanks) records which
         # chromosome copy carries the haplotype; the per-haplotype results columns give bare
@@ -1111,10 +1182,14 @@ def file_header(source_path, source_kind, budget, threshold, recall, cap, strict
         "#   as orderable as a homozygous one -- allele-specific quantification handles it",
         "#   -- so zygosity is written beside each haplotype and never used to filter or",
         "#   to order. carriers_homozygous/heterozygous say 'unknown' when THE SOURCE DOES",
-        "#   NOT SAY: only the SAMPLE:slot form records which allele, and the search",
-        "#   sidecars write bare sample names (measured: 153,879 rows with real carriers",
-        "#   on an NRR run, 0 of them slot-encoded). 'unknown' is that fact; 0 would read",
-        "#   as 'none are homozygous'. For zygosity, use the extract-flanks output.",
+        "#   NOT SAY. Two sources can say. The SAMPLE:slot form (extract-flanks)",
+        "#   records which allele directly and wins where present. Otherwise a PHASED",
+        "#   run's own carrier-zygosity companion is read, and then these columns are",
+        "#   MEASURED. Only when neither exists -- an unphased run, whose haplotypes",
+        "#   cannot be resolved at all -- do they read 'unknown', which is that fact;",
+        "#   0 would read as 'none are homozygous'. A count ending in '+' is a FLOOR:",
+        "#   some carriers of this haplotype are not in the companion, so the real",
+        "#   number is at least that.",
         "#",
         "# RE-VERIFY ANY ROW: aligned_spacer_pam + aligned_protospacer_pam feed",
         "#   'crisprme.py targets-scoring' directly.",
@@ -1362,6 +1437,15 @@ def build(results_dir, out_path, cap=0, strict=False,
             "was unreadable or empty. Writing the whole run instead would silently give "
             "you the opposite of the shortlist you asked for. Refusing." % targets)
     ancestry = read_ancestry(results_dir)
+    zygosity = read_zygosity(results_dir)
+    if zygosity:
+        say("haplotype-scores: carrier zygosity for %d haplotype(s) from the run's "
+            "carrier-zygosity companion -- a phased run, so homozygous/heterozygous is "
+            "MEASURED here rather than 'unknown'" % len(zygosity))
+    else:
+        say("haplotype-scores: no carrier-zygosity companion in this run, so "
+            "carriers_homozygous/heterozygous stay 'unknown' -- never 0, which would "
+            "read as 'none are'. Only a phase-resolved run writes one.")
     say("haplotype-scores: ancestry for %s individual(s) from the run's .sampleID.txt"
         % (len(ancestry) if ancestry else "no"))
     if targets:
@@ -1484,7 +1568,9 @@ def build(results_dir, out_path, cap=0, strict=False,
                     site.reported_alignments = {rep.variants} if site.applicable else set()
                 sites[obs.site] = site
             cfd, cb, status, cb_refused = classify(obs, budget, obs.block)
-            _cb = carrier_breakdown(obs.samples, ancestry)
+            _cb = carrier_breakdown(
+                obs.samples, ancestry,
+                zygosity.get((obs.chrom, canonical_variants(obs.variants))))
             # NEVER ASSERT "no" ABOUT A ROW NOBODY SCORED. Two of the three frames never
             # carry a CRISPR-Bulge score at all, so a bare "no" here told a reader the
             # haplotype is below the operating point when the truth is that it was never
