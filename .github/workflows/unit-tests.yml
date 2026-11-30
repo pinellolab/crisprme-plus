@@ -574,6 +574,18 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_check_haplotype_scores -v
 
+      - name: "Carrier zygosity: the copy count the enumerator used to discard"
+        # observed_haplotypes computes each carrier's copy count and then folds
+        # identical slots together ("two identical slots (hom) => one set") -- right for
+        # the haplotype, wrong for the zygosity, which is why every search sidecar said
+        # "unknown" while extract-flanks could answer. This companion keeps it. Pins
+        # that 2 copies is homozygous, that an empty collection writes NO file (zero
+        # rows would read as "no haplotype has a homozygous carrier"), that zero copies
+        # is not a carrier, and that it joins on the phase companion's key so the two
+        # cannot pair different rows.
+        working-directory: PostProcess
+        run: python -m unittest test_carrier_zygosity_companion -v
+
       - name: "SNP rows drop a carrier whose SNP haplotype holds an indel changing the target"
         working-directory: PostProcess
         run: python -m unittest test_snp_row_indel_carriers -v
