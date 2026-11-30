@@ -83,6 +83,12 @@ PANEL_HGDP = "HGDP"
 PANEL_OTHER = "other"
 
 COLUMNS = [
+    # THE JOIN KEY BACK TO EVERYTHING ELSE. extract-flanks leads with row_id -- "the
+    # input row's 1-based data line number: the join key" -- and its annotation output
+    # leads with flank_row_id for the same reason. Dropping it left a reader unable to
+    # reach the gene/COSMIC annotation, the flank sequence or the FASTA record from a
+    # roster row except through a composite nobody documented.
+    "row_id", "rank",
     # the site -- always per site, never a league table of people
     "chrom", "target_start", "target_strand", "guide",
     "haplotype", "variants",
@@ -91,7 +97,7 @@ COLUMNS = [
     "zygosity", "slots",
     "population", "superpopulation", "sex",
     # what makes it a RISK rather than a sequence
-    "target_found", "target_sequence",
+    "target_found", "target_sequence", "protospacer_on_strand",
     # the numbers, each with its denominator
     "n_carriers_at_site", "panel_size", "carrier_frequency",
     "samples_with_a_record_here",
@@ -196,12 +202,55 @@ def load_scores(path):
     return best
 
 
-def _norm_variants(text):
-    """A comparable variant-set key, order-independent."""
+def _variant_pos(token):
+    """The 1-based genomic position inside a ``chrom_POS_REF_ALT`` token, or None.
+
+    Taken from the RIGHT: hg38 ships ~500 contigs whose NAME contains the separator
+    (chr1_KI270706v1_random), so splitting left-to-right loses the position entirely.
+    """
+    parts = str(token or "").strip().split("_")
+    if len(parts) < 4:
+        return None
+    try:
+        return int(parts[-3])
+    except ValueError:
+        return None
+
+
+def _norm_variants(text, span=None):
+    """A comparable variant-set key, order-independent.
+
+    ``span`` is ``(start, end)`` 1-based inclusive. THE TWO FILES MEAN DIFFERENT THINGS
+    BY "VARIANTS", and that is what broke this join:
+
+      * extract-flanks writes every record in the FLANK WINDOW -- padding included.
+      * haplotype_scores writes Variant_info_genome_, the variants INSIDE the
+        protospacer+PAM alignment.
+
+    So a flank row whose padding happens to carry a variant can never equal the
+    alignment's set. MEASURED on the delivered shortlist at up3+down6 -- NINE bases of
+    padding: 49 of 235 target-bearing rows carry a variant outside the target span, and
+    only 60 of 120 distinct keys joined at all. The mechanism is monotonic in window
+    size, so the --window 200 run the README recommends for primer design would join
+    almost nowhere.
+
+    Given a span, the set is intersected to it, which is the alignment's set by
+    construction. Without one the raw set is used and the caller is told the join is
+    unreliable.
+    """
     s = str(text or "").strip()
     if not s or s.upper() in ("NA", "-", "."):
         return ""
-    return ",".join(sorted(p.strip() for p in s.split(",") if p.strip()))
+    toks = [p.strip() for p in s.split(",") if p.strip()]
+    if span is not None:
+        lo, hi = span
+        kept = []
+        for t in toks:
+            pos = _variant_pos(t)
+            if pos is None or (lo <= pos <= hi):
+                kept.append(t)
+        toks = kept
+    return ",".join(sorted(toks))
 
 
 def read_panel(results_dir=None, samples_path=None):
@@ -262,6 +311,7 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
             "individuals.")
 
     rows_out = []
+    join_tried = join_hit = join_nospan = 0
     sites = set()
     individuals = set()
     seen_any = False
@@ -288,7 +338,19 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
                 rec.get("guide", ""))
         sites.add(site)
         variants = rec.get("variants", "")
-        srow = scores.get((chrom, _norm_variants(variants))) or {}
+        # INTERSECTED TO THE TARGET SPAN, so the key means what the scores file means.
+        span = None
+        try:
+            span = (int(rec.get("target_start")), int(rec.get("target_end")))
+        except (TypeError, ValueError):
+            span = None
+        srow = scores.get((chrom, _norm_variants(variants, span))) or {}
+        if scores_path:
+            join_tried += 1
+            if srow:
+                join_hit += 1
+            elif span is None:
+                join_nospan += 1
         # n_samples IS NOT THE PANEL SIZE. extract_flanks documents it as "panel
         # samples with a record in this flank (every other sample reads as the
         # reference here)" -- so carriers/n_samples is a CONDITIONAL frequency among
@@ -309,6 +371,8 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
             cls = panel_of(sample)
             meta = ancestry.get(sample) or {}
             rows_out.append({
+                "row_id": rec.get("row_id", "") or "-",
+                "rank": rec.get("rank", "") or "-",
                 "chrom": chrom,
                 "target_start": site[1], "target_strand": site[2], "guide": site[3],
                 "haplotype": rec.get("haplotype", "") or "-",
@@ -325,7 +389,13 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
                 "superpopulation": meta.get("superpopulation") or "unknown",
                 "sex": meta.get("sex") or "unknown",
                 "target_found": found or "unknown",
+                # PLUS STRAND. extract-flanks defines target_sequence as "those
+                # bases, plus strand"; on a minus-strand row that is the reverse
+                # complement of the protospacer. protospacer_on_strand is the read on
+                # the row's OWN strand -- the one an amplicon or qPCR design needs --
+                # so both are carried and the header says which is which.
                 "target_sequence": rec.get("target_sequence", "") or "-",
+                "protospacer_on_strand": rec.get("protospacer_on_strand", "") or "-",
                 "n_carriers_at_site": str(n_here),
                 "panel_size": (str(panel_size) if panel_size
                                else "unknown(no-sampleID-file)"),
@@ -364,6 +434,27 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
             "and it is written in its own column so neither is mistaken for the other."
             % (min(panel_sizes), max(panel_sizes)))
 
+    if scores_path:
+        # A SILENT JOIN FAILURE IS THE WORST OUTCOME HERE: crispr_bulge is the roster's
+        # only risk signal, and an empty one reads as "no score" rather than "not
+        # joined". It was 50% on the only shortlist this was ever built for, and
+        # nothing said so.
+        pct = 100.0 * join_hit / max(join_tried, 1)
+        say("carrier-roster: score join matched %d of %d row(s) (%.0f%%)"
+            % (join_hit, join_tried, pct))
+        if join_nospan:
+            say("carrier-roster: WARNING %d row(s) carry no usable target span, so "
+                "their variant set could not be narrowed to the alignment's and the "
+                "join for them is unreliable." % join_nospan)
+        if join_tried and pct < 80.0:
+            say("carrier-roster: WARNING the score join is matching only %.0f%% of "
+                "rows. The usual cause is the WINDOW the flanking file was cut with: "
+                "extract-flanks writes every record in the window, this file narrows "
+                "that to the target span, and a wide window (--window 200 for primer "
+                "design) puts variants in the padding that the alignment never saw. "
+                "Re-cut the flanks at --upstream 0 --downstream 0 for the roster, and "
+                "keep the wide one for primers." % pct)
+
     by_panel = collections.Counter(r["panel"] for r in rows_out)
     say("carrier-roster: carriers by panel: %s"
         % ", ".join("%s=%d" % kv for kv in sorted(by_panel.items())))
@@ -382,8 +473,22 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
                                 lineterminator="\n", extrasaction="ignore",
                                 quoting=csv.QUOTE_NONE, quotechar=None)
         writer.writeheader()
-        for r in sorted(rows_out, key=lambda r: (r["chrom"], r["target_start"],
-                                                 r["variants"], r["individual"])):
+        # ORDERED BY RISK WHERE THERE IS ONE. Sorting alphabetically by chromosome
+        # left a file with nothing to cut a panel on: the flanks file carries the input
+        # table's rank and this dropped it, and with no --scores the risk column is
+        # empty, so nothing in the file could be sorted.
+        def _order(r):
+            try:
+                cb = -float(r["crispr_bulge"])
+            except (TypeError, ValueError):
+                cb = 1.0            # unscored rows last, never above a measured one
+            try:
+                rank = int(r["rank"])
+            except (TypeError, ValueError):
+                rank = 1 << 30
+            return (cb, rank, r["chrom"], r["target_start"], r["variants"],
+                    r["individual"])
+        for r in sorted(rows_out, key=_order):
             writer.writerow(r)
 
     say("carrier-roster: %d row(s) over %d site(s), %d individual(s) -> %s"
@@ -447,6 +552,43 @@ def header_text(flanks, scores_path, bearing, non_bearing, anonymise,
     line("#   A count without its denominator cannot be told from a near-private")
     line("#   variant -- nor from an ALT that is the major allele, which one")
     line("#   haplotype of the delivering run is, in 4,064 of 4,091 individuals.")
+    line("#")
+    line("# COORDINATES ARE 1-BASED HERE, AND 0-BASED NEXT DOOR. target_start/")
+    line("#   target_end come from extract-flanks and are 1-BASED inclusive, as a")
+    line("#   genome browser reads them. The per-haplotype companion's site_start is")
+    line("#   the results table's own 0-BASED Start_coordinate. The two differ by")
+    line("#   exactly one on every row, so a primer ordered off the wrong one is off")
+    line("#   by a base.")
+    line("#")
+    line("# target_sequence IS THE PLUS STRAND. On a minus-strand row that is the")
+    line("#   reverse complement of the protospacer. protospacer_on_strand is the read")
+    line("#   on the row's OWN strand -- the one an amplicon or allele-specific assay")
+    line("#   needs.")
+    line("#")
+    line("# ABOUT above_threshold AND crispr_bulge, which come from the per-haplotype")
+    line("#   companion and carry ITS caveats, not this file's:")
+    line("#     The threshold is the CRISPR-Bulge SENSITIVE OPERATING POINT, 1.9e-4 at")
+    line("#     95% recall. It is an operating point, NOT a safe/unsafe line: its")
+    line("#     guide-cluster bootstrap CI spans [5.8e-06, 3.1e-03] -- three orders of")
+    line("#     magnitude. Do not cut a panel on it alone.")
+    line("#     yes / no          measured, at-or-above / below the operating point")
+    line("#     unknown           NOT measured: that frame carries no CRISPR-Bulge")
+    line("#     unknown(model-refused)")
+    line("#                       the model reached it and DECLINED it -- a different")
+    line("#                       fact from never measured")
+    line("#     unknown(not-computed-for-this-pam)")
+    line("#                       no score was computed for this RUN at all: the")
+    line("#                       pipeline scores only a 20 nt guide with a 3 nt")
+    line("#                       3-prime PAM, and 11 of the 17 shipped PAM files are")
+    line("#                       not that -- every Cas12a and SaCas9 among them")
+    line("#     not-joined        no --scores file was given")
+    line("#")
+    line("# THE SCORE JOIN HAS A PRECONDITION. extract-flanks writes every variant in")
+    line("#   the WINDOW; the companion writes the variants inside the ALIGNMENT. This")
+    line("#   file narrows the first to the target span so the two can meet, but a wide")
+    line("#   window still puts records in the padding that the alignment never saw.")
+    line("#   Cut the flanks at --upstream 0 --downstream 0 for the roster and keep a")
+    line("#   wide one for primers; the run prints the join's hit rate either way.")
     line("#")
     line("# PER SITE, NEVER A LEAGUE TABLE. Every individual of a 4,091-sample panel")
     line("#   bears at least one target-bearing haplotype somewhere, so 'who is risky'")

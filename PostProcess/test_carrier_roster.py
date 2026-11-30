@@ -35,10 +35,10 @@ for _p in (_SCRIPTS, _HERE):
 import carrier_roster as cr  # noqa: E402
 
 
-FLANK_COLS = ["row_id", "guide", "chrom", "target_start", "target_end",
+FLANK_COLS = ["row_id", "rank", "guide", "chrom", "target_start", "target_end",
               "target_strand", "haplotype", "target_found", "target_sequence",
-              "n_haplotypes", "n_samples", "n_carriers", "carriers", "variants",
-              "notes"]
+              "protospacer_on_strand", "n_haplotypes", "n_samples", "n_carriers",
+              "carriers", "variants", "notes"]
 
 GUIDE = "AAAACCCCGGGGTTTTAAAANNN"
 
@@ -46,7 +46,8 @@ GUIDE = "AAAACCCCGGGGTTTTAAAANNN"
 def _flank(chrom="chr1", start="100", found="yes", carriers="NA00001:0,NA00002:1",
            variants="chr1_100_A_C", n_samples="10", haplotype="hap1"):
     return {
-        "row_id": "1", "guide": GUIDE, "chrom": chrom, "target_start": start,
+        "row_id": "1", "rank": "1", "protospacer_on_strand": "CCATTTTAAAACCCCGGGGTTTT",
+        "guide": GUIDE, "chrom": chrom, "target_start": start,
         "target_end": str(int(start) + 22), "target_strand": "+",
         "haplotype": haplotype, "target_found": found,
         "target_sequence": "AAAACCCCGGGGTTTTAAAATGG", "n_haplotypes": "2",
@@ -356,6 +357,191 @@ class TestItIsPerSiteNotALeagueTable(RosterFixture):
         for r in body:
             for col in ("chrom", "target_start", "guide"):
                 self.assertTrue(r[col] and r[col] != "-", col)
+
+
+class TestTheScoreJoinMeansTheSameThingOnBothSides(RosterFixture):
+    """THE DEFECT THIS CLASS EXISTS FOR, measured on the delivered shortlist: the join
+    matched 60 of 120 keys -- 50% -- and said nothing, while the shipped example roster
+    was built without --scores at all so it was never exercised.
+
+    The two files mean different things by "variants":
+      * extract-flanks writes every record in the FLANK WINDOW, padding included;
+      * haplotype_scores writes Variant_info_genome_, the variants inside the
+        protospacer+PAM ALIGNMENT.
+    So a flank row whose padding carries a variant can never equal the alignment's set.
+    49 of 235 target-bearing rows do, at NINE bases of padding; the mechanism is
+    monotonic in window size, so --window 200 would join almost nowhere.
+    """
+
+    def _scores(self, rows):
+        path = os.path.join(self.dir, "scores.tsv")
+        cols = ["chrom", "variant_set", "crispr_bulge", "above_threshold",
+                "score_status"]
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write("# a per-haplotype companion\n")
+            fh.write("\t".join(cols) + "\n")
+            for r in rows:
+                fh.write("\t".join(r.get(c, "") for c in cols) + "\n")
+        return path
+
+    def test_a_variant_in_the_padding_no_longer_breaks_the_join(self):
+        """The 44-of-60 case. target spans 100..122; the flank window also caught a
+        record at 95, which the alignment never saw."""
+        sc = self._scores([{"chrom": "chr1", "variant_set": "chr1_110_A_C",
+                            "crispr_bulge": "0.9", "above_threshold": "yes",
+                            "score_status": "scored"}])
+        rows = [_flank(start="100", variants="chr1_95_G_T,chr1_110_A_C")]
+        _res, body, _msgs, _t = self._run(rows, scores_path=sc)
+        self.assertEqual(body[0]["crispr_bulge"], "0.9",
+                         "a padding variant still breaks the join")
+
+    def test_a_variant_inside_the_target_is_kept(self):
+        sc = self._scores([{"chrom": "chr1", "variant_set": "chr1_110_A_C",
+                            "crispr_bulge": "0.9", "above_threshold": "yes",
+                            "score_status": "scored"}])
+        rows = [_flank(start="100", variants="chr1_110_A_C")]
+        _res, body, _msgs, _t = self._run(rows, scores_path=sc)
+        self.assertEqual(body[0]["crispr_bulge"], "0.9")
+
+    def test_a_genuinely_different_haplotype_still_does_not_join(self):
+        """Narrowing must not become matching anything."""
+        sc = self._scores([{"chrom": "chr1", "variant_set": "chr1_110_A_C",
+                            "crispr_bulge": "0.9", "above_threshold": "yes",
+                            "score_status": "scored"}])
+        rows = [_flank(start="100", variants="chr1_111_G_T")]
+        _res, body, _msgs, _t = self._run(rows, scores_path=sc)
+        self.assertEqual(body[0]["score_source"], "no-match-in-scores")
+
+    def test_a_contig_whose_name_holds_the_separator_keeps_its_position(self):
+        """hg38 ships ~500 of them; splitting left-to-right loses the position and the
+        intersection would drop every variant."""
+        self.assertEqual(cr._variant_pos("chr1_KI270706v1_random_12345_A_T"), 12345)
+        self.assertEqual(cr._variant_pos("chr1_110_A_C"), 110)
+        self.assertIsNone(cr._variant_pos("rubbish"))
+
+    def test_the_hit_rate_is_always_reported(self):
+        """A silent join failure is the worst outcome: crispr_bulge is the roster's only
+        risk signal and an empty one reads as 'no score', not 'not joined'."""
+        sc = self._scores([{"chrom": "chr1", "variant_set": "chr1_110_A_C",
+                            "crispr_bulge": "0.9", "above_threshold": "yes",
+                            "score_status": "scored"}])
+        _res, _body, msgs, _t = self._run([_flank(start="100",
+                                                  variants="chr1_110_A_C")],
+                                          scores_path=sc)
+        self.assertTrue([m for m in msgs if "score join matched" in m], msgs)
+
+    def test_a_poor_hit_rate_warns_and_names_the_window_as_the_cause(self):
+        sc = self._scores([{"chrom": "chr9", "variant_set": "chr9_1_A_T",
+                            "crispr_bulge": "0.9", "above_threshold": "yes",
+                            "score_status": "scored"}])
+        rows = [_flank(start="100", variants="chr1_110_A_C"),
+                _flank(chrom="chr2", start="200", variants="chr2_210_G_T")]
+        _res, _body, msgs, _t = self._run(rows, scores_path=sc)
+        warn = [m for m in msgs if "matching only" in m]
+        self.assertTrue(warn, msgs)
+        self.assertIn("--upstream 0 --downstream 0", warn[0])
+
+    def test_no_warning_when_the_join_is_healthy(self):
+        sc = self._scores([{"chrom": "chr1", "variant_set": "chr1_110_A_C",
+                            "crispr_bulge": "0.9", "above_threshold": "yes",
+                            "score_status": "scored"}])
+        _res, _body, msgs, _t = self._run([_flank(start="100",
+                                                  variants="chr1_110_A_C")],
+                                          scores_path=sc)
+        self.assertFalse([m for m in msgs if "matching only" in m], msgs)
+
+
+class TestTheRosterJoinsBackToEverythingElse(RosterFixture):
+    """extract-flanks leads with row_id -- "the join key" -- and its annotation output
+    with flank_row_id. Dropping it left a reader unable to reach the gene/COSMIC
+    annotation, the flank sequence or the FASTA record from a roster row."""
+
+    def test_row_id_and_rank_are_carried(self):
+        _res, body, _msgs, _t = self._run([_flank()])
+        self.assertEqual(body[0]["row_id"], "1")
+        self.assertEqual(body[0]["rank"], "1")
+
+    def test_the_strand_read_is_carried_beside_the_plus_strand_one(self):
+        """target_sequence is the plus strand; on a minus-strand row that is the
+        reverse complement of the protospacer, which is the wrong sequence for an
+        amplicon or allele-specific assay."""
+        _res, body, _msgs, _t = self._run([_flank()])
+        self.assertEqual(body[0]["protospacer_on_strand"],
+                         "CCATTTTAAAACCCCGGGGTTTT")
+        self.assertNotEqual(body[0]["protospacer_on_strand"],
+                            body[0]["target_sequence"])
+
+
+class TestTheFileCanBeCutIntoAPanel(RosterFixture):
+    """Sorted alphabetically by chromosome, with an empty score column, there was
+    nothing in the file to rank on at all."""
+
+    def _scores(self, rows):
+        path = os.path.join(self.dir, "s.tsv")
+        cols = ["chrom", "variant_set", "crispr_bulge", "above_threshold",
+                "score_status"]
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(cols) + "\n")
+            for r in rows:
+                fh.write("\t".join(r.get(c, "") for c in cols) + "\n")
+        return path
+
+    def test_the_highest_scoring_site_comes_first(self):
+        sc = self._scores([
+            {"chrom": "chr1", "variant_set": "chr1_110_A_C", "crispr_bulge": "0.01",
+             "above_threshold": "yes", "score_status": "scored"},
+            {"chrom": "chr9", "variant_set": "chr9_910_G_T", "crispr_bulge": "0.9",
+             "above_threshold": "yes", "score_status": "scored"}])
+        rows = [_flank(chrom="chr1", start="100", variants="chr1_110_A_C"),
+                _flank(chrom="chr9", start="900", variants="chr9_910_G_T")]
+        _res, body, _msgs, _t = self._run(rows, scores_path=sc)
+        self.assertEqual(body[0]["chrom"], "chr9",
+                         "alphabetical, not by risk: %s"
+                         % [r["chrom"] for r in body])
+
+    def test_unscored_rows_sort_last_never_above_a_measured_one(self):
+        sc = self._scores([{"chrom": "chr9", "variant_set": "chr9_910_G_T",
+                            "crispr_bulge": "0.5", "above_threshold": "yes",
+                            "score_status": "scored"}])
+        rows = [_flank(chrom="chr1", start="100", variants="chr1_110_A_C"),
+                _flank(chrom="chr9", start="900", variants="chr9_910_G_T")]
+        _res, body, _msgs, _t = self._run(rows, scores_path=sc)
+        self.assertEqual(body[0]["chrom"], "chr9")
+
+    def test_without_scores_it_falls_back_to_the_inputs_own_rank(self):
+        rows = [dict(_flank(chrom="chr1", start="100"), rank="7"),
+                dict(_flank(chrom="chr9", start="900"), rank="2")]
+        _res, body, _msgs, _t = self._run(rows)
+        self.assertEqual(body[0]["rank"], "2")
+
+
+class TestTheHeaderCarriesWhatAReaderNeeds(RosterFixture):
+    """The roster is the file a bench scientist actually reads, and it carried none of
+    the caveats that make these numbers honest in the companion they come from."""
+
+    def test_it_states_the_coordinate_base(self):
+        _res, _body, _msgs, text = self._run([_flank()])
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        self.assertIn("1-BASED", head)
+        self.assertIn("0-BASED", head)
+
+    def test_it_states_the_operating_point_is_not_a_safe_line(self):
+        _res, _body, _msgs, text = self._run([_flank()])
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        self.assertIn("NOT a safe/unsafe line", head)
+        self.assertIn("5.8e-06", head)
+
+    def test_it_explains_every_above_threshold_value_it_can_write(self):
+        _res, _body, _msgs, text = self._run([_flank()])
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        for value in ("unknown(model-refused)", "unknown(not-computed-for-this-pam)",
+                      "not-joined"):
+            self.assertIn(value, head, "no legend for %r" % value)
+
+    def test_it_states_the_join_precondition(self):
+        _res, _body, _msgs, text = self._run([_flank()])
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        self.assertIn("--upstream 0 --downstream 0", head)
 
 
 if __name__ == "__main__":
