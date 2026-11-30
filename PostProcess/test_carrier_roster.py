@@ -430,16 +430,37 @@ class TestTheScoreJoinMeansTheSameThingOnBothSides(RosterFixture):
                                           scores_path=sc)
         self.assertTrue([m for m in msgs if "score join matched" in m], msgs)
 
-    def test_a_poor_hit_rate_warns_and_names_the_window_as_the_cause(self):
+    def test_a_poor_hit_rate_warns_with_the_right_cause(self):
+        """The warning must not blame the window: the set is narrowed to the target
+        span before the key is built, so a residual miss is something else."""
         sc = self._scores([{"chrom": "chr9", "variant_set": "chr9_1_A_T",
                             "crispr_bulge": "0.9", "above_threshold": "yes",
                             "score_status": "scored"}])
         rows = [_flank(start="100", variants="chr1_110_A_C"),
                 _flank(chrom="chr2", start="200", variants="chr2_210_G_T")]
         _res, _body, msgs, _t = self._run(rows, scores_path=sc)
-        warn = [m for m in msgs if "matching only" in m]
+        warn = [m for m in msgs if "found no score" in m]
         self.assertTrue(warn, msgs)
-        self.assertIn("--upstream 0 --downstream 0", warn[0])
+        self.assertIn("fewest_mm+b", warn[0])
+        self.assertIn("window is NOT the cause", warn[0])
+
+    def test_a_haplotype_with_no_variant_inside_the_target_is_not_a_miss(self):
+        """Every record it holds is in the PADDING, so the alignment saw none of them:
+        it is the reference target on a different genomic background and no
+        per-haplotype score exists. Counting these as failures made the rate read 28%
+        when the joinable rows were matching at 77%."""
+        sc = self._scores([{"chrom": "chr1", "variant_set": "chr1_110_A_C",
+                            "crispr_bulge": "0.9", "above_threshold": "yes",
+                            "score_status": "scored"}])
+        rows = [_flank(start="100", variants="chr1_110_A_C"),
+                _flank(chrom="chr2", start="200", variants="chr2_150_G_T")]
+        _res, _body, msgs, _t = self._run(rows, scores_path=sc)
+        joined = [m for m in msgs if "JOINABLE" in m][0]
+        self.assertIn("1 of 1", joined, joined)
+        self.assertTrue([m for m in msgs if "no variant inside the protospacer" in m],
+                        msgs)
+        self.assertFalse([m for m in msgs if "found no score" in m],
+                         "an unjoinable row was counted as a failure")
 
     def test_no_warning_when_the_join_is_healthy(self):
         sc = self._scores([{"chrom": "chr1", "variant_set": "chr1_110_A_C",

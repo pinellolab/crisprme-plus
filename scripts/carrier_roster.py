@@ -311,7 +311,7 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
             "individuals.")
 
     rows_out = []
-    join_tried = join_hit = join_nospan = 0
+    join_tried = join_hit = join_nospan = join_noinside = 0
     sites = set()
     individuals = set()
     seen_any = False
@@ -344,11 +344,19 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
             span = (int(rec.get("target_start")), int(rec.get("target_end")))
         except (TypeError, ValueError):
             span = None
-        srow = scores.get((chrom, _norm_variants(variants, span))) or {}
+        narrowed = _norm_variants(variants, span)
+        srow = scores.get((chrom, narrowed)) or {}
         if scores_path:
             join_tried += 1
             if srow:
                 join_hit += 1
+            elif not narrowed:
+                # NOT A FAILURE. Every variant this haplotype carries lies in the
+                # PADDING, so the protospacer+PAM alignment saw none of them: it is the
+                # reference target on a different genomic background, and there is no
+                # per-haplotype score for it to have. Counting these as misses made the
+                # rate read 28% when the joinable rows were matching at 77%.
+                join_noinside += 1
             elif span is None:
                 join_nospan += 1
         # n_samples IS NOT THE PANEL SIZE. extract_flanks documents it as "panel
@@ -439,21 +447,30 @@ def build(flanks, out_path, scores_path=None, results_dir=None, anonymise=False,
         # only risk signal, and an empty one reads as "no score" rather than "not
         # joined". It was 50% on the only shortlist this was ever built for, and
         # nothing said so.
-        pct = 100.0 * join_hit / max(join_tried, 1)
-        say("carrier-roster: score join matched %d of %d row(s) (%.0f%%)"
-            % (join_hit, join_tried, pct))
+        joinable = join_tried - join_noinside
+        pct = 100.0 * join_hit / max(joinable, 1)
+        say("carrier-roster: score join matched %d of %d JOINABLE row(s) (%.0f%%)"
+            % (join_hit, joinable, pct))
+        if join_noinside:
+            say("carrier-roster: %d further row(s) carry no variant inside the "
+                "protospacer+PAM at all -- every record they hold is in the window's "
+                "padding, so they are the REFERENCE target on a different genomic "
+                "background and no per-haplotype score exists for them. Not a join "
+                "failure, and not counted as one." % join_noinside)
         if join_nospan:
             say("carrier-roster: WARNING %d row(s) carry no usable target span, so "
                 "their variant set could not be narrowed to the alignment's and the "
                 "join for them is unreliable." % join_nospan)
-        if join_tried and pct < 80.0:
-            say("carrier-roster: WARNING the score join is matching only %.0f%% of "
-                "rows. The usual cause is the WINDOW the flanking file was cut with: "
-                "extract-flanks writes every record in the window, this file narrows "
-                "that to the target span, and a wide window (--window 200 for primer "
-                "design) puts variants in the padding that the alignment never saw. "
-                "Re-cut the flanks at --upstream 0 --downstream 0 for the roster, and "
-                "keep the wide one for primers." % pct)
+        if joinable and pct < 90.0:
+            say("carrier-roster: WARNING %d joinable row(s) found no score (%.0f%% "
+                "matched). Two causes, in order of likelihood: (1) the haplotype is "
+                "not in the per-haplotype source at all -- the preferred sidecar is "
+                "filtered on two of the three alignment axes, so a haplotype ALT only "
+                "on fewest_mm+b is absent from it; (2) the scores file was built for a "
+                "different run or a narrower --targets list than these flanks. The "
+                "window is NOT the cause here: the variant set is already narrowed to "
+                "the target span before the key is built."
+                % (joinable - join_hit, pct))
 
     by_panel = collections.Counter(r["panel"] for r in rows_out)
     say("carrier-roster: carriers by panel: %s"
