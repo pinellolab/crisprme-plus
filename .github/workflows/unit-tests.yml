@@ -586,6 +586,19 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_carrier_zygosity_companion -v
 
+      - name: "The pool scripts do not fork-bomb under spawn"
+        # pool_index_indels.py read sys.argv and opened a multiprocessing Pool AT IMPORT
+        # TIME. Under spawn (macOS/Windows) a child re-executes the parent module, so it
+        # re-ran that line and spawned again, without bound: two 86 GB stderr files,
+        # 172 GB from two runs, part of 289 GB that filled a machine to zero bytes free.
+        # Linux uses fork, where a child never re-imports, so it was invisible here --
+        # these tests check the SHAPE and drive the spawn-child import path, which works
+        # on any platform. pool_search_indels.py carried the identical defect and was
+        # found by auditing for it; the last test keeps that audit running over the
+        # whole directory.
+        working-directory: PostProcess
+        run: python -m unittest test_pool_spawn_safety -v
+
       - name: "SNP rows drop a carrier whose SNP haplotype holds an indel changing the target"
         working-directory: PostProcess
         run: python -m unittest test_snp_row_indel_carriers -v

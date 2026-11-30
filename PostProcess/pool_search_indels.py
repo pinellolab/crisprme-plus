@@ -167,43 +167,122 @@ def _fake_genome(fake_dir: str):
     return "empty" if fastas else None
 
 
-ref_folder = sys.argv[1]
-ref_name = os.path.basename(sys.argv[1])
-vcf_dir = sys.argv[2]
-vcf_name = sys.argv[3]
-guide_file = sys.argv[4]
-guide_name = os.path.basename(sys.argv[4])
-pam_file = sys.argv[5]
-pam_name = os.path.basename(sys.argv[5])
-# bMax / true_pam here are the RESOLVED variant index's N and PAM (its <PAM>_<N>
-# prefix), so the INDELS index path below matches the installed/precomputed index
-# even when it differs from the requested budget (e.g. a batteries index with N>bMax,
-# or a pamless NNN index). bDNA/bRNA below remain the user's requested bulges.
-bMax = sys.argv[6]
-mm = sys.argv[7]
-bDNA = sys.argv[8]
-bRNA = sys.argv[9]
-output_folder = sys.argv[10]
-true_pam = sys.argv[11]
-current_working_directory = sys.argv[12]
-threads = int(sys.argv[13])
-# optional total-edits cap (mm+bulges), forwarded to the in-search TST prune (#107)
-max_edits = sys.argv[14] if len(sys.argv) > 14 else "-1"
-# optional --prune-pam pass-through ("1"=on): filter the PAM-less INDELS index down to
-# pam_file at CRISPRitz leaf-emit, so the indel OTs match the SNP OTs' pruned PAM. OFF
-# -> no flag -> byte-identical indel search. Needs a CRISPRitz build with --prune-pam.
-prune_pam = sys.argv[15] if len(sys.argv) > 15 else "0"
-prune_pam_flag = "--prune-pam" if prune_pam == "1" else ""
-# optional: the library that holds the variant index the search resolved, and its INDELS
-# index beside it -- a library given with --index-path, or the working directory's
-index_library = (sys.argv[16] if len(sys.argv) > 16
-                 else os.path.join(current_working_directory, "genome_library"))
-# optional: that variant index's name, <true_pam>_<bMax>_<ref>+<vcf> or, since 2.10.0, the
-# form that carries the guide length and the side (<guide>-<PAM>_... for a 3' PAM,
-# <PAM>-<guide>_... for a 5' one: index_fit.parse_index_name); its INDELS index is
-# <name>_INDELS. The sub-indexes in it keep the engine's names, <true_pam>_<bMax>_fake<chrom>.
-variant_index = (sys.argv[17] if len(sys.argv) > 17
-                 else f"{true_pam}_{bMax}_{ref_name}+{vcf_name}")
+# THE EXECUTABLE BODY IS BEHIND __main__, AND THE WORKERS ARE SEEDED EXPLICITLY.
+#
+# The twin of the defect in pool_index_indels.py, found by auditing for its shape:
+# this module read sys.argv and opened a multiprocessing Pool AT IMPORT TIME. Under
+# SPAWN (macOS, Windows) a child re-executes the parent module, so it re-ran the
+# Pool line and spawned again, without bound. Linux uses FORK, where a child never
+# re-imports, which is why it never showed on CI, on ml00*, in Docker or in any
+# release gate.
+#
+# The guard alone would stop the recursion and leave the children useless: under
+# spawn they import this module fresh, so the configuration below -- which the
+# worker reads as globals -- would be absent or, re-read from the child's own argv,
+# wrong. _init_worker seeds it. Under fork that is inert: the child already
+# inherited these values and rebinds the same ones.
+
+
+def _read_config(argv):
+    """The parent's configuration, from its command line."""
+    _g = {}
+    _src_argv = argv
+    ref_folder = _src_argv[1]
+    ref_name = os.path.basename(_src_argv[1])
+    vcf_dir = _src_argv[2]
+    vcf_name = _src_argv[3]
+    guide_file = _src_argv[4]
+    guide_name = os.path.basename(_src_argv[4])
+    pam_file = _src_argv[5]
+    pam_name = os.path.basename(_src_argv[5])
+    # bMax / true_pam here are the RESOLVED variant index's N and PAM (its <PAM>_<N>
+    # prefix), so the INDELS index path below matches the installed/precomputed index
+    # even when it differs from the requested budget (e.g. a batteries index with N>bMax,
+    # or a pamless NNN index). bDNA/bRNA below remain the user's requested bulges.
+    bMax = _src_argv[6]
+    mm = _src_argv[7]
+    bDNA = _src_argv[8]
+    bRNA = _src_argv[9]
+    output_folder = _src_argv[10]
+    true_pam = _src_argv[11]
+    current_working_directory = _src_argv[12]
+    threads = int(_src_argv[13])
+    # optional total-edits cap (mm+bulges), forwarded to the in-search TST prune (#107)
+    max_edits = _src_argv[14] if len(_src_argv) > 14 else "-1"
+    # optional --prune-pam pass-through ("1"=on): filter the PAM-less INDELS index down to
+    # pam_file at CRISPRitz leaf-emit, so the indel OTs match the SNP OTs' pruned PAM. OFF
+    # -> no flag -> byte-identical indel search. Needs a CRISPRitz build with --prune-pam.
+    prune_pam = _src_argv[15] if len(_src_argv) > 15 else "0"
+    prune_pam_flag = "--prune-pam" if prune_pam == "1" else ""
+    # optional: the library that holds the variant index the search resolved, and its INDELS
+    # index beside it -- a library given with --index-path, or the working directory's
+    index_library = (_src_argv[16] if len(_src_argv) > 16
+                     else os.path.join(current_working_directory, "genome_library"))
+    # optional: that variant index's name, <true_pam>_<bMax>_<ref>+<vcf> or, since 2.10.0, the
+    # form that carries the guide length and the side (<guide>-<PAM>_... for a 3' PAM,
+    # <PAM>-<guide>_... for a 5' one: index_fit.parse_index_name); its INDELS index is
+    # <name>_INDELS. The sub-indexes in it keep the engine's names, <true_pam>_<bMax>_fake<chrom>.
+    variant_index = (_src_argv[17] if len(_src_argv) > 17
+                     else f"{true_pam}_{bMax}_{ref_name}+{vcf_name}")
+    for _n in ['ref_folder', 'ref_name', 'vcf_dir', 'vcf_name', 'guide_file', 'guide_name', 'pam_file', 'pam_name', 'bMax', 'mm', 'bDNA', 'bRNA', 'output_folder', 'true_pam', 'current_working_directory', 'threads', 'max_edits', 'prune_pam', 'prune_pam_flag', 'index_library', 'variant_index']:
+        _g[_n] = locals()[_n]
+    return _g
+
+
+def worker_config(argv):
+    """The COMPLETE set a worker needs, from the parent's command line.
+
+    _read_config gives the argv-derived names; this adds the ones the parent derives
+    from them. One function, so a caller -- main(), a worker, or a test -- cannot end
+    up with a partial configuration, which is how a NameError reaches every worker at
+    once after the expensive setup.
+    """
+    cfg = _read_config(argv)
+    cfg["log_indels_dir"] = os.path.join(
+        cfg["current_working_directory"], "Dictionaries",
+        "log_indels_" + cfg["vcf_name"])
+    for _n in ("CHROMVIEWPREFIX", "NO_TARGETS"):
+        cfg[_n] = globals()[_n]        # module constants, not argv-derived
+    return cfg
+
+
+def _init_worker(cfg):
+    """Seed a worker. Inert under fork; required under spawn."""
+    globals().update(cfg)
+
+
+# Declared so the module imports cleanly in a spawn child before _init_worker runs.
+log_indels_dir = None
+
+# THE AUTHORITATIVE SET: every module global search_indels and its callees read. A
+# spawn child imports this module without the parent's argv, so anything missing here
+# is a NameError in the worker. test_pool_spawn_safety recomputes it from the AST.
+WORKER_GLOBALS = ("CHROMVIEWPREFIX", "NO_TARGETS", "bDNA", "bMax", "bRNA",
+                  "current_working_directory", "guide_file", "guide_name",
+                  "index_library", "log_indels_dir", "max_edits", "mm", "pam_file",
+                  "pam_name", "prune_pam_flag", "ref_folder", "ref_name", "true_pam",
+                  "variant_index", "vcf_dir", "vcf_name")
+ref_folder = None
+ref_name = None
+vcf_dir = None
+vcf_name = None
+guide_file = None
+guide_name = None
+pam_file = None
+pam_name = None
+bMax = None
+mm = None
+bDNA = None
+bRNA = None
+output_folder = None
+true_pam = None
+current_working_directory = None
+threads = None
+max_edits = None
+prune_pam = None
+prune_pam_flag = None
+index_library = None
+variant_index = None
 
 
 def _in_chrom_view():
@@ -662,59 +741,74 @@ def search_indels(chrom):
     return SEARCHED
 
 
-log_indels_dir = os.path.join(current_working_directory, "Dictionaries", "log_indels_" + vcf_name)
-chrs = _dataset_chroms(vcf_dir, log_indels_dir)
-for _note in _window_notes():
-    print(_note, flush=True)
+def main():
+    """The parent's work. Behind __main__ so a spawn child never re-runs it."""
+    globals().update(_read_config(sys.argv))
+    log_indels_dir = worker_config(sys.argv)["log_indels_dir"]
+    chrs = _dataset_chroms(vcf_dir, log_indels_dir)
+    for _note in _window_notes():
+        print(_note, flush=True)
 
-# cpus = len(os.sched_getaffinity(0))
-# if cpus - 3 < 10:
-#     if cpus - 3 < 0:
-#         t = 1
-#     else:
-#         t = cpus - 3
-# else:
-#     t = 10
+    # cpus = len(os.sched_getaffinity(0))
+    # if cpus - 3 < 10:
+    #     if cpus - 3 < 0:
+    #         t = 1
+    #     else:
+    #         t = cpus - 3
+    # else:
+    #     t = 10
 
-os.chdir(output_folder)
-# with Pool(processes=t) as pool:
-with Pool(processes=threads) as pool:
-    outcomes = pool.map(search_indels, chrs)
-if REFUSED in outcomes:
-    # (each said why on stderr, which fails the stage): no merged file, which would
-    # pass for a search of every chromosome
-    sys.exit(1)
-skipped = {c for c, outcome in zip(chrs, outcomes) if outcome == SKIPPED}
-
-
-header = ""
-merged = f"{output_folder}/indels_{ref_name}+{vcf_name}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt"
-for chrom in chrs:
-    # Only a chromosome skipped for having no indels, or no target, may lack its part
-    # file. Any other missing part file still reaches tail/head/rm below, whose stderr
-    # fails the stage -- a search that produced nothing must not pass as an empty one.
-    if chrom in skipped:
-        continue
-    os.system(
-        f"tail -n +2 {output_folder}/fake{chrom}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt >> {output_folder}/indels_{ref_name}+{vcf_name}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt"
-    )
-    header = os.popen(
-        f"head -1 {output_folder}/fake{chrom}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt"
-    ).read()
-    os.system(
-        f"rm {output_folder}/fake{chrom}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt"
-    )
-
-if len(skipped) == len(chrs):
-    # no chromosome has an indel: there is nothing to merge, and no part file to
-    # take the header from
-    with open(merged, "w") as fh:
-        fh.write(_TARGETS_HEADER + "\n")
-else:
-    # the header is read from a chromosome's part file, a file of the output folder, which
-    # others may write (its group, under a umask of 002): it reaches sed quoted, never as the
-    # shell's own text, where a "$(...)" in it ran (2.10.0, the review of lane S, round 4)
-    os.system(f"sed -i {shlex.quote('1i' + header)} {merged}")
+    os.chdir(output_folder)
+    # with Pool(processes=t) as pool:
+    # Seeded, not left to re-derive: inert under fork, required under spawn.
+    # Every module global search_indels and its callees read, from the call graph.
+    # LOCALS OVER GLOBALS: main() assigns several of these, and an assignment
+    # inside a function is a local, so globals() alone yields the None placeholders.
+    _scope = dict(globals())
+    _scope.update(locals())
+    _cfg = {k: _scope[k] for k in WORKER_GLOBALS}
+    with Pool(processes=threads, initializer=_init_worker, initargs=(_cfg,)) as pool:
+        outcomes = pool.map(search_indels, chrs)
+    if REFUSED in outcomes:
+        # (each said why on stderr, which fails the stage): no merged file, which would
+        # pass for a search of every chromosome
+        sys.exit(1)
+    skipped = {c for c, outcome in zip(chrs, outcomes) if outcome == SKIPPED}
 
 
-# os.system('echo "Search INDELs End: '+datetime.now().strftime('%Y-%m-%d %H:%M:%S')+'" >> '+output_folder+'/../log.txt')
+    header = ""
+    merged = f"{output_folder}/indels_{ref_name}+{vcf_name}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt"
+    for chrom in chrs:
+        # Only a chromosome skipped for having no indels, or no target, may lack its part
+        # file. Any other missing part file still reaches tail/head/rm below, whose stderr
+        # fails the stage -- a search that produced nothing must not pass as an empty one.
+        if chrom in skipped:
+            continue
+        os.system(
+            f"tail -n +2 {output_folder}/fake{chrom}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt >> {output_folder}/indels_{ref_name}+{vcf_name}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt"
+        )
+        header = os.popen(
+            f"head -1 {output_folder}/fake{chrom}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt"
+        ).read()
+        os.system(
+            f"rm {output_folder}/fake{chrom}_{pam_name}_{guide_name}_{mm}_{bDNA}_{bRNA}.targets.txt"
+        )
+
+    if len(skipped) == len(chrs):
+        # no chromosome has an indel: there is nothing to merge, and no part file to
+        # take the header from
+        with open(merged, "w") as fh:
+            fh.write(_TARGETS_HEADER + "\n")
+    else:
+        # the header is read from a chromosome's part file, a file of the output folder, which
+        # others may write (its group, under a umask of 002): it reaches sed quoted, never as the
+        # shell's own text, where a "$(...)" in it ran (2.10.0, the review of lane S, round 4)
+        os.system(f"sed -i {shlex.quote('1i' + header)} {merged}")
+
+
+    # os.system('echo "Search INDELs End: '+datetime.now().strftime('%Y-%m-%d %H:%M:%S')+'" >> '+output_folder+'/../log.txt')
+
+
+
+if __name__ == "__main__":
+    main()
