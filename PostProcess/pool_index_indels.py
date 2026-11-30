@@ -8,44 +8,80 @@ import tempfile
 from multiprocessing import Pool
 from datetime import datetime
 
-indels_folder = sys.argv[1]
-pam_file = sys.argv[2]
-# true_pam / bMax here are the RESOLVED variant index's PAM and N (its <PAM>_<N>
-# prefix), used for the per-chrom leaf name (<PAM>_<N>_fake<chr>) that the search
-# path expects. IMPORTANT: crispritz index-genome AUTOMATICALLY prepends
-# "<PAM>_<bMax>_" to the output-name's outer dir (that's how the SNP index gets its
-# prefix from a name passed WITHOUT one). So the outer name must be passed WITHOUT a
-# manual prefix — passing "<PAM>_<N>_<ref>+<vcf>_INDELS" here would make crispritz
-# produce a DOUBLE-prefixed "<PAM>_<N>_<PAM>_<N>_..._INDELS" (a regression that broke
-# the on-demand indel build / complete-test). Outer = "<ref>+<vcf>_INDELS" ->
-# crispritz -> "<PAM>_<N>_<ref>+<vcf>_INDELS", matching detection + search.
-true_pam = sys.argv[3]
-ref_name = sys.argv[4]
-vcf_name = sys.argv[5]
-bMax = sys.argv[6]
-ncpus = sys.argv[7]
-# optional: the variant index this INDELS index goes with, whose .pam_build _own_pam reads:
-# its folder, or its name in genome_library/ (<true_pam>_<bMax>_<ref>+<vcf> or, since 2.10.0,
-# the form that carries the guide length and the side: index_fit.parse_index_name). A search
-# passes its folder: it runs this in a folder of the INDELS index's build lock, and puts what
-# it writes there in place (submit_job_automated_new_multiple_vcfs.sh _build_in_lock).
-variant_index = (sys.argv[8] if len(sys.argv) > 8
-                 else f"{true_pam}_{bMax}_{ref_name}+{vcf_name}")
-# the dataset's indel logs, which record each fake-indel window (Dictionaries/log_indels_<vcf>
-# of the working directory that holds Genomes/, where both the search and build-index-only
-# keep them)
-LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(indels_folder))),
-                       "Dictionaries", f"log_indels_{vcf_name}")
+# THE EXECUTABLE BODY IS BEHIND __main__, AND THE WORKERS ARE SEEDED EXPLICITLY.
+#
+# This module read sys.argv and opened a multiprocessing Pool AT IMPORT TIME. On
+# macOS and Windows multiprocessing starts children with SPAWN, which re-executes
+# the parent module in every child (multiprocessing/spawn.py _fixup_main_from_path)
+# -- so the child re-ran the Pool line and spawned again, without bound. Measured on
+# 2026-11-22: two single stderr files of 86 GB each, 172 GB from two test runs, part
+# of 289 GB that filled the machine to zero bytes free and stopped the release work.
+#
+# Linux uses FORK, where a child never re-imports the module, so this was invisible
+# on CI, on ml00*, in Docker and in all nineteen release gates. It needs a macOS or
+# Windows source install to appear at all.
+#
+# The guard alone would stop the recursion but leave the children useless: under
+# spawn they import this module fresh, so the configuration below -- which the
+# worker reads as globals -- would be absent (or, read from the child's own argv,
+# wrong). _init_worker seeds it instead. Under fork that is a no-op: the child
+# already inherited the identical values, and it re-assigns the same ones.
 
-# The record of a chromosome's sub-index that buildTST built with no target, which
-# pool_search_indels.py reads. Its fake-indel genome holds indels, but no window of
-# one holds a site of the PAM (a rare PAM on a chromosome with few indels, such as
-# Cas12a's TTTV): buildTST writes no .bin, rightly, and CRISPRitz 2.9.1 refuses to
-# search an index directory without one, as it does a broken or partial build. This
-# file tells the two apart. index-genome removes the directory it rebuilds, record
-# and all, and crispritz.py search passes over a dot file. (Each sub-index also records
-# what it holds, its index format among it: index_fit.write_index_meta, _record_index.)
-NO_TARGETS = ".no_targets"
+
+def _read_config(argv):
+    """The parent's configuration, from its command line. One place, so the child
+    receives exactly what the parent computed rather than re-deriving it.
+    """
+    indels_folder = argv[1]
+    pam_file = argv[2]
+    true_pam = argv[3]
+    ref_name = argv[4]
+    vcf_name = argv[5]
+    bMax = argv[6]
+    ncpus = argv[7]
+    variant_index = (argv[8] if len(argv) > 8
+                     else f"{true_pam}_{bMax}_{ref_name}+{vcf_name}")
+    return {
+        "indels_folder": indels_folder,
+        "pam_file": pam_file,
+        "true_pam": true_pam,
+        "ref_name": ref_name,
+        "vcf_name": vcf_name,
+        "bMax": bMax,
+        "ncpus": ncpus,
+        "variant_index": variant_index,
+        "LOG_DIR": os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(indels_folder))),
+            "Dictionaries", f"log_indels_{vcf_name}"),
+        "NO_TARGETS": ".no_targets",
+    }
+
+
+def _init_worker(cfg):
+    """Seed a worker with the parent's configuration.
+
+    Under FORK this is inert -- the child inherited these exact values already and
+    simply rebinds them to themselves. Under SPAWN it is what makes the child usable
+    at all, since it imported this module without ever seeing the parent's argv.
+    """
+    globals().update(cfg)
+
+
+# Declared so the module imports cleanly in a spawn child before _init_worker runs,
+# and so a reader sees what the worker depends on. The parent overwrites them from
+# its own argv; a child receives them through the initializer.
+indels_folder = None
+pam_file = None
+true_pam = None
+ref_name = None
+vcf_name = None
+bMax = None
+ncpus = None
+variant_index = None
+LOG_DIR = None
+NO_TARGETS = None
+# computed by main() and handed to the workers with the rest
+build_pam_arg = None
 
 
 def _fake_genome_is_empty(fake_dir):
@@ -275,64 +311,80 @@ def _record_index(chrom):
         print(f"Indexing INDELs in {chrom}: {why}", flush=True)
 
 
-chrs = []
-for f in os.listdir(indels_folder):
-    if "chr" in f:
-        chrs.append(f.split("_")[-1])
+def main():
+    """The parent's work. Behind __main__ so a spawn child never re-runs it."""
+    globals().update(_read_config(sys.argv))
+    chrs = []
+    for f in os.listdir(indels_folder):
+        if "chr" in f:
+            chrs.append(f.split("_")[-1])
 
-left_out = _contigs_left_out()
-if left_out:
-    print(f"No INDELS sub-index for {', '.join(left_out)}: a contig with an underscore in its "
-          f"name gets none, so a search does not find the indel off-targets there that need a "
-          f"bulge", flush=True)
+    left_out = _contigs_left_out()
+    if left_out:
+        print(f"No INDELS sub-index for {', '.join(left_out)}: a contig with an underscore in its "
+              f"name gets none, so a search does not find the indel off-targets there that need a "
+              f"bulge", flush=True)
 
-# The PAM file index-genome builds with: the one given, but for a PAM-less variant
-# index that stands in for its PAM, a file of the PAM that index was built with
-# (_own_pam), so that this INDELS index is the one build-index-only builds with it,
-# where the search looks for it.
-build_pam = build_pam_arg = pam_file
-own = _own_pam()
-own_dir = None
-if own:
+    # The PAM file index-genome builds with: the one given, but for a PAM-less variant
+    # index that stands in for its PAM, a file of the PAM that index was built with
+    # (_own_pam), so that this INDELS index is the one build-index-only builds with it,
+    # where the search looks for it.
+    build_pam = build_pam_arg = pam_file
+    own = _own_pam()
+    own_dir = None
+    if own:
+        try:
+            own_dir = tempfile.mkdtemp(prefix="crisprme_indels_pam_")
+            build_pam = os.path.join(own_dir, f"{true_pam}.txt")
+            with open(build_pam, "w") as fh:
+                fh.write(own[0] + "\n")
+        except OSError as exc:
+            # (stderr: the search fails this step on it, as on an engine error)
+            sys.stderr.write(f"ERROR: could not write the PAM file of {true_pam} to index the "
+                             f"INDELs with ({exc})\n")
+            if own_dir:
+                shutil.rmtree(own_dir, ignore_errors=True)
+            sys.exit(1)
+        build_pam_arg = shlex.quote(build_pam)
+        # (a PAM-less one, or a dedicated one of a PAM that holds the search's: NRR for NGG)
+        _what = "PAM-less" if set(true_pam) == {"N"} else f"of the PAM {true_pam}"
+        print(f"The variant index {os.path.basename(variant_index)} is {_what} and stands in "
+              f"for {_index_pam(pam_file)}: indexing the INDELs with its own PAM ({own[0]}"
+              + (f", as {own[1]}" if own[1] else "") + ")", flush=True)
+
     try:
-        own_dir = tempfile.mkdtemp(prefix="crisprme_indels_pam_")
-        build_pam = os.path.join(own_dir, f"{true_pam}.txt")
-        with open(build_pam, "w") as fh:
-            fh.write(own[0] + "\n")
-    except OSError as exc:
-        # (stderr: the search fails this step on it, as on an engine error)
-        sys.stderr.write(f"ERROR: could not write the PAM file of {true_pam} to index the "
-                         f"INDELs with ({exc})\n")
+        # The workers are SEEDED, not left to re-derive the configuration. Under fork
+        # the initializer rebinds values the child already inherited -- inert. Under
+        # spawn it is the only way the child learns them, since it imported this module
+        # without ever seeing the parent's argv.
+        _cfg = {k: globals()[k] for k in (
+            "indels_folder", "pam_file", "true_pam", "ref_name", "vcf_name", "bMax",
+            "ncpus", "variant_index", "LOG_DIR", "NO_TARGETS", "build_pam_arg")}
+        with Pool(processes=int(ncpus), initializer=_init_worker,
+                  initargs=(_cfg,)) as pool:
+            statuses = pool.map(index_indels, chrs)
+        if left_out:
+            # (where those contigs alone have indels nothing has made the index's directory,
+            # and build-index-only would take it for a failed build)
+            os.makedirs(os.path.join("genome_library", f"{_index_pam(build_pam)}_{bMax}_{ref_name}"
+                                     f"+{vcf_name}_INDELS"), exist_ok=True)
+    finally:
         if own_dir:
             shutil.rmtree(own_dir, ignore_errors=True)
+
+    # A chromosome whose index-genome failed (a buildTST error, an OOM kill) leaves its
+    # part of the _INDELS index absent or partial: say so by the exit status, which
+    # build-index-only checks before it puts the index in place. (The search goes by
+    # the engine's error on stderr instead; this line goes to stdout.)
+    failed = sorted(c for c, s in zip(chrs, statuses) if s)
+    if failed:
+        print("Indexing failed for INDELs in", ", ".join(failed), flush=True)
         sys.exit(1)
-    build_pam_arg = shlex.quote(build_pam)
-    # (a PAM-less one, or a dedicated one of a PAM that holds the search's: NRR for NGG)
-    _what = "PAM-less" if set(true_pam) == {"N"} else f"of the PAM {true_pam}"
-    print(f"The variant index {os.path.basename(variant_index)} is {_what} and stands in "
-          f"for {_index_pam(pam_file)}: indexing the INDELs with its own PAM ({own[0]}"
-          + (f", as {own[1]}" if own[1] else "") + ")", flush=True)
-
-try:
-    with Pool(processes=int(ncpus)) as pool:
-        statuses = pool.map(index_indels, chrs)
-    if left_out:
-        # (where those contigs alone have indels nothing has made the index's directory,
-        # and build-index-only would take it for a failed build)
-        os.makedirs(os.path.join("genome_library", f"{_index_pam(build_pam)}_{bMax}_{ref_name}"
-                                 f"+{vcf_name}_INDELS"), exist_ok=True)
-finally:
-    if own_dir:
-        shutil.rmtree(own_dir, ignore_errors=True)
-
-# A chromosome whose index-genome failed (a buildTST error, an OOM kill) leaves its
-# part of the _INDELS index absent or partial: say so by the exit status, which
-# build-index-only checks before it puts the index in place. (The search goes by
-# the engine's error on stderr instead; this line goes to stdout.)
-failed = sorted(c for c, s in zip(chrs, statuses) if s)
-if failed:
-    print("Indexing failed for INDELs in", ", ".join(failed), flush=True)
-    sys.exit(1)
 
 
-# os.system('echo "Indexing INDELs End: '+datetime.now().strftime('%Y-%m-%d %H:%M:%S')+'" >> '+output_folder+'/../log.txt')
+    # os.system('echo "Indexing INDELs End: '+datetime.now().strftime('%Y-%m-%d %H:%M:%S')+'" >> '+output_folder+'/../log.txt')
+
+
+
+if __name__ == "__main__":
+    main()
