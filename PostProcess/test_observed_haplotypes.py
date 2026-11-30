@@ -393,5 +393,83 @@ class HomozygousAndBoundary(unittest.TestCase):
         self.assertEqual("".join(haps[0].seq), REF)  # unchanged (out of range)
 
 
+class ZygosityIsCountedWhereItIsKNOWN(unittest.TestCase):
+    """The enumerator did per-slot math and then threw the result away.
+
+    The dedup loop runs once per HAPLOTYPE SLOT, so a sample carrying the same set on
+    both copies arrived twice -- and ``carriers`` is a set, which folded the two into
+    one. Homozygosity was computed and discarded on that line, which is why only
+    extract-flanks (keeping its own sample:slot list) could report it and every search
+    sidecar said "unknown".
+
+    ``carrier_slots`` is the additive sibling that keeps it. The phased/unphased split
+    is the whole point and is asserted both ways:
+      * PHASED: the haplotype is resolved, so "this sample carries it twice" is a
+        measurement -- 1|1 is homozygous FOR THIS HAPLOTYPE.
+      * UNPHASED: the haplotypes are NOT resolved and cannot be; the sample's whole
+        diploid alt collection collapses into one PUTATIVE set, so no copy count is
+        claimed. Zygosity is still knowable per VARIANT there (1/1 is homozygous
+        without phasing) but that is a fact about a variant, not about a haplotype.
+    """
+
+    def test_a_phased_homozygote_is_counted_twice(self):
+        positions = [_col(0, ["G"], [{"S": "1|1"}])]
+        hap = _by_set(_enumerate(positions))[frozenset([(0, "G")])]
+        self.assertEqual(hap.phase_state, oh.CONFIRMED)
+        self.assertEqual(hap.carrier_slots.get("S"), 2,
+                         "1|1 carries this haplotype on both copies")
+
+    def test_a_phased_heterozygote_is_counted_once(self):
+        positions = [_col(0, ["G"], [{"S": "1|0"}])]
+        hap = _by_set(_enumerate(positions))[frozenset([(0, "G")])]
+        self.assertEqual(hap.carrier_slots.get("S"), 1)
+
+    def test_an_unphased_sample_claims_no_copy_count(self):
+        """Its haplotypes are not resolved, so a count would be an invention."""
+        positions = [_col(0, ["G"], [{"S": "0/1"}]),
+                     _col(1, ["G"], [{"S": "0/1"}])]
+        haps = _enumerate(positions)
+        self.assertTrue(haps)
+        for h in haps:
+            if h.phase_state != oh.CONFIRMED:
+                self.assertEqual(h.carrier_slots, {},
+                                 "a copy count on an unresolved haplotype")
+
+    def test_an_unphased_homozygote_still_claims_no_HAPLOTYPE_count(self):
+        """1/1 IS homozygous -- but for the VARIANT. Whether the sample carries this
+        multi-variant HAPLOTYPE twice is a different question and an unphased call
+        cannot answer it."""
+        positions = [_col(0, ["G"], [{"S": "1/1"}]),
+                     _col(1, ["G"], [{"S": "0/1"}])]
+        for h in _enumerate(positions):
+            if h.phase_state != oh.CONFIRMED:
+                self.assertEqual(h.carrier_slots, {})
+
+    def test_carriers_is_unchanged_in_every_case(self):
+        """The additive guarantee: no existing consumer sees a different value."""
+        for gt in ("1|1", "1|0", "0/1", "1/1"):
+            haps = _enumerate([_col(0, ["G"], [{"S": gt}])])
+            for h in haps:
+                self.assertIsInstance(h.carriers, set)
+                self.assertEqual(h.carriers, {"S"},
+                                 "carriers changed for gt=%s" % gt)
+
+    def test_two_samples_one_hom_one_het(self):
+        positions = [_col(0, ["G"], [{"HOM": "1|1", "HET": "1|0"}])]
+        hap = _by_set(_enumerate(positions))[frozenset([(0, "G")])]
+        self.assertEqual(hap.carriers, {"HOM", "HET"})
+        self.assertEqual(hap.carrier_slots.get("HOM"), 2)
+        self.assertEqual(hap.carrier_slots.get("HET"), 1)
+
+    def test_a_haploid_call_is_one_copy_not_two(self):
+        """A male chrX call is a single allele on its one haplotype: phase-resolved by
+        construction, but one copy, and calling it homozygous would be wrong."""
+        positions = [_col(0, ["G"], [{"S": "1"}])]
+        haps = _enumerate(positions)
+        for h in haps:
+            self.assertNotEqual(h.carrier_slots.get("S"), 2,
+                                "a haploid call read as homozygous")
+
+
 if __name__ == "__main__":
     unittest.main()

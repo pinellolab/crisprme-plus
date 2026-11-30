@@ -68,6 +68,7 @@ cannot break the legacy path (the dict-less branch is simply not taken).
 
 from __future__ import annotations
 
+import collections
 import itertools
 
 CONFIRMED = "CONFIRMED"
@@ -97,14 +98,21 @@ class ObservedHaplotype(object):
                     pos_c order (the legacy per-position info-row shape).
     """
 
-    __slots__ = ("variant_set", "carriers", "phase_state", "seq", "info")
+    __slots__ = ("variant_set", "carriers", "phase_state", "seq", "info",
+                 "carrier_slots")
 
-    def __init__(self, variant_set, carriers, phase_state, seq, info):
+    def __init__(self, variant_set, carriers, phase_state, seq, info,
+                 carrier_slots=None):
         self.variant_set = variant_set
         self.carriers = carriers
         self.phase_state = phase_state
         self.seq = seq
         self.info = info
+        # ``{sample: copies}`` for a CONFIRMED (phase-resolved) set: 2 is homozygous for
+        # this haplotype, 1 heterozygous. Empty on a PUTATIVE set, where the haplotypes
+        # are not resolved and a copy count would be an invention. Additive: ``carriers``
+        # is unchanged and every existing consumer reads it exactly as before.
+        self.carrier_slots = carrier_slots or {}
 
     def __repr__(self):
         return ("ObservedHaplotype(vset=%r, carriers=%r, phase=%s)"
@@ -226,6 +234,7 @@ def _per_sample_variant_sets(positions, parse_haplotypes, ploidy_of, chrom,
                     break
         if slots is not None:
             state_of = {}  # set -> its phase state, in first-seen slot order
+            copies_of = {}  # set -> HOW MANY of this sample's slots hold it
             for h, vset in slots.items():
                 if not vset:
                     continue
@@ -236,7 +245,14 @@ def _per_sample_variant_sets(positions, parse_haplotypes, ploidy_of, chrom,
                 state = CONFIRMED if verdict == KEEP else PUTATIVE
                 if state_of.get(key) != CONFIRMED:
                     state_of[key] = state  # two identical slots (hom) => one set
-            sets = list(state_of.items())
+                # ...AND HOW MANY THEY WERE. Collapsing to one set is right -- it IS
+                # one haplotype -- but the count is the zygosity, and dropping it here
+                # is why every search sidecar reports "unknown" while extract-flanks,
+                # which keeps its own sample:slot list, can tell you. Two slots holding
+                # the same set is homozygous FOR THAT HAPLOTYPE. A dropped slot is not
+                # counted: it does not carry the set.
+                copies_of[key] = copies_of.get(key, 0) + 1
+            sets = [(k, st, copies_of.get(k, 0)) for k, st in state_of.items()]
             if sets:
                 out[sid] = sets
             # A phased sample with no slot actually carrying an alt (all ref/missing)
@@ -292,7 +308,12 @@ def _per_sample_variant_sets(positions, parse_haplotypes, ploidy_of, chrom,
                 if slot_filter is not None:
                     cands = [c for c in cands if slot_filter(sid, None, c) != DROP]
                 if cands:
-                    out[sid] = [(c, PUTATIVE) for c in cands]
+                    # copies=None: an unphased sample's haplotypes are NOT resolved,
+                    # so "how many copies of THIS haplotype" has no answer. Its whole
+                    # diploid alt collection is one collapsed PUTATIVE set. (Zygosity
+                    # per VARIANT is still knowable from a 1/1 call -- that is a fact
+                    # about a variant, not about a haplotype, and is not this.)
+                    out[sid] = [(c, PUTATIVE, None) for c in cands]
     return out
 
 
@@ -328,16 +349,38 @@ def enumerate_observed_haplotypes(positions, refSeq, parse_haplotypes, ploidy_of
                                           max_unions=max_unions, choose=choose,
                                           slot_filter=slot_filter)
 
-    # Dedup: variant_set -> {carriers:set, confirmed_all:bool}. A set is CONFIRMED only
-    # if EVERY contributing (sample, path) was CONFIRMED cis.
+    # Dedup: variant_set -> {carriers:set, hits:Counter, confirmed_all:bool}. A set is
+    # CONFIRMED only if EVERY contributing (sample, path) was CONFIRMED cis.
+    #
+    # ZYGOSITY IS COUNTED HERE, BECAUSE HERE IS WHERE IT WAS BEING LOST. The loop below
+    # runs once per HAPLOTYPE SLOT, so a sample carrying the same set on both of its
+    # copies arrives twice -- and ``carriers`` is a set, which silently folds the two
+    # into one. The pipeline therefore computed homozygosity and discarded it on this
+    # line, which is why only extract-flanks (keeping its own sample:slot list) could
+    # report it and every search sidecar said "unknown".
+    #
+    # ``carriers`` keeps its type and every existing consumer is untouched; ``hits`` is
+    # an additive sibling, the same pattern read_panel_meta uses beside read_panel.
+    #
+    # WHAT A COUNT OF 2 MEANS, AND ONLY FOR A PHASED SAMPLE. A phased sample reaching
+    # this set on both slots really does carry it twice: homozygous FOR THIS HAPLOTYPE.
+    # An UNPHASED sample contributes its whole diploid alt collection as ONE collapsed
+    # PUTATIVE set (see the module docstring), so it arrives once however many copies it
+    # has -- its haplotypes are not resolved and cannot be, which is correct and is why
+    # nothing here infers zygosity from a PUTATIVE set. Zygosity per VARIANT is still
+    # knowable unphased (1/1 is homozygous without phasing) but that is a statement
+    # about a variant, not about a haplotype, and this structure is per haplotype.
     dedup = {}
     for sid, sets in per_sample.items():
-        for vset, phase_state in sets:
+        for vset, phase_state, copies in sets:
             slot = dedup.get(vset)
             if slot is None:
-                slot = {"carriers": set(), "confirmed_all": True}
+                slot = {"carriers": set(), "hits": {}, "confirmed_all": True}
                 dedup[vset] = slot
             slot["carriers"].add(sid)
+            if copies:
+                # Resolved: this sample holds the haplotype on `copies` of its slots.
+                slot["hits"][sid] = max(slot["hits"].get(sid, 0), copies)
             if phase_state != CONFIRMED:
                 slot["confirmed_all"] = False
 
@@ -357,5 +400,11 @@ def enumerate_observed_haplotypes(positions, refSeq, parse_haplotypes, ploidy_of
             phase_state=phase_state,
             seq=seq,
             info=info,
+            # Only for a CONFIRMED set: on a PUTATIVE one the haplotypes are not
+            # resolved, so a per-copy count would be an invention rather than a
+            # measurement. An unphased panel therefore reports no zygosity HERE, which
+            # is the honest answer -- its zygosity is a fact about variants, not about
+            # haplotypes nobody could phase.
+            carrier_slots=(dict(slot["hits"]) if phase_state == CONFIRMED else {}),
         ))
     return out
