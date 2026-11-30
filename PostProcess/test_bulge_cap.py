@@ -794,14 +794,19 @@ def _load_pool_search_indels(argv, os_system_sink):
     script = os.path.join(here, "pool_search_indels.py")
     with open(script) as fh:
         src = fh.read()
-    marker = "\nchrs = _dataset_chroms("
-    cut = src.index(marker)  # loud if the script's shape changes
-    defs_only = src[:cut]
+    # THE WHOLE MODULE, which is now safe to exec: the executable body lives behind
+    # __main__ and nothing opens a Pool at import. This used to cut the source at
+    # "\nchrs = _dataset_chroms(" and exec the prefix, relying on the argv-driven
+    # globals running at import time -- the very shape that fork-bombed under spawn.
+    # That cut was commented "loud if the script's shape changes", and it was: it is
+    # how the restructuring announced itself. Seeding through the module's own
+    # _init_worker is also closer to what a real worker does.
     ns = {"__name__": "pool_search_indels_under_test", "__file__": script}
     real_argv = sys.argv
     sys.argv = list(argv)
     try:
-        exec(compile(defs_only, script, "exec"), ns)
+        exec(compile(src, script, "exec"), ns)
+        ns["_init_worker"](ns["worker_config"](list(argv)))
     finally:
         sys.argv = real_argv
 

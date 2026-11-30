@@ -229,6 +229,23 @@ def _read_config(argv):
     return _g
 
 
+def worker_config(argv):
+    """The COMPLETE set a worker needs, from the parent's command line.
+
+    _read_config gives the argv-derived names; this adds the ones the parent derives
+    from them. One function, so a caller -- main(), a worker, or a test -- cannot end
+    up with a partial configuration, which is how a NameError reaches every worker at
+    once after the expensive setup.
+    """
+    cfg = _read_config(argv)
+    cfg["log_indels_dir"] = os.path.join(
+        cfg["current_working_directory"], "Dictionaries",
+        "log_indels_" + cfg["vcf_name"])
+    for _n in ("CHROMVIEWPREFIX", "NO_TARGETS"):
+        cfg[_n] = globals()[_n]        # module constants, not argv-derived
+    return cfg
+
+
 def _init_worker(cfg):
     """Seed a worker. Inert under fork; required under spawn."""
     globals().update(cfg)
@@ -727,7 +744,7 @@ def search_indels(chrom):
 def main():
     """The parent's work. Behind __main__ so a spawn child never re-runs it."""
     globals().update(_read_config(sys.argv))
-    log_indels_dir = os.path.join(current_working_directory, "Dictionaries", "log_indels_" + vcf_name)
+    log_indels_dir = worker_config(sys.argv)["log_indels_dir"]
     chrs = _dataset_chroms(vcf_dir, log_indels_dir)
     for _note in _window_notes():
         print(_note, flush=True)
