@@ -76,10 +76,12 @@ except Exception:  # any module absent in an old deploy -> no companion summary
 try:
     import observed_haplotypes as _obshap
     import phase_confirmation_companion as _phase_companion
+    import carrier_zygosity_companion as _zyg_companion
     import snp_snp_cooc_companion as _snpsnp_companion
 except Exception:  # module absent in an old deploy -> legacy dict path only
     _obshap = None
     _phase_companion = None
+    _zyg_companion = None
     _snpsnp_companion = None
 # 2.10.0: a SNP row's carrier whose haplotype holding the row's SNPs also holds an indel
 # that changes the target's bases does not have the row's sequence there (the enriched
@@ -149,6 +151,10 @@ _MAX_UNIONS = 16
 # legacy path stays allocation-identical, not just byte-identical.
 _phase_confirmation_rows = []
 _phase_confirmation_keys = set()
+# the zygosity companion's twin collectors: one row per dict-less variant off-target
+# whose haplotype was PHASE-RESOLVED, carrying each carrier's copy count
+_zygosity_rows = []
+_zygosity_keys = set()
 # 2.5.2 SNP+SNP co-occurrence companion accumulator (one row per emitted variant
 # off-target that USES >=2 co-occurring SNP alt alleles). Populated from BOTH the
 # observed enumerator (CONFIRMED/PUTATIVE) and the registry-only/capped finalizer
@@ -876,6 +882,40 @@ def _record_phase_confirmation(final_line, phase_state):
     _phase_confirmation_rows.append(rec)
 
 
+def _record_zygosity(final_line, carrier_slots):
+    """Record one off-target's per-carrier COPY COUNT for the additive zygosity
+    companion. PURE w.r.t. ``final_line`` (reads, never mutates).
+
+    WHY A COMPANION AND NOT A COLUMN. The count belongs beside the carrier list, but
+    ``Variant_samples_`` is read by every downstream consumer as a plain comma list of
+    sample ids, and both scorers address ``final_line`` by NEGATIVE INDEX -- so neither
+    reshaping that cell nor appending a column is safe. The phase flag solved the same
+    problem the same way, and this is deliberately its twin: same identity key, same
+    gate, same out-of-band file.
+
+    EMPTY FOR AN UNPHASED SAMPLE, by construction. carrier_slots is populated only for a
+    CONFIRMED (phase-resolved) haplotype; an unphased individual's haplotypes are not
+    resolved, so there is no "copies of THIS haplotype" to record and none is invented.
+    """
+    if not carrier_slots or _zyg_companion is None:
+        return
+    try:
+        rec = {name: final_line[idx] for name, idx in _OT_COL.items()}
+    except Exception:
+        return
+    key = (rec["Chromosome"], rec["Position"], rec["Direction"], rec["crRNA"],
+           rec["DNA"], rec["SNP"])
+    if key in _zygosity_keys:
+        return
+    _zygosity_keys.add(key)
+    # "sample:copies", sorted, so the cell reads like the carrier list beside it.
+    cell, hom, het = _zyg_companion.summarise(carrier_slots)
+    rec["Carrier_copies"] = cell
+    rec["N_homozygous"] = str(hom)
+    rec["N_heterozygous"] = str(het)
+    _zygosity_rows.append(rec)
+
+
 def _record_snp_snp_cooc(final_line, phase_state):
     """Record one variant off-target that USES >=2 co-occurring SNP alt alleles for the
     ADDITIVE SNP+SNP co-occurrence companion. PURE w.r.t. ``final_line`` (reads, never
@@ -932,7 +972,8 @@ def _record_snp_snp_cooc(final_line, phase_state):
 
 def _finalize_observed_entry(split, realTarget, refSeq_prerevert,
                              refSeq_with_bulges, guide_no_pam, revert, seq_prerevert,
-                             carriers, info, phase_state, cluster_to_save):
+                             carriers, info, phase_state, cluster_to_save,
+                             carrier_slots=None):
     """Materialize ONE observed haplotype into the finalized row + companion flag.
 
     Drives the EXACT same column writes (2/7/9/10/12/15/16/17), PAM check, PAM-
@@ -1008,6 +1049,7 @@ def _finalize_observed_entry(split, realTarget, refSeq_prerevert,
     # final_line so the bestMerge column count + scoring sentinels are unchanged) and
     # the ADDITIVE population-summary companion, both gated / deduped by identity.
     _record_phase_confirmation(final_line, phase_state)
+    _record_zygosity(final_line, carrier_slots)
     _record_snp_snp_cooc(final_line, phase_state)
     _collect_variant_off_target(final_line)
 
@@ -1787,7 +1829,7 @@ def _iupac_decomposition_observed(split, guide_no_pam, cluster_to_save):
         _finalize_observed_entry(
             split, realTarget, refSeq_final, refSeq_with_bulges, guide_no_pam,
             revert, hap.seq, sorted(hap.carriers), hap.info, hap.phase_state,
-            cluster_to_save,
+            cluster_to_save, getattr(hap, "carrier_slots", None),
         )
 
 
@@ -2767,6 +2809,26 @@ def _write_population_summary_companion():
         print("population-summary companion skipped for", current_chr, "-", _ps_err)
 
 
+def _write_zygosity_companion():
+    """ADDITIVE zygosity companion write. Guarded and gated exactly as the
+    phase-confirmation companion beside it; the file's shape and the reasoning behind
+    it live in ``carrier_zygosity_companion``.
+
+    It NEVER touches bestMerge or the Samples column, so the byte-identical legacy path
+    is unaffected; any error is caught, logged and skipped."""
+    if mygt is None or _zyg_companion is None:
+        return  # GATE: no genotype tier -> no dict-less enumeration -> no companion
+    if not _zygosity_rows:
+        return  # nothing phase-resolved on this chromosome
+    try:
+        out_path = outputFile + ".carrier_zygosity.tsv"
+        n = _zyg_companion.write_companion(out_path, _zygosity_rows)
+        print("Wrote carrier-zygosity companion (%d phase-resolved haplotype row[s]) "
+              "to %s" % (n, out_path))
+    except Exception as _zg_err:  # ADDITIVE + guarded: never break the run
+        print("carrier-zygosity companion skipped for", current_chr, "-", _zg_err)
+
+
 def _write_phase_confirmation_companion():
     """ADDITIVE phase-confirmation companion write. FULLY GUARDED + GATED on the
     dict-less branch (``mygt``).
@@ -3228,6 +3290,7 @@ cfd_dataframe.to_csv(outputFile + ".CFDGraph.txt", sep="\t", index=False)
 _write_population_summary_companion()
 # ADDITIVE + guarded + gated-on-mygt: dict-less phase-confirmation companion TSV.
 _write_phase_confirmation_companion()
+_write_zygosity_companion()
 # ADDITIVE + guarded + gated-on-myreg: SNP+SNP co-occurrence companion TSV.
 _write_snp_snp_cooc_companion()
 # the high-variant-density BED, the four-allele positions, and the notes on dense windows,

@@ -2040,5 +2040,89 @@ class TestAMeasuredZeroIsNotAnUnmeasuredOne(HaplotypeScoresMixin, unittest.TestC
         self.assertNotIn("ZERO ALT HAPLOTYPES", text)
 
 
+class TestZygosityFromTheRunsOwnCompanion(HaplotypeScoresMixin, unittest.TestCase):
+    """The per-haplotype results columns give BARE sample names, so this file could
+    only ever say "unknown" about zygosity. A PHASED run now writes the copy count out
+    of band and this reads it, turning a true-but-avoidable "unknown" into the
+    measurement. An UNPHASED run writes no companion, and absence must stay "unknown" --
+    never 0, which would read as "none are homozygous"."""
+
+    def _companion(self, rows, chrom="chr1"):
+        path = os.path.join(self.dir, "x.carrier_zygosity.tsv")
+        cols = ["Chromosome", "Position", "Direction", "crRNA", "DNA", "SNP",
+                "Carrier_copies", "N_homozygous", "N_heterozygous"]
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write("# a carrier-zygosity companion\n")
+            fh.write("\t".join(cols) + "\n")
+            for snp, cell in rows:
+                fh.write("\t".join([chrom, "100", "+", SPACER, "ACGT", snp, cell,
+                                     "0", "0"]) + "\n")
+        return path
+
+    def test_a_phased_run_measures_it(self):
+        self._companion([("chr1_100_A_C", "s1:2,s2:1")])
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C",
+                     samples="s1,s2")]
+        _res, text, msgs = self._run(rows)
+        r = self._parse(text)[0]
+        self.assertEqual((r["carriers_homozygous"], r["carriers_heterozygous"]),
+                         ("1", "1"))
+        self.assertTrue([m for m in msgs if "MEASURED here" in m], msgs)
+
+    def test_without_a_companion_it_stays_unknown_not_zero(self):
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C",
+                     samples="s1,s2")]
+        _res, text, msgs = self._run(rows)
+        r = self._parse(text)[0]
+        self.assertEqual((r["carriers_homozygous"], r["carriers_heterozygous"]),
+                         ("unknown", "unknown"))
+        self.assertTrue([m for m in msgs if "never 0" in m], msgs)
+
+    def test_a_carrier_the_companion_does_not_name_leaves_a_floor_not_a_guess(self):
+        """An unphased individual has no row there. Calling them heterozygous by
+        default would invent a measurement; the count is marked a floor instead."""
+        self._companion([("chr1_100_A_C", "s1:2")])
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C",
+                     samples="s1,s2,s3")]
+        _res, text, _msgs = self._run(rows)
+        r = self._parse(text)[0]
+        self.assertEqual(r["n_carriers"], "3")
+        self.assertTrue(r["carriers_homozygous"].endswith("+"),
+                        "a partial count must say it is a floor: %r"
+                        % r["carriers_homozygous"])
+
+    def test_a_companion_for_another_haplotype_is_not_applied_here(self):
+        self._companion([("chr9_999_G_T", "s1:2")])
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C",
+                     samples="s1,s2")]
+        _res, text, _msgs = self._run(rows)
+        self.assertEqual(self._parse(text)[0]["carriers_homozygous"], "unknown")
+
+    def test_the_variant_set_order_does_not_break_the_join(self):
+        self._companion([("chr1_101_G_T,chr1_100_A_C", "s1:2")])
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004,
+                     "chr1_100_A_C,chr1_101_G_T", samples="s1")]
+        _res, text, _msgs = self._run(rows)
+        self.assertEqual(self._parse(text)[0]["carriers_homozygous"], "1")
+
+    def test_an_unreadable_companion_never_costs_the_file(self):
+        path = os.path.join(self.dir, "x.carrier_zygosity.tsv")
+        with io.open(path, "wb") as fh:
+            fh.write(b"\x00\x01 not a tsv")
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C",
+                     samples="s1")]
+        _res, text, _msgs = self._run(rows)
+        self.assertTrue(self._parse(text), "an additive companion broke the file")
+
+    def test_the_explicit_slot_form_still_wins(self):
+        """extract-flanks' SAMPLE:slot is per-carrier and more direct; a companion must
+        not override it."""
+        self._companion([("chr1_100_A_C", "s1:1")])
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, "chr1_100_A_C",
+                     samples="s1:0,s1:1")]
+        _res, text, _msgs = self._run(rows)
+        self.assertEqual(self._parse(text)[0]["carriers_homozygous"], "1")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
