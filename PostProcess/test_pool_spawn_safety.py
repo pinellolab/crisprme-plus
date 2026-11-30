@@ -27,6 +27,7 @@ import io
 import os
 import subprocess
 import sys
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -274,6 +275,89 @@ class TestEveryGlobalTheWorkerReadsIsSeeded(unittest.TestCase):
             for n in (self._declared(name) or set()):
                 self.assertIn(n, bound, "%s seeds %r, which is never assigned"
                               % (name, n))
+
+
+class TestTheSeededValuesAreActuallyPopulated(unittest.TestCase):
+    """Naming the globals is not enough; they have to HOLD something.
+
+    Wrapping each script's body in main() made every name it assigns a LOCAL, so
+    building the worker config from globals() alone picked up the module-level None
+    placeholders -- and the worker passed None where crispritz.py expected a PAM file.
+    The static test above passed throughout, because the names WERE seeded. This one
+    runs the real code path and looks at the values.
+    """
+
+    def _capture_initargs(self, name, argv):
+        """Run the module's main() with a stubbed Pool, and return what it seeded."""
+        path = os.path.join(_HERE, name)
+        with io.open(path, encoding="utf-8") as fh:
+            src = fh.read()
+        captured = {}
+
+        class _StubPool(object):
+            def __init__(self, processes=None, initializer=None, initargs=()):
+                captured["initializer"] = initializer
+                captured["cfg"] = initargs[0] if initargs else None
+                raise _Stop()          # stop before any real work
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        class _Stop(Exception):
+            pass
+
+        ns = {"__name__": "under_test", "__file__": path}
+        real_argv = sys.argv
+        sys.argv = list(argv)
+        try:
+            exec(compile(src, path, "exec"), ns)
+            ns["Pool"] = _StubPool
+            try:
+                ns["main"]()
+            except _Stop:
+                pass
+            except Exception:
+                pass                   # the parent may fail elsewhere; we want the cfg
+        finally:
+            sys.argv = real_argv
+        return captured.get("cfg"), ns
+
+    def _fixture_argv(self):
+        """Enough of an indels folder that main() actually REACHES the Pool.
+
+        The first version of these tests passed /tmp paths that do not exist, so
+        main() returned early and both tests SKIPPED -- proving nothing, which is the
+        same inert-check shape this suite exists to catch.
+        """
+        d = tempfile.mkdtemp(prefix="poolcfg_")
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "fake_ds_chr1"), exist_ok=True)
+        with io.open(os.path.join(d, "fake_ds_chr1", "chr1.fa"), "w") as fh:
+            fh.write(">chr1\nACGT\n")
+        pam = os.path.join(d, "pam.txt")
+        with io.open(pam, "w") as fh:
+            fh.write("N" * 21 + "RG 3\n")
+        return ["pool_index_indels.py", d, pam, "NRG", "hg38", "ds", "2", "1"]
+
+    def test_the_index_worker_receives_no_none(self):
+        cfg, ns = self._capture_initargs("pool_index_indels.py",
+                                         self._fixture_argv())
+        self.assertIsNotNone(cfg, "main() never reached the Pool: this test would "
+                                  "otherwise prove nothing")
+        nones = sorted(k for k, v in cfg.items() if v is None)
+        self.assertEqual(nones, [],
+                         "seeded but unpopulated: %s -- the worker would use None "
+                         "where a path or a PAM file is expected" % nones)
+
+    def test_every_declared_name_is_present_in_what_was_seeded(self):
+        cfg, ns = self._capture_initargs("pool_index_indels.py",
+                                         self._fixture_argv())
+        self.assertIsNotNone(cfg, "main() never reached the Pool")
+        for n in ns["WORKER_GLOBALS"]:
+            self.assertIn(n, cfg, "%s was declared but not seeded" % n)
 
 
 if __name__ == "__main__":

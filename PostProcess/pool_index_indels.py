@@ -369,7 +369,13 @@ def main():
         # GRAPH rather than from memory. Seeding build_pam_arg but not build_pam left
         # the workers raising NameError -- caught by the index-build benchmark in CI,
         # which is the one gate that actually runs this path.
-        _cfg = {k: globals()[k] for k in WORKER_GLOBALS}
+        # LOCALS OVER GLOBALS. Wrapping the body in main() made every name it
+        # assigns a LOCAL, so reading these from globals() alone picked up the
+        # module-level None placeholders -- and the worker passed None where
+        # crispritz.py expected a PAM file. The names are the same; the scope is not.
+        _scope = dict(globals())
+        _scope.update(locals())
+        _cfg = {k: _scope[k] for k in WORKER_GLOBALS}
         with Pool(processes=int(ncpus), initializer=_init_worker,
                   initargs=(_cfg,)) as pool:
             statuses = pool.map(index_indels, chrs)

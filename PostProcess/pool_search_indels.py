@@ -762,7 +762,11 @@ def main():
     # with Pool(processes=t) as pool:
     # Seeded, not left to re-derive: inert under fork, required under spawn.
     # Every module global search_indels and its callees read, from the call graph.
-    _cfg = {k: globals()[k] for k in WORKER_GLOBALS}
+    # LOCALS OVER GLOBALS: main() assigns several of these, and an assignment
+    # inside a function is a local, so globals() alone yields the None placeholders.
+    _scope = dict(globals())
+    _scope.update(locals())
+    _cfg = {k: _scope[k] for k in WORKER_GLOBALS}
     with Pool(processes=threads, initializer=_init_worker, initargs=(_cfg,)) as pool:
         outcomes = pool.map(search_indels, chrs)
     if REFUSED in outcomes:
