@@ -375,9 +375,18 @@ def main():
         # assigns a LOCAL, so reading these from globals() alone picked up the
         # module-level None placeholders -- and the worker passed None where
         # crispritz.py expected a PAM file. The names are the same; the scope is not.
-        _scope = dict(globals())
-        _scope.update(locals())
-        _cfg = {k: _scope[k] for k in WORKER_GLOBALS}
+        # PUBLISHED, not merged from locals. main() derives build_pam/build_pam_arg;
+        # holding them only as locals works for the workers (the merge below used to
+        # carry them) but leaves the module globals at None for any PARENT-side helper
+        # that reads them -- which is precisely how the sibling script lost its
+        # fake-indel window warning. Publishing them makes the two views one.
+        globals().update(build_pam=build_pam, build_pam_arg=build_pam_arg)
+        _cfg = {k: globals()[k] for k in WORKER_GLOBALS}
+        _unset = sorted(k for k, v in _cfg.items() if v is None)
+        if _unset:
+            sys.exit("pool_index_indels: not configured: %s. These are read by the "
+                     "index workers and are still at their import-time placeholder."
+                     % ", ".join(_unset))
         with Pool(processes=int(ncpus), initializer=_init_worker,
                   initargs=(_cfg,)) as pool:
             statuses = pool.map(index_indels, chrs)

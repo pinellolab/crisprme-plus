@@ -743,8 +743,15 @@ def search_indels(chrom):
 
 def main():
     """The parent's work. Behind __main__ so a spawn child never re-runs it."""
-    globals().update(_read_config(sys.argv))
-    log_indels_dir = worker_config(sys.argv)["log_indels_dir"]
+    # THE COMPLETE CONFIG, PUBLISHED, NOT A PARTIAL ONE PLUS A LOCAL. worker_config is
+    # _read_config plus the names the parent derives (log_indels_dir); its docstring
+    # says why it is one function: "a caller -- main(), a worker, or a test -- cannot
+    # end up with a partial configuration". main() called the PARTIAL one and kept the
+    # derived name as a LOCAL, so the module global stayed at its None placeholder --
+    # and _window_notes(), which reads it as a global, silently found no windows and
+    # printed no warning. The workers were fine, because the Pool seeding below merged
+    # main()'s locals; that merge is exactly what hid it.
+    globals().update(worker_config(sys.argv))
     chrs = _dataset_chroms(vcf_dir, log_indels_dir)
     for _note in _window_notes():
         print(_note, flush=True)
@@ -762,11 +769,17 @@ def main():
     # with Pool(processes=t) as pool:
     # Seeded, not left to re-derive: inert under fork, required under spawn.
     # Every module global search_indels and its callees read, from the call graph.
-    # LOCALS OVER GLOBALS: main() assigns several of these, and an assignment
-    # inside a function is a local, so globals() alone yields the None placeholders.
-    _scope = dict(globals())
-    _scope.update(locals())
-    _cfg = {k: _scope[k] for k in WORKER_GLOBALS}
+    # main() now PUBLISHES its configuration above instead of holding any of it in a
+    # local, so globals() alone is the whole set and no locals() merge is needed. The
+    # guard is the point: a None here is the module's import-time placeholder, which
+    # means a name never got configured. Refusing names it, instead of handing every
+    # worker a None that fails later and further away.
+    _cfg = {k: globals()[k] for k in WORKER_GLOBALS}
+    _unset = sorted(k for k, v in _cfg.items() if v is None)
+    if _unset:
+        sys.exit("pool_search_indels: not configured: %s. These are read by the "
+                 "search workers and are still at their import-time placeholder, so "
+                 "the search would run without them." % ", ".join(_unset))
     with Pool(processes=threads, initializer=_init_worker, initargs=(_cfg,)) as pool:
         outcomes = pool.map(search_indels, chrs)
     if REFUSED in outcomes:

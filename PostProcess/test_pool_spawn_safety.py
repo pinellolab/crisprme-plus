@@ -407,5 +407,82 @@ class TestAConstantIsNotConfiguration(unittest.TestCase):
                          % vals)
 
 
+class MainPublishesItsConfigTest(unittest.TestCase):
+    """main() must hold NO part of the configuration in a local.
+
+    THE BUG THIS PINS. pool_search_indels.main() called the PARTIAL config reader and
+    then kept the derived name as a LOCAL:
+
+        globals().update(_read_config(sys.argv))
+        log_indels_dir = worker_config(sys.argv)["log_indels_dir"]
+
+    The workers were fine -- the Pool seeding merged main()'s locals -- so nothing
+    failed there. But _window_notes() reads log_indels_dir as a GLOBAL, found the
+    module's None placeholder, and silently printed no fake-indel window warning: a
+    search whose targets need more bases than the windows hold said nothing. The
+    locals-over-globals merge is what hid it, by making the two views disagree while
+    only the quieter one was wrong.
+
+    So: a name the workers need must never be a local of main(). Then globals() alone
+    is the whole configuration and the parent's own helpers see what the workers see.
+    """
+
+    def test_main_assigns_no_name_the_workers_read(self):
+        for name in POOL_SCRIPTS:
+            tree = _tree(name)
+            wanted = set(_worker_globals(name)) if "_worker_globals" in globals() \
+                else set(_declared_worker_globals(tree))
+            main = next((n for n in tree.body
+                         if isinstance(n, ast.FunctionDef) and n.name == "main"), None)
+            if main is None:
+                continue
+            assigned = set()
+            for node in ast.walk(main):
+                if isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            assigned.add(t.id)
+                elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and isinstance(
+                        node.target, ast.Name):
+                    assigned.add(node.target.id)
+            # a name main() both assigns and publishes via globals().update(a=a) is
+            # fine: the published value is what every reader sees
+            published = set()
+            for node in ast.walk(main):
+                if (isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "update"
+                        and isinstance(node.func.value, ast.Call)
+                        and getattr(node.func.value.func, "id", "") == "globals"):
+                    published |= {kw.arg for kw in node.keywords if kw.arg}
+            leaked = sorted((assigned & wanted) - published)
+            self.assertEqual(leaked, [],
+                             "%s: main() holds %s as a local. The workers get it from "
+                             "the Pool seeding, but every parent-side helper reads the "
+                             "module global and gets the None placeholder."
+                             % (name, ", ".join(leaked)))
+
+    def test_the_pool_config_is_guarded_against_an_unset_name(self):
+        """A None in the seeded config is the import-time placeholder: a name that was
+        never configured. Refusing names it, instead of handing every worker a None
+        that fails later and somewhere else."""
+        for name in POOL_SCRIPTS:
+            src = io.open(os.path.join(_HERE, name), encoding="utf-8").read()
+            self.assertIn("is None", src,
+                          "%s seeds its workers without checking for an unset name"
+                          % name)
+            self.assertIn("not configured:", src,
+                          "%s does not say which name is unset" % name)
+
+
+def _declared_worker_globals(tree):
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "WORKER_GLOBALS"
+                for t in node.targets):
+            return [e.value for e in node.value.elts]
+    return []
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
