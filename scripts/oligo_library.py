@@ -113,7 +113,7 @@ _DNA = re.compile(r"^[ACGTN]+$")
 
 COLUMNS = [
     "candidate_id", "allele", "barcode",
-    "integrant", "integrant_length",
+    "integrant", "integrant_length", "pad_added",
     "forward_oligo", "reverse_oligo",
     "chrom", "target_start", "target_strand", "guide",
     "variants", "haplotype", "target_found",
@@ -260,8 +260,8 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
           five_prime=DEFAULT_FIVE_PRIME, umi_length=DEFAULT_UMI_LENGTH,
           forward_tail=DEFAULT_FORWARD_TAIL,
           reverse_head=DEFAULT_REVERSE_HEAD, reverse_tail=DEFAULT_REVERSE_TAIL,
-          avoid=None, min_score=None, bearing_only=True, enforce_length=False,
-          preset_name=None, log=None):
+          avoid=None, min_score=None, bearing_only=True, length_policy="variable",
+          pad_with="A", preset_name=None, log=None):
     """Write the library. Returns ``(n_members, n_sites)``."""
     say = log or (lambda m: print(m, file=sys.stderr))
     avoid = DEFAULT_AVOID if avoid is None else avoid
@@ -277,8 +277,12 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
             "this assay does not require" % (len(orderable),
                                              os.path.basename(roster_path)))
 
+    if length_policy not in ("variable", "drop", "pad"):
+        raise LibraryError("--length-policy must be variable, drop or pad, not %r"
+                           % length_policy)
     members, sites, skipped = [], set(), collections.Counter()
     off_length = collections.Counter()
+    padded = collections.Counter()
     for rec in read_tsv(flanks):
         found = (rec.get("target_found") or "").strip().lower()
         if bearing_only and found != "yes":
@@ -299,6 +303,23 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
             # An N cannot be synthesised as one defined molecule.
             skipped["sequence-contains-N"] += 1
             continue
+        if integrant_length and len(seq) != integrant_length and length_policy == "pad":
+            # PADDED TO A FIXED LENGTH, AND SAID SO. The filler is NOT genomic -- we
+            # only have the bases extract-flanks cut -- so it is a stated constant,
+            # written into pad_added on the row. For genomic context instead, re-cut
+            # the flanks at a wider window; the tool reads whatever that gives.
+            short = integrant_length - len(seq)
+            if short > 0:
+                left = short // 2
+                seq = (pad_with * integrant_length)[:left] + seq + \
+                      (pad_with * integrant_length)[:short - left]
+                padded[len(seq)] += 1
+                pad_note = "+%dnt non-genomic filler" % short
+            else:
+                skipped["longer-than-%d-cannot-pad" % integrant_length] += 1
+                continue
+        else:
+            pad_note = ""
         if integrant_length and len(seq) != integrant_length:
             # KEPT UNLESS ASKED OTHERWISE. An indel or a bulge MOVES the target span,
             # so a haplotype's integrant is legitimately not the nominal length: on
@@ -308,7 +329,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
             # exists to surface. The distribution is reported; --enforce-length makes
             # it a filter, which is a vector decision, not ours.
             off_length[len(seq)] += 1
-            if enforce_length:
+            if length_policy == "drop":
                 skipped["length-%d-not-%d" % (len(seq), integrant_length)] += 1
                 continue
 
@@ -333,6 +354,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
             "allele": allele,
             "integrant": seq,
             "integrant_length": str(len(seq)),
+            "pad_added": pad_note or "-",
             "chrom": chrom,
             "target_start": rec.get("target_start", "") or "-",
             "target_strand": rec.get("target_strand", "") or "-",
@@ -354,16 +376,20 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
 
     for reason, n in sorted(skipped.items()):
         say("oligo-library: skipped %d candidate(s): %s" % (n, reason))
-    if off_length:
-        total = sum(off_length.values())
-        say("oligo-library: %d candidate(s) are not %d nt (%s). An indel or a bulge "
-            "MOVES the target span, so this is the genome, not an error -- and these "
-            "are the candidates an indel-aware tool exists to surface. They are %s. "
-            "Check your vector tolerates a mixed-length pool, or pass "
-            "--enforce-length to drop them."
+    if off_length or padded:
+        total = sum(off_length.values()) + sum(padded.values())
+        what = {"variable": "KEPT at their own lengths, so the pool is MIXED-LENGTH",
+                "drop": "DROPPED (--length-policy drop)",
+                "pad": "PADDED to %d nt with non-genomic filler, recorded per row in "
+                       "pad_added" % integrant_length}[length_policy]
+        say("oligo-library: %d candidate(s) are not the nominal %d nt (%s). An indel "
+            "or a bulge MOVES the target span, so this is the genome, not an error -- "
+            "and these are the candidates an indel-aware tool exists to surface. They "
+            "are %s."
             % (total, integrant_length,
-               ", ".join("%dnt=%d" % kv for kv in sorted(off_length.items())),
-               "DROPPED (--enforce-length)" if enforce_length else "KEPT"))
+               ", ".join("%dnt=%d" % kv for kv in
+                         sorted(list(off_length.items()) + list(padded.items()))),
+               what))
 
     if not members:
         raise LibraryError(
@@ -412,7 +438,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         out.write(header_text(flanks, fasta, scores_path, roster_path, rows,
                               integrant_length, barcode_length, avoid, min_score,
                               preset_name, five_prime, umi_length, forward_tail,
-                              reverse_head, reverse_tail))
+                              reverse_head, reverse_tail, length_policy))
         writer = csv.DictWriter(out, fieldnames=COLUMNS, delimiter="\t",
                                 lineterminator="\n", extrasaction="ignore",
                                 quoting=csv.QUOTE_NONE, quotechar=None)
@@ -457,7 +483,8 @@ def _check(rows, avoid, say):
 
 def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
                 barcode_length, avoid, min_score, preset_name=None, five_prime="",
-                umi_length=0, forward_tail="", reverse_head="", reverse_tail=""):
+                umi_length=0, forward_tail="", reverse_head="", reverse_tail="",
+                length_policy="variable"):
     """The preconditions travel WITH the order."""
     alt = sum(1 for r in rows if r["allele"] == "alternative")
     out = []
@@ -511,6 +538,14 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
          % ", ".join("%s (%s)" % (k, v) for k, v in sorted(avoid.items())))
     line("#   Those sites are avoided because the insert is cloned at BsmBI: a barcode")
     line("#   containing one would cut the insert it labels.")
+    line("#")
+    line("# LENGTH POLICY: %s." % length_policy)
+    line("#   An indel or a bulge MOVES the target span, so a haplotype's oligo is")
+    line("#   legitimately not the nominal length. 'variable' keeps every candidate")
+    line("#   and the pool is MIXED-LENGTH; 'drop' keeps the pool uniform and loses")
+    line("#   those candidates; 'pad' keeps both, extending short oligos with filler")
+    line("#   that is NOT genomic and is recorded per row in pad_added. Which is")
+    line("#   right is a property of your vector, not of this file.")
     line("#")
     line("# DEDUPLICATED BY SEQUENCE. Two candidates with the identical integrant are")
     line("#   one molecule in the pool, and the read IS the sequence, so they could")
@@ -566,10 +601,22 @@ def main(argv=None):
                         "the paper's). Candidates differing from it are reported and "
                         "KEPT -- an indel or bulge legitimately moves the span."
                         % DEFAULT_INTEGRANT_LENGTH)
-    p.add_argument("--enforce-length", action="store_true",
-                   help="drop candidates that are not --integrant-length. On a real "
-                        "run this removes most indel-bearing haplotypes (167 of 235 "
-                        "on the delivered shortlist), so it is off by default.")
+    p.add_argument("--length-policy", default="variable",
+                   choices=("variable", "drop", "pad"),
+                   help="what to do with a candidate whose oligo is not "
+                        "--integrant-length, which an indel or bulge makes common "
+                        "(167 of 235 on the delivered shortlist). 'variable' "
+                        "(default) keeps every one, giving a MIXED-LENGTH pool. "
+                        "'drop' keeps the pool uniform and loses those candidates. "
+                        "'pad' keeps both by extending the short ones with "
+                        "--pad-with, which is NOT genomic sequence and is recorded in "
+                        "the pad_added column. Which one is right is a property of "
+                        "your vector, so there is no safe default beyond keeping "
+                        "everything and saying so.")
+    p.add_argument("--pad-with", default="A",
+                   help="the filler --length-policy pad uses (default A). It is "
+                        "written symmetrically around the oligo and is never "
+                        "presented as genomic.")
     p.add_argument("--barcode-length", type=int, default=None,
                    help="per-candidate barcode (default %d, the paper's)"
                         % DEFAULT_BARCODE_LENGTH)
@@ -638,7 +685,8 @@ def main(argv=None):
               reverse_tail=pick(args.reverse_tail, "reverse_tail"),
               avoid=avoid, min_score=args.min_score,
               bearing_only=not args.include_non_bearing,
-              enforce_length=args.enforce_length, preset_name=args.preset)
+              length_policy=args.length_policy, pad_with=args.pad_with,
+              preset_name=args.preset)
     except LibraryError as exc:
         print("Error: %s" % exc, file=sys.stderr)
         return 2

@@ -102,20 +102,53 @@ class TestTheIntegrantGeometry(LibraryFixture):
         self.assertEqual(body[0]["integrant"], INTEGRANT)
         self.assertEqual(body[0]["integrant_length"], "32")
 
-    def test_an_off_length_candidate_is_kept_and_reported(self):
+    def test_variable_is_the_default_and_keeps_an_off_length_candidate(self):
         """An indel moves the span. Dropping these by default removed 71% of the real
         library, and they are the ones an indel-aware tool exists to surface."""
         short = INTEGRANT[:-1]
         _res, body, msgs, _t = self._run([_flank()], {"r1_hap1": short})
         self.assertEqual(len(body), 1, "an indel-bearing candidate was dropped")
-        note = [m for m in msgs if "not 32 nt" in m]
+        note = [m for m in msgs if "not the nominal 32 nt" in m]
         self.assertTrue(note, msgs)
-        self.assertIn("KEPT", note[0])
+        self.assertIn("MIXED-LENGTH", note[0])
+        self.assertEqual(body[0]["pad_added"], "-")
 
-    def test_enforce_length_drops_it_and_says_so(self):
+    def test_drop_keeps_the_pool_uniform_and_loses_the_candidate(self):
         short = INTEGRANT[:-1]
         with self.assertRaises(al.LibraryError):
-            self._run([_flank()], {"r1_hap1": short}, enforce_length=True)
+            self._run([_flank()], {"r1_hap1": short}, length_policy="drop")
+
+    def test_pad_keeps_both_and_never_presents_filler_as_genomic(self):
+        """The third option: a uniform pool WITHOUT losing indel-bearing candidates.
+        The filler is not genome -- we only have the bases extract-flanks cut -- so
+        every padded row says how much was added."""
+        short = INTEGRANT[:-3]
+        _res, body, msgs, _t = self._run([_flank()], {"r1_hap1": short},
+                                         length_policy="pad", pad_with="A")
+        r = body[0]
+        self.assertEqual(len(r["integrant"]), 32, "pad did not reach the nominal length")
+        self.assertEqual(r["integrant_length"], "32")
+        self.assertIn("non-genomic", r["pad_added"])
+        self.assertIn("3nt", r["pad_added"].replace("+3nt", "3nt"))
+        self.assertIn(short, r["integrant"], "the genomic bases must survive intact")
+
+    def test_pad_cannot_shorten_an_over_length_oligo(self):
+        """Trimming would remove real genomic context the alignment depends on."""
+        long_seq = INTEGRANT + "AAAA"
+        with self.assertRaises(al.LibraryError):
+            self._run([_flank()], {"r1_hap1": long_seq}, length_policy="pad")
+
+    def test_an_unknown_policy_refuses(self):
+        with self.assertRaises(al.LibraryError):
+            self._run([_flank()], {"r1_hap1": INTEGRANT}, length_policy="shrink")
+
+    def test_the_header_records_which_policy_ran(self):
+        for policy in ("variable", "pad"):
+            self.setUp()
+            _res, _b, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT},
+                                           length_policy=policy)
+            head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+            self.assertIn("LENGTH POLICY: %s" % policy, head)
 
     def test_a_mixed_length_pool_warns(self):
         rows = [_flank(fid="a"), _flank(fid="b", start="200",
