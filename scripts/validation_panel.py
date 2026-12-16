@@ -415,8 +415,14 @@ def build(out_path, flanks=None, scores=None, roster=None, haplotypes=None,
     roster_ix = collapse_roster(roster, max_examples)
     annot_ix = index_by(annotation, lambda r: first(r, "flank_row_id", "row_id"),
                         keep=_ANNOT_FIELDS)
-    lib_ix = index_by(library, lambda r: (r.get("chrom", ""),
-                                          norm_variants(r.get("variants", ""))))
+    # KEYED ON (row_id, haplotype), the exact key the library already carries -- not
+    # on the variant set. A reference flank has NO variants, so every reference row of
+    # a chromosome hashed to the same (chrom, "") bucket and matched whichever library
+    # member landed there: 432 rows came back "in-library" on a real guide, for a
+    # library of 264 members over 275 target-bearing rows. The same shape as the
+    # roster bug below; an empty key is not a key.
+    lib_ix = index_by(library, lambda r: ((r.get("row_id") or "").strip(),
+                                          (r.get("haplotype") or "").strip()))
 
     rows, sites, hits = [], set(), collections.Counter()
     for rec in read_tsv(flanks):
@@ -434,9 +440,15 @@ def build(out_path, flanks=None, scores=None, roster=None, haplotypes=None,
         raw = norm_variants(rec.get("variants", ""))
 
         def pick(ix):
+            """A variant-keyed lookup. NEVER on an empty set: a row with no variants
+            is the reference, and matching it against a variant table's own empty
+            bucket attaches another haplotype's facts to it."""
+            if not (narrowed or raw):
+                return {}
             return ix.get((chrom, narrowed)) or ix.get((chrom, raw)) or {}
 
-        srow, hrow, lrow = pick(score_ix), pick(hap_ix), pick(lib_ix)
+        srow, hrow = pick(score_ix), pick(hap_ix)
+        lrow = lib_ix.get((row_id, rec.get("haplotype", "").strip()), {})
         rrow = roster_ix.get((row_id, rec.get("haplotype", "").strip()), {})
         arow = annot_ix.get(row_id, {})
         # THREE BUCKETS, NOT TWO. A reference flank carries no variants, so a

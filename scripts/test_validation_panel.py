@@ -244,6 +244,39 @@ class PanelTest(unittest.TestCase):
         for r in vp.read_tsv(self.out):
             self.assertEqual(r["phase"], vp.NOT_SUPPLIED)
 
+    def test_a_reference_flank_matches_no_library_member(self):
+        """AN EMPTY VARIANT SET IS NOT A KEY. Keying the library on the variant set
+        put every reference flank of a chromosome in the same (chrom, "") bucket, so
+        each matched whichever member landed there: 432 of 598 rows came back
+        'in-library' on a real guide, for a library of 264 members over 275
+        target-bearing rows. The library carries row_id and haplotype; those are the
+        key."""
+        flanks = write(os.path.join(self.dir, "libref.tsv"), FLANK_HEADER,
+                       flank_row(1, hap="ref", variants=""),
+                       flank_row(1, hap="hap1", variants="chr1_1005_A_G"))
+        lib = write(os.path.join(self.dir, "lib.tsv"),
+                    "row_id\thaplotype\tchrom\tvariants\tbarcode",
+                    "1\thap1\tchr1\tchr1_1005_A_G\tACGTACGTA")
+        vp.build(self.out, flanks=flanks, library=lib, log=lambda m: None)
+        by_hap = {r["haplotype"]: r for r in vp.read_tsv(self.out)}
+        self.assertEqual(by_hap["hap1"]["oligo_barcode"], "ACGTACGTA")
+        self.assertEqual(by_hap["ref"]["oligo_barcode"], "not-in-library")
+        self.assertIn("in-library", by_hap["hap1"]["suggested_assay"])
+        self.assertIn("synthesise-it", by_hap["ref"]["suggested_assay"])
+
+    def test_a_reference_flank_matches_no_variant_keyed_table(self):
+        """The same guard, for the score and haplotype tables: a source row that
+        happens to carry an empty variant cell must not become every reference
+        flank's answer."""
+        flanks = write(os.path.join(self.dir, "ref2.tsv"), FLANK_HEADER,
+                       flank_row(1, hap="ref", variants=""))
+        scores = write(os.path.join(self.dir, "s_empty.tsv"),
+                       "chrom\tvariant_set\tcrispr_bulge",
+                       "chr1\t\t0.99")
+        vp.build(self.out, flanks=flanks, scores=scores, log=lambda m: None)
+        row = list(vp.read_tsv(self.out))[0]
+        self.assertEqual(row["crispr_bulge"], vp.NOT_JOINED)
+
     def test_a_reference_flank_is_not_counted_as_a_join_miss(self):
         """extract-flanks writes the REFERENCE flank of every row -- 300 of the 598
         rows on a real guide. It carries no variants, so a variant-keyed table can
