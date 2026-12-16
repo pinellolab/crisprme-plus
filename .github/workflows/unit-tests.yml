@@ -586,6 +586,18 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_carrier_zygosity_companion -v
 
+      - name: "The ABSOLVE-seq stand-in library is synthesis-ready"
+        # scripts/absolve_library.py emits the oligo pool ABSOLVE-seq needs (Lin et al.
+        # 2024): a 32 nt integrant per candidate -- 3 + 20 + 3 + 6, which is
+        # extract-flanks' own default window -- with a derived barcode and the paper's
+        # adapters. Pins that an off-length candidate is KEPT (an indel moves the span:
+        # 167 of 235 real target-bearing candidates are 26..36 nt, and enforcing 32
+        # silently dropped 71% of the library), that reference AND alternative are both
+        # emitted, that barcodes are deterministic and free of the BsmBI/XhoI cloning
+        # sites, and that identical integrants collapse to one molecule.
+        working-directory: PostProcess
+        run: python -m unittest test_absolve_library -v
+
       - name: "SNP rows drop a carrier whose SNP haplotype holds an indel changing the target"
         working-directory: PostProcess
         run: python -m unittest test_snp_row_indel_carriers -v

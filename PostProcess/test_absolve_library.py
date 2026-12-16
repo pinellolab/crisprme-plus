@@ -1,0 +1,282 @@
+"""``scripts/absolve_library.py`` -- the ABSOLVE-seq stand-in library.
+
+Every default here comes from Lin et al., bioRxiv 2024 (doi:10.1101/2024.07.24.605019),
+and every one is a flag: the shape of the oligo is a property of the cloning strategy,
+not of this tool.
+
+What is pinned, and why each matters:
+
+  * THE INTEGRANT GEOMETRY. 32 nt = 3 upstream + 20 protospacer + 3 PAM + 6 downstream,
+    which is extract-flanks' own default window, so a normal flanking run already emits
+    it.
+  * AN OFF-LENGTH CANDIDATE IS KEPT, NOT DROPPED. An indel or bulge MOVES the target
+    span: on the delivered shortlist 167 of 235 target-bearing candidates are 26..36 nt
+    rather than 32. Enforcing the nominal length by default discarded 71% of the library
+    silently -- and those are precisely the candidates an indel-aware tool exists to
+    surface.
+  * REFERENCE AND ALTERNATIVE BOTH. The paper's point is testing them in parallel; a
+    library of alternatives alone has no internal control.
+  * BARCODES ARE DERIVED, NOT COUNTED, so re-generating gives the same candidate the
+    same barcode. A counter would relabel everything on a second order and orphan the
+    first run's sequencing data.
+  * THEY AVOID THE CLONING SITES. The insert is cloned at BsmBI; a barcode carrying one
+    would cut the insert it labels. The paper does not say this because the paper did
+    not generate barcodes programmatically.
+"""
+
+import io
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_SCRIPTS = os.path.normpath(os.path.join(_HERE, "..", "scripts"))
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+import absolve_library as al  # noqa: E402
+
+
+FLANK_COLS = ["row_id", "rank", "guide", "chrom", "target_start", "target_end",
+              "target_strand", "haplotype", "fasta_id", "target_found",
+              "n_carriers", "carriers", "variants", "notes"]
+
+# 32 nt: 3 + 20 + 3 + 6, the paper's integrant
+INTEGRANT = "ACG" + "AAAACCCCGGGGTTTTAAAA" + "TGG" + "GATTAC"
+
+
+def _flank(fid="r1_hap1", chrom="chr1", start="100", found="yes",
+           hap="hap1", variants="chr1_110_A_C", carriers="NA00001:0"):
+    return {"row_id": "1", "rank": "1", "guide": "AAAACCCCGGGGTTTTAAAANNN",
+            "chrom": chrom, "target_start": start, "target_end": str(int(start) + 22),
+            "target_strand": "+", "haplotype": hap, "fasta_id": fid,
+            "target_found": found, "n_carriers": "1", "carriers": carriers,
+            "variants": variants, "notes": ""}
+
+
+class LibraryFixture(unittest.TestCase):
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="absolve_")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def _write(self, rows, seqs):
+        t = os.path.join(self.dir, "f.tsv")
+        with io.open(t, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(FLANK_COLS) + "\n")
+            for r in rows:
+                fh.write("\t".join(r.get(c, "") for c in FLANK_COLS) + "\n")
+        f = os.path.join(self.dir, "f.fa")
+        with io.open(f, "w", encoding="utf-8") as fh:
+            for name, seq in seqs.items():
+                fh.write(">%s\n%s\n" % (name, seq))
+        return t, f
+
+    def _run(self, rows, seqs, **kw):
+        t, f = self._write(rows, seqs)
+        out = os.path.join(self.dir, "lib.tsv")
+        msgs = []
+        res = al.build(t, f, out, log=msgs.append, **kw)
+        with io.open(out, encoding="utf-8") as fh:
+            text = fh.read()
+        return res, self._parse(text), msgs, text
+
+    @staticmethod
+    def _parse(text):
+        lines = [l for l in text.splitlines() if l and not l.startswith("#")]
+        hdr = lines[0].split("\t")
+        return [dict(zip(hdr, l.split("\t"))) for l in lines[1:]]
+
+
+class TestTheIntegrantGeometry(LibraryFixture):
+
+    def test_the_paper_default_is_3_plus_20_plus_3_plus_6(self):
+        self.assertEqual(al.DEFAULT_INTEGRANT_LENGTH, 32)
+        self.assertEqual(len(INTEGRANT), 32)
+
+    def test_a_32mer_passes_through_verbatim(self):
+        _res, body, _m, _t = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        self.assertEqual(body[0]["integrant"], INTEGRANT)
+        self.assertEqual(body[0]["integrant_length"], "32")
+
+    def test_an_off_length_candidate_is_kept_and_reported(self):
+        """An indel moves the span. Dropping these by default removed 71% of the real
+        library, and they are the ones an indel-aware tool exists to surface."""
+        short = INTEGRANT[:-1]
+        _res, body, msgs, _t = self._run([_flank()], {"r1_hap1": short})
+        self.assertEqual(len(body), 1, "an indel-bearing candidate was dropped")
+        note = [m for m in msgs if "not 32 nt" in m]
+        self.assertTrue(note, msgs)
+        self.assertIn("KEPT", note[0])
+
+    def test_enforce_length_drops_it_and_says_so(self):
+        short = INTEGRANT[:-1]
+        with self.assertRaises(al.LibraryError):
+            self._run([_flank()], {"r1_hap1": short}, enforce_length=True)
+
+    def test_a_mixed_length_pool_warns(self):
+        rows = [_flank(fid="a"), _flank(fid="b", start="200",
+                                        variants="chr1_210_G_T")]
+        _res, _body, msgs, _t = self._run(
+            rows, {"a": INTEGRANT, "b": INTEGRANT[:-1]})
+        self.assertTrue([m for m in msgs if "not all one length" in m], msgs)
+
+
+class TestBothAllelesAreInTheLibrary(LibraryFixture):
+    """The paper's point is testing reference and alternative in parallel: same editor,
+    same pool, one differing base. A library of alternatives alone has no control."""
+
+    def test_a_reference_haplotype_is_labelled_reference(self):
+        rows = [_flank(fid="ref", hap="ref", variants="-"),
+                _flank(fid="alt", hap="hap1")]
+        _res, body, _m, _t = self._run(rows, {"ref": INTEGRANT,
+                                              "alt": INTEGRANT[:-1] + "A"})
+        got = dict((r["candidate_id"], r["allele"]) for r in body)
+        self.assertIn("reference", got.values())
+        self.assertIn("alternative", got.values())
+
+    def test_the_candidate_id_says_which(self):
+        rows = [_flank(fid="ref", hap="ref", variants="-")]
+        _res, body, _m, _t = self._run(rows, {"ref": INTEGRANT})
+        self.assertTrue(body[0]["candidate_id"].endswith("_ref"))
+
+
+class TestTheBarcodes(LibraryFixture):
+
+    def test_they_are_unique(self):
+        rows = [_flank(fid="a%d" % i, start=str(100 + i * 50),
+                       variants="chr1_%d_A_C" % (110 + i * 50)) for i in range(25)]
+        seqs = dict((r["fasta_id"], INTEGRANT[:-2] + "ACGT"[i % 4] + "ACGT"[i // 4 % 4])
+                    for i, r in enumerate(rows))
+        _res, body, _m, _t = self._run(rows, seqs)
+        bcs = [r["barcode"] for r in body]
+        self.assertEqual(len(set(bcs)), len(bcs))
+
+    def test_they_are_the_papers_length(self):
+        self.assertEqual(al.DEFAULT_BARCODE_LENGTH, 9)
+        _res, body, _m, _t = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        self.assertEqual(len(body[0]["barcode"]), 9)
+
+    def test_they_are_deterministic_across_runs(self):
+        """A counter would relabel every candidate on a second synthesis order and
+        orphan the first run's sequencing data."""
+        first = self._run([_flank()], {"r1_hap1": INTEGRANT})[1][0]["barcode"]
+        self.setUp()
+        second = self._run([_flank()], {"r1_hap1": INTEGRANT})[1][0]["barcode"]
+        self.assertEqual(first, second)
+
+    def test_they_avoid_the_cloning_sites(self):
+        """The insert is cloned at BsmBI: a barcode containing one cuts the insert it
+        labels."""
+        names = ["cand%d" % i for i in range(200)]
+        for bc in al.barcodes(len(names), 9, al.DEFAULT_AVOID, names):
+            for site in al.DEFAULT_AVOID.values():
+                self.assertNotIn(site, bc)
+
+    def test_they_have_no_long_homopolymer(self):
+        names = ["cand%d" % i for i in range(200)]
+        for bc in al.barcodes(len(names), 9, al.DEFAULT_AVOID, names):
+            self.assertLessEqual(al._homopolymer(bc), 4, bc)
+
+    def test_an_impossible_request_refuses_rather_than_repeating_one(self):
+        with self.assertRaises(al.LibraryError):
+            al.barcodes(100, 2, al.DEFAULT_AVOID, ["c%d" % i for i in range(100)])
+
+
+class TestTheOligoAssembly(LibraryFixture):
+
+    def test_the_reverse_oligo_has_the_papers_layout(self):
+        _res, body, _m, _t = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        r = body[0]
+        rc = al._revcomp(INTEGRANT)
+        self.assertTrue(r["reverse_oligo"].startswith(al.DEFAULT_REVERSE_HEAD))
+        self.assertIn(rc, r["reverse_oligo"], "the integrant is reverse-complemented")
+        self.assertTrue(r["reverse_oligo"].endswith(al.DEFAULT_REVERSE_TAIL))
+        # the barcode sits between the integrant and the tail, PAM-distal
+        self.assertIn(rc + r["barcode"] + al.DEFAULT_REVERSE_TAIL, r["reverse_oligo"])
+
+    def test_the_forward_oligo_carries_the_umi_as_degenerate_positions(self):
+        _res, body, _m, _t = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        fwd = body[0]["forward_oligo"]
+        self.assertIn("N" * al.DEFAULT_UMI_LENGTH, fwd)
+        self.assertTrue(fwd.startswith(al.DEFAULT_FIVE_PRIME))
+        self.assertTrue(fwd.endswith(al.DEFAULT_FORWARD_TAIL))
+
+    def test_every_paper_value_is_overridable(self):
+        _res, body, _m, _t = self._run(
+            [_flank()], {"r1_hap1": INTEGRANT},
+            barcode_length=12, umi_length=8, five_prime="AAAA",
+            forward_tail="TTTT", reverse_head="CCCC", reverse_tail="GGGG")
+        r = body[0]
+        self.assertEqual(len(r["barcode"]), 12)
+        self.assertEqual(r["forward_oligo"], "AAAA" + "N" * 8 + "TTTT")
+        self.assertTrue(r["reverse_oligo"].startswith("CCCC"))
+        self.assertTrue(r["reverse_oligo"].endswith("GGGG"))
+
+
+class TestWhatIsLeftOut(LibraryFixture):
+
+    def test_a_haplotype_that_does_not_bear_the_target_is_excluded(self):
+        """A stand-in for a sequence without the protospacer+PAM cannot be edited, so
+        it measures nothing."""
+        rows = [_flank(fid="a"), _flank(fid="b", start="200", found="no",
+                                        variants="chr1_210_G_T")]
+        _res, body, msgs, _t = self._run(rows, {"a": INTEGRANT,
+                                                "b": INTEGRANT[:-1] + "A"})
+        self.assertEqual(len(body), 1)
+        self.assertTrue([m for m in msgs if "does-not-bear-the-target" in m], msgs)
+
+    def test_a_sequence_with_an_N_is_excluded(self):
+        """An N cannot be synthesised as one defined molecule."""
+        _res, _b, msgs, _t = self._run(
+            [_flank(fid="a"), _flank(fid="b", start="200",
+                                     variants="chr1_210_G_T")],
+            {"a": INTEGRANT, "b": "N" + INTEGRANT[1:]})
+        self.assertTrue([m for m in msgs if "contains-N" in m], msgs)
+
+    def test_an_empty_library_refuses(self):
+        """"Nothing worth testing" is a claim this file cannot make."""
+        with self.assertRaises(al.LibraryError) as cm:
+            self._run([_flank(found="no")], {"r1_hap1": INTEGRANT})
+        self.assertIn("cannot make", str(cm.exception))
+
+    def test_identical_integrants_are_written_once(self):
+        """The read IS the sequence, so two identical molecules cannot be told apart."""
+        rows = [_flank(fid="a"), _flank(fid="b", chrom="chr2", start="200",
+                                        variants="chr2_210_G_T")]
+        _res, body, msgs, _t = self._run(rows, {"a": INTEGRANT, "b": INTEGRANT})
+        self.assertEqual(len(body), 1)
+        self.assertIn("also chr2:200", body[0]["notes"])
+        self.assertTrue([m for m in msgs if "share an integrant" in m], msgs)
+
+
+class TestTheHeaderTravelsWithTheOrder(LibraryFixture):
+
+    def test_it_states_the_geometry_and_that_it_is_a_flag(self):
+        _res, _b, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        self.assertIn("3 nt upstream + 20 nt protospacer + 3 nt PAM", head)
+        self.assertIn("--integrant-length", head)
+
+    def test_it_explains_why_the_barcodes_are_derived(self):
+        _res, _b, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        self.assertIn("same barcode", head)
+        self.assertIn("BsmBI", head)
+
+    def test_it_says_what_it_does_not_know(self):
+        _res, _b, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        self.assertIn("DOES NOT KNOW", head)
+        self.assertIn("vendor", head)
+
+    def test_the_umi_is_not_mistaken_for_a_literal_order(self):
+        _res, _b, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        self.assertIn("not a sequence to order literally", head)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
