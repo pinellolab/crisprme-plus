@@ -1,8 +1,9 @@
-"""``scripts/absolve_library.py`` -- the ABSOLVE-seq stand-in library.
+"""``scripts/oligo_library.py`` -- the stand-in oligo library.
 
-Every default here comes from Lin et al., bioRxiv 2024 (doi:10.1101/2024.07.24.605019),
-and every one is a flag: the shape of the oligo is a property of the cloning strategy,
-not of this tool.
+The tool is assay-agnostic: PRESETS holds one entry per design actually read, and every
+value is also its own flag, so an assay with no preset is a normal invocation. The
+defaults exercised here are the ABSOLVE-seq preset (Lin et al., bioRxiv 2024,
+doi:10.1101/2024.07.24.605019), because it is the one whose Methods we have.
 
 What is pinned, and why each matters:
 
@@ -36,7 +37,7 @@ _SCRIPTS = os.path.normpath(os.path.join(_HERE, "..", "scripts"))
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
-import absolve_library as al  # noqa: E402
+import oligo_library as al  # noqa: E402
 
 
 FLANK_COLS = ["row_id", "rank", "guide", "chrom", "target_start", "target_end",
@@ -276,6 +277,71 @@ class TestTheHeaderTravelsWithTheOrder(LibraryFixture):
         _res, _b, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT})
         head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
         self.assertIn("not a sequence to order literally", head)
+
+
+class TestTheToolIsAssayAgnostic(LibraryFixture):
+    """The second goal: this is a library emitter, not an ABSOLVE-seq script. ONE-seq
+    and anything else of this class differ only in the oligo's SHAPE, which is
+    configuration a wet-lab protocol owns."""
+
+    def test_the_generic_preset_assumes_nothing(self):
+        g = al.PRESETS["generic"]
+        self.assertEqual(g["integrant_length"], 0, "generic must not impose a length")
+        for k in ("five_prime", "forward_tail", "reverse_head", "reverse_tail"):
+            self.assertEqual(g[k], "", "generic must not impose %s" % k)
+        self.assertEqual(g["avoid"], {})
+
+    def test_every_preset_declares_the_same_keys(self):
+        """A preset missing a key would fall through to whatever happened to be in the
+        module, which is how a half-configured assay ships."""
+        keys = set(al.PRESETS[al.DEFAULT_PRESET])
+        for name, cfg in al.PRESETS.items():
+            self.assertEqual(set(cfg), keys, "%s has a different key set" % name)
+
+    def test_every_preset_says_where_it_came_from(self):
+        for name, cfg in al.PRESETS.items():
+            self.assertTrue(cfg["description"].strip(),
+                            "%s has no provenance; an unsourced number in this table "
+                            "is indistinguishable from a verified one" % name)
+
+    def test_the_module_constants_come_from_the_default_preset(self):
+        """One definition, so the two cannot drift."""
+        d = al.PRESETS[al.DEFAULT_PRESET]
+        self.assertEqual(al.DEFAULT_INTEGRANT_LENGTH, d["integrant_length"])
+        self.assertEqual(al.DEFAULT_BARCODE_LENGTH, d["barcode_length"])
+        self.assertEqual(al.DEFAULT_FIVE_PRIME, d["five_prime"])
+        self.assertEqual(al.DEFAULT_AVOID, d["avoid"])
+
+    def test_a_generic_run_emits_a_bare_oligo(self):
+        """No adapters, no imposed length -- just the sequence and its barcode."""
+        g = al.PRESETS["generic"]
+        _res, body, _m, _t = self._run(
+            [_flank()], {"r1_hap1": INTEGRANT},
+            integrant_length=g["integrant_length"],
+            five_prime=g["five_prime"], umi_length=g["umi_length"],
+            forward_tail=g["forward_tail"], reverse_head=g["reverse_head"],
+            reverse_tail=g["reverse_tail"], avoid=g["avoid"])
+        r = body[0]
+        self.assertEqual(r["forward_oligo"], "")
+        self.assertEqual(r["reverse_oligo"], al._revcomp(INTEGRANT) + r["barcode"])
+
+    def test_a_longer_window_is_a_wider_flanks_run_not_a_new_tool(self):
+        """An assay wanting more context re-cuts extract-flanks; this accepts it."""
+        long_seq = "TTTT" + INTEGRANT + "AAAA"
+        _res, body, _m, _t = self._run([_flank()], {"r1_hap1": long_seq},
+                                       integrant_length=len(long_seq))
+        self.assertEqual(body[0]["integrant"], long_seq)
+        self.assertEqual(body[0]["integrant_length"], str(len(long_seq)))
+
+    def test_the_header_records_the_shape_actually_used(self):
+        """"What did this run use" must be answerable from the file, since a flag can
+        override the preset."""
+        _res, _b, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT},
+                                       preset_name="absolve-seq")
+        head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
+        self.assertIn("Assay preset: absolve-seq", head)
+        self.assertIn("Shape AS USED", head)
+        self.assertIn("oligo 32 nt, barcode 9 nt, UMI 16 nt", head)
 
 
 if __name__ == "__main__":

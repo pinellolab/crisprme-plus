@@ -1,32 +1,39 @@
 #!/usr/bin/env python3
-"""A synthesis-ready ABSOLVE-seq stand-in library, from a CRISPRme+ run.
+"""A synthesis-ready OLIGO LIBRARY for a stand-in off-target assay.
 
-WHAT ABSOLVE-SEQ NEEDS. Assessment By Stand-in Off-target LentiViral Ensemble with
-sequencing (Lin et al., bioRxiv 2024, doi:10.1101/2024.07.24.605019) does not amplify
-the genome: it SYNTHESISES each candidate off-target as a short "integrant", puts the
-whole set into primary cells on a lentivirus with a UMI per molecule, edits, and
-sequences. So the deliverable is an oligo pool, not primers and not cell lines -- and
-because the stand-in carries whatever sequence you give it, a haplotype NOBODY CARRIES
-can be tested just as easily as one a cell line already has. That is the half of the
-validation problem a carrier roster cannot reach.
+WHAT THIS CLASS OF ASSAY NEEDS. A stand-in assay does not amplify the genome: it
+SYNTHESISES each candidate off-target as a short oligo, puts the whole set into cells,
+edits, and sequences the pool. ABSOLVE-seq and ONE-seq both work this way, and the
+consequence that matters is the same for all of them -- a haplotype NOBODY CARRIES is
+as testable as one a cell line already has, which is the half of the validation problem
+a carrier roster cannot reach.
 
-THE GEOMETRY IS ALREADY OURS. The paper's integrant is 32 nt: 3 nt upstream of the
-protospacer, the 20 nt protospacer, the 3 nt PAM, 6 nt downstream -- "for a total of
-32 nt". ``extract-flanks`` defaults to exactly that (DEFAULT_UPSTREAM = 3,
-DEFAULT_DOWNSTREAM = 6; the README calls it "3 + 23 + 6"). So this reads a normal
-flanking run and assembles the library around it rather than recomputing any biology.
+So the deliverable is an oligo pool, and what differs between assays is only its SHAPE:
+how much genomic context sits around the protospacer, what adapters flank it, where the
+UMI and the per-candidate barcode sit, and which restriction sites the cloning strategy
+forbids. None of that is biology this tool computes; all of it is configuration, and it
+is configuration a wet-lab protocol owns rather than us.
 
-EVERY NUMBER HERE IS A FLAG. The paper's values are the defaults and are cited where
-they are used, but a 21 nt spacer, a 4 nt PAM, a different barcode length or a
-different vector all change them -- and the shape of the oligo is a property of YOUR
-cloning strategy, not of this tool. Nothing is hard-coded that a different experiment
-would need to change.
+PRESETS, NOT HARD-CODING. ``--preset absolve-seq`` carries the values from Lin et al.
+(bioRxiv 2024, doi:10.1101/2024.07.24.605019), each cited at its definition in PRESETS.
+``--preset generic`` carries none and expects you to supply them. Every individual value
+is also its own flag, so an assay with no preset is a normal invocation rather than a
+code change -- and adding a preset is one dict entry. Only designs actually read are in
+there: an unverified number in that table would be indistinguishable from a checked one.
 
-    python3 scripts/absolve_library.py --flanks run_flanks.tsv --fasta run_flanks.fa \
-            --out library.tsv
+THE GEOMETRY IS OFTEN ALREADY YOURS. ABSOLVE-seq's oligo is 32 nt: 3 nt upstream of the
+protospacer, the 20 nt protospacer, the 3 nt PAM, 6 nt downstream. ``extract-flanks``
+defaults to exactly that (DEFAULT_UPSTREAM = 3, DEFAULT_DOWNSTREAM = 6; the README calls
+it "3 + 23 + 6"). An assay wanting more context is a WIDER extract-flanks window, not a
+different tool: this reads whatever that run produced and assembles the library around
+it.
+
+    python3 scripts/oligo_library.py --flanks run_flanks.tsv --fasta run_flanks.fa \
+            --preset absolve-seq --out library.tsv
 
 Add ``--scores`` to rank and cut by CRISPR-Bulge, and ``--roster`` to mark which
-candidates ALSO have a buyable carrier, so the two assays can be divided between them.
+candidates ALSO have a buyable carrier, so work can be split between a stand-in assay
+and amplicon sequencing on a real line.
 """
 
 from __future__ import print_function
@@ -47,29 +54,60 @@ class LibraryError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# The paper's values. Defaults, every one overridable -- see the module docstring.
+# PRESETS. One entry per assay whose design has actually been read. Adding another is a
+# dict entry, not a code change -- and an assay with no preset still works today
+# through the individual flags, which is why "generic" exists and is empty.
+#
+# Every value is cited where it comes from. A number nobody has checked does not belong
+# here: in a dict it would be indistinguishable from one that was verified.
 
-# Methods: the forward oligo's 5' handle, then the UMI.
-DEFAULT_FIVE_PRIME = "CTACACGACGCTCTTCCGATCT"
-DEFAULT_UMI_LENGTH = 16
-# Methods: the fixed 3' segment of the forward oligo.
-DEFAULT_FORWARD_TAIL = "CCAACCTCATAGAACACTCATCC"
-# Methods: the reverse oligo's 5' handle, and its fixed 3' segment.
-DEFAULT_REVERSE_HEAD = "AGACGTGTGCTCTTCCGATCT"
-DEFAULT_REVERSE_TAIL = "GGATGAGTGTTCTATGAGGTTGG"
-# Methods: a 9 nt per-candidate barcode, PAM-distal in the reverse oligo.
-DEFAULT_BARCODE_LENGTH = 9
-# Results: 3 + 20 + 3 + 6.
-DEFAULT_INTEGRANT_LENGTH = 32
-
-# The insert is cloned into the vector's BsmBI site by Gibson assembly, and
-# Supplementary Figure 1 names XhoI as well. A GENERATED BARCODE CONTAINING ONE OF
-# THESE WOULD CUT THE INSERT IT IS MEANT TO LABEL -- the paper does not say to avoid
-# them because the paper did not generate barcodes programmatically. We do, so we must.
-DEFAULT_AVOID = {
-    "BsmBI": "CGTCTC",
-    "XhoI": "CTCGAG",
+PRESETS = {
+    "absolve-seq": {
+        "description": "Lin et al. 2024, doi:10.1101/2024.07.24.605019",
+        # Results: "These 32 nt integrants" = 3 upstream + 20 protospacer + 3 PAM + 6.
+        "integrant_length": 32,
+        # Methods: the forward oligo's 5' handle, the UMI, then its fixed 3' segment.
+        "five_prime": "CTACACGACGCTCTTCCGATCT",
+        "umi_length": 16,
+        "forward_tail": "CCAACCTCATAGAACACTCATCC",
+        # Methods: the reverse oligo's handle and fixed tail.
+        "reverse_head": "AGACGTGTGCTCTTCCGATCT",
+        "reverse_tail": "GGATGAGTGTTCTATGAGGTTGG",
+        # Methods: a 9 nt per-candidate barcode, PAM-distal in the reverse oligo.
+        "barcode_length": 9,
+        # The insert is cloned into the vector's BsmBI site by Gibson assembly, and
+        # Supplementary Figure 1 names XhoI. A GENERATED barcode containing one would
+        # cut the insert it labels -- the paper does not say so because the paper did
+        # not generate barcodes programmatically.
+        "avoid": {"BsmBI": "CGTCTC", "XhoI": "CTCGAG"},
+    },
+    "generic": {
+        "description": "no assay assumptions; supply the shape through the flags",
+        "integrant_length": 0,
+        "five_prime": "",
+        "umi_length": 0,
+        "forward_tail": "",
+        "reverse_head": "",
+        "reverse_tail": "",
+        "barcode_length": 9,
+        "avoid": {},
+    },
 }
+
+DEFAULT_PRESET = "absolve-seq"
+
+# ONE definition of each value: the module constants come FROM the default preset, so
+# the two cannot drift apart.
+_P = PRESETS[DEFAULT_PRESET]
+DEFAULT_FIVE_PRIME = _P["five_prime"]
+DEFAULT_UMI_LENGTH = _P["umi_length"]
+DEFAULT_FORWARD_TAIL = _P["forward_tail"]
+DEFAULT_REVERSE_HEAD = _P["reverse_head"]
+DEFAULT_REVERSE_TAIL = _P["reverse_tail"]
+DEFAULT_BARCODE_LENGTH = _P["barcode_length"]
+DEFAULT_INTEGRANT_LENGTH = _P["integrant_length"]
+DEFAULT_AVOID = dict(_P["avoid"])
+
 
 _DNA = re.compile(r"^[ACGTN]+$")
 
@@ -223,18 +261,18 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
           forward_tail=DEFAULT_FORWARD_TAIL,
           reverse_head=DEFAULT_REVERSE_HEAD, reverse_tail=DEFAULT_REVERSE_TAIL,
           avoid=None, min_score=None, bearing_only=True, enforce_length=False,
-          log=None):
+          preset_name=None, log=None):
     """Write the library. Returns ``(n_members, n_sites)``."""
     say = log or (lambda m: print(m, file=sys.stderr))
     avoid = DEFAULT_AVOID if avoid is None else avoid
 
     seqs = read_fasta(fasta)
-    say("absolve-library: %d sequence(s) from %s"
+    say("oligo-library: %d sequence(s) from %s"
         % (len(seqs), os.path.basename(fasta)))
     scores = load_scores(scores_path)
     orderable = load_roster_carriers(roster_path)
     if roster_path:
-        say("absolve-library: %d haplotype(s) have an orderable carrier, per %s -- "
+        say("oligo-library: %d haplotype(s) have an orderable carrier, per %s -- "
             "those can ALSO be tested by amplicon sequencing on a real line, which "
             "this assay does not require" % (len(orderable),
                                              os.path.basename(roster_path)))
@@ -315,10 +353,10 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         })
 
     for reason, n in sorted(skipped.items()):
-        say("absolve-library: skipped %d candidate(s): %s" % (n, reason))
+        say("oligo-library: skipped %d candidate(s): %s" % (n, reason))
     if off_length:
         total = sum(off_length.values())
-        say("absolve-library: %d candidate(s) are not %d nt (%s). An indel or a bulge "
+        say("oligo-library: %d candidate(s) are not %d nt (%s). An indel or a bulge "
             "MOVES the target span, so this is the genome, not an error -- and these "
             "are the candidates an indel-aware tool exists to surface. They are %s. "
             "Check your vector tolerates a mixed-length pool, or pass "
@@ -343,7 +381,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         by_seq.setdefault(m["integrant"], []).append(m)
     dupes = sum(len(v) - 1 for v in by_seq.values())
     if dupes:
-        say("absolve-library: %d candidate(s) share an integrant with another and are "
+        say("oligo-library: %d candidate(s) share an integrant with another and are "
             "written once, with every site they stand for named in notes -- the read "
             "IS the sequence, so two identical molecules cannot be told apart" % dupes)
 
@@ -372,7 +410,9 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
 
     with io.open(out_path, "w", encoding="utf-8", newline="") as out:
         out.write(header_text(flanks, fasta, scores_path, roster_path, rows,
-                              integrant_length, barcode_length, avoid, min_score))
+                              integrant_length, barcode_length, avoid, min_score,
+                              preset_name, five_prime, umi_length, forward_tail,
+                              reverse_head, reverse_tail))
         writer = csv.DictWriter(out, fieldnames=COLUMNS, delimiter="\t",
                                 lineterminator="\n", extrasaction="ignore",
                                 quoting=csv.QUOTE_NONE, quotechar=None)
@@ -380,7 +420,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         for row in rows:
             writer.writerow(row)
 
-    say("absolve-library: %d member(s) over %d site(s) -> %s"
+    say("oligo-library: %d member(s) over %d site(s) -> %s"
         % (len(rows), len(sites), out_path))
     return len(rows), len(sites)
 
@@ -401,7 +441,7 @@ def _check(rows, avoid, say):
         seen[r["barcode"]] = r["candidate_id"]
     lengths = set(len(r["integrant"]) for r in rows)
     if len(lengths) > 1:
-        say("absolve-library: WARNING the integrants are not all one length (%s). A "
+        say("oligo-library: WARNING the integrants are not all one length (%s). A "
             "pool of mixed lengths is synthesisable but the vector geometry and the "
             "read layout assume one; check this is deliberate."
             % ", ".join(str(x) for x in sorted(lengths)))
@@ -410,13 +450,14 @@ def _check(rows, avoid, say):
             if site in r["reverse_oligo"]:
                 # The barcode is generated clear of these; a GENOMIC integrant can
                 # still carry one, and that is the experimenter's call, not ours.
-                say("absolve-library: NOTE %s carries a %s site (%s) in its genomic "
+                say("oligo-library: NOTE %s carries a %s site (%s) in its genomic "
                     "integrant. The insert is cloned at BsmBI, so check this one by "
                     "hand." % (r["candidate_id"], enzyme, site))
 
 
 def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
-                barcode_length, avoid, min_score):
+                barcode_length, avoid, min_score, preset_name=None, five_prime="",
+                umi_length=0, forward_tail="", reverse_head="", reverse_tail=""):
     """The preconditions travel WITH the order."""
     alt = sum(1 for r in rows if r["allele"] == "alternative")
     out = []
@@ -424,7 +465,8 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
     def line(t):
         out.append(t)
 
-    line("# CRISPRme+ ABSOLVE-seq stand-in library. One row per SYNTHESISED MOLECULE.")
+    line("# CRISPRme+ oligo library for a stand-in off-target assay.")
+    line("# One row per SYNTHESISED MOLECULE.")
     line("#")
     line("# WHAT THIS IS FOR. ABSOLVE-seq does not amplify the genome: it synthesises")
     line("#   each candidate off-target as a short integrant, puts the set into")
@@ -433,6 +475,15 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
     line("#   line already has -- the half of the problem a carrier roster cannot")
     line("#   reach. (Lin et al., bioRxiv 2024, doi:10.1101/2024.07.24.605019.)")
     line("#")
+    line("#   Assay preset: %s%s" % (
+        preset_name or "(none)",
+        "  -- " + PRESETS[preset_name]["description"] if preset_name in PRESETS
+        else ""))
+    line("#   Shape AS USED (a flag may have overridden the preset):")
+    line("#     oligo %d nt, barcode %d nt, UMI %d nt"
+         % (integrant_length, barcode_length, umi_length))
+    line("#     5' %s ... %s" % (five_prime or "(none)", forward_tail or "(none)"))
+    line("#     rev %s ... %s" % (reverse_head or "(none)", reverse_tail or "(none)"))
     line("#   Source flanks: %s" % os.path.basename(flanks))
     line("#   Source sequences: %s" % os.path.basename(fasta))
     line("#   Scores: %s" % (os.path.basename(scores_path) if scores_path else "none"))
@@ -487,11 +538,17 @@ def main(argv=None):
     p = argparse.ArgumentParser(
         description="A synthesis-ready ABSOLVE-seq stand-in library from a CRISPRme+ "
                     "flanking run.")
-    p.add_argument("--flanks", required=True, help="an extract-flanks .tsv")
-    p.add_argument("--fasta", required=True,
+    p.add_argument("--preset", default=DEFAULT_PRESET, choices=sorted(PRESETS),
+                   help="the assay's oligo shape (default %s: %s). 'generic' assumes "
+                        "nothing. Any individual value below overrides the preset."
+                        % (DEFAULT_PRESET, PRESETS[DEFAULT_PRESET]["description"]))
+    p.add_argument("--list-presets", action="store_true",
+                   help="print the known assay presets and exit")
+    p.add_argument("--flanks", required=False, help="an extract-flanks .tsv")
+    p.add_argument("--fasta", required=False,
                    help="its companion .fa -- the TSV names the sequences, the FASTA "
                         "holds them, and both are needed")
-    p.add_argument("--out", required=True, help="the library .tsv to write")
+    p.add_argument("--out", required=False, help="the library .tsv to write")
     p.add_argument("--scores", default=None,
                    help="a scripts/haplotype_scores.py companion, to carry each "
                         "candidate's CRISPR-Bulge score and enable --min-score")
@@ -504,7 +561,7 @@ def main(argv=None):
                         "selected on CFD >= 0.4; there is no default here, because a "
                         "threshold is an experimental choice and the operating point "
                         "is not a safe/unsafe line.")
-    p.add_argument("--integrant-length", type=int, default=DEFAULT_INTEGRANT_LENGTH,
+    p.add_argument("--integrant-length", type=int, default=None,
                    help="the NOMINAL integrant length (default %d: 3 + 20 + 3 + 6, "
                         "the paper's). Candidates differing from it are reported and "
                         "KEPT -- an indel or bulge legitimately moves the span."
@@ -513,18 +570,17 @@ def main(argv=None):
                    help="drop candidates that are not --integrant-length. On a real "
                         "run this removes most indel-bearing haplotypes (167 of 235 "
                         "on the delivered shortlist), so it is off by default.")
-    p.add_argument("--barcode-length", type=int, default=DEFAULT_BARCODE_LENGTH,
+    p.add_argument("--barcode-length", type=int, default=None,
                    help="per-candidate barcode (default %d, the paper's)"
                         % DEFAULT_BARCODE_LENGTH)
-    p.add_argument("--umi-length", type=int, default=DEFAULT_UMI_LENGTH,
+    p.add_argument("--umi-length", type=int, default=None,
                    help="UMI length in the forward oligo (default %d, the paper's)"
                         % DEFAULT_UMI_LENGTH)
-    p.add_argument("--five-prime", default=DEFAULT_FIVE_PRIME)
-    p.add_argument("--forward-tail", default=DEFAULT_FORWARD_TAIL)
-    p.add_argument("--reverse-head", default=DEFAULT_REVERSE_HEAD)
-    p.add_argument("--reverse-tail", default=DEFAULT_REVERSE_TAIL)
-    p.add_argument("--avoid", default=",".join("%s=%s" % kv
-                                               for kv in sorted(DEFAULT_AVOID.items())),
+    p.add_argument("--five-prime", default=None)
+    p.add_argument("--forward-tail", default=None)
+    p.add_argument("--reverse-head", default=None)
+    p.add_argument("--reverse-tail", default=None)
+    p.add_argument("--avoid", default=None,
                    help="restriction sites a generated barcode must not contain, as "
                         "NAME=SEQ pairs. Default: the vector's cloning sites.")
     p.add_argument("--include-non-bearing", action="store_true",
@@ -533,8 +589,34 @@ def main(argv=None):
                         "nothing; off by default.")
     args = p.parse_args(argv)
 
+    if args.list_presets:
+        for name in sorted(PRESETS):
+            cfg = PRESETS[name]
+            print("%s  -- %s" % (name, cfg["description"]))
+            for k in ("integrant_length", "barcode_length", "umi_length",
+                      "five_prime", "forward_tail", "reverse_head", "reverse_tail"):
+                print("    %-18s %r" % (k, cfg[k]))
+            print("    %-18s %s" % ("avoid",
+                                    ", ".join("%s=%s" % kv
+                                              for kv in sorted(cfg["avoid"].items()))
+                                    or "(none)"))
+        return 0
+    missing = [n for n in ("flanks", "fasta", "out") if not getattr(args, n)]
+    if missing:
+        p.error("the following are required: %s"
+                % ", ".join("--" + n for n in missing))
+
+    # THE PRESET IS THE FLOOR, A FLAG IS THE OVERRIDE. Resolving it here, once, keeps
+    # "what did this run actually use" answerable -- it is written into the header.
+    preset = PRESETS[args.preset]
+    def pick(flag_value, key):
+        return preset[key] if flag_value is None else flag_value
+
+    avoid_spec = args.avoid
     avoid = {}
-    for pair in (args.avoid or "").split(","):
+    if avoid_spec is None:
+        avoid = dict(preset["avoid"])
+    for pair in (avoid_spec or "").split(","):
         pair = pair.strip()
         if not pair:
             continue
@@ -546,13 +628,17 @@ def main(argv=None):
 
     try:
         build(args.flanks, args.fasta, args.out, scores_path=args.scores,
-              roster_path=args.roster, integrant_length=args.integrant_length,
-              barcode_length=args.barcode_length, five_prime=args.five_prime,
-              umi_length=args.umi_length, forward_tail=args.forward_tail,
-              reverse_head=args.reverse_head, reverse_tail=args.reverse_tail,
+              roster_path=args.roster,
+              integrant_length=pick(args.integrant_length, "integrant_length"),
+              barcode_length=pick(args.barcode_length, "barcode_length"),
+              five_prime=pick(args.five_prime, "five_prime"),
+              umi_length=pick(args.umi_length, "umi_length"),
+              forward_tail=pick(args.forward_tail, "forward_tail"),
+              reverse_head=pick(args.reverse_head, "reverse_head"),
+              reverse_tail=pick(args.reverse_tail, "reverse_tail"),
               avoid=avoid, min_score=args.min_score,
               bearing_only=not args.include_non_bearing,
-              enforce_length=args.enforce_length)
+              enforce_length=args.enforce_length, preset_name=args.preset)
     except LibraryError as exc:
         print("Error: %s" % exc, file=sys.stderr)
         return 2
