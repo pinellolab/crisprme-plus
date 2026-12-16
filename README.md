@@ -3201,6 +3201,82 @@ homozygous one. `carriers_homozygous`/`heterozygous` read `unknown` when the sou
 not record which allele — which these sidecars do not, so for zygosity use
 `extract-flanks`, whose `SAMPLE:slot` form carries it.
 
+##### Everything a site needs, in one file: `scripts/validation_panel.py`
+---
+
+The products above each answer one question well, and a reader deciding **what to
+actually test** needs all of them at once: how risky is this, is it in real people,
+which haplotype, is the phase real, what is the sequence, and what can I order? Those
+answers live in six artifacts keyed six ways, several of which nobody knows to look for.
+`validation_panel.py` composes them into **one row per site × haplotype** — the unit you
+actually test.
+
+```bash
+python3 scripts/validation_panel.py \
+  --flanks   <your-job>.flanks.tsv \
+  --scores   <your-job>.haplotype_scores.tsv \
+  --phase    Results/<your-job>/*.phase_confirmation.tsv \
+  --annotation <your-job>.annot.tsv \
+  --out      <your-job>.validation_panel.tsv
+```
+
+Only `--flanks` is required: it is the only input carrying `target_found`, which
+separates an off-target somebody is **at risk from** from one whose sequence they merely
+have. Each optional input adds its own columns:
+
+| flag | from | what it adds |
+| --- | --- | --- |
+| `--scores` | `scripts/haplotype_scores.py` | the score, `above_threshold`, a never-blank `score_status`, carrier counts |
+| `--phase` | the run's `*.phase_confirmation.tsv` | `CONFIRMED` vs `PUTATIVE`. **One per chromosome — pass them all** |
+| `--annotation` | `extract-flanks --annotate-table` | gene, gene region, COSMIC, ENCODE, DHS |
+| `--roster` | the carrier roster, where you have one | which named individuals carry it, with the panel-size denominator |
+| `--haplotypes` | `observed_haplotypes.tsv` | allele frequency and the carrier list |
+
+**It composes, it does not recompute.** Every number is carried from the tool that owns
+it, so this file cannot disagree with them.
+
+**Three absences, never one.** A column from an input you did not give reads
+`not-supplied`; one whose input had no matching row reads `not-joined`; a reference flank,
+which carries no variants for a variant-keyed table to match, says so. "Nobody carries
+this", "you did not tell me who carries this" and "that file did not mention this row"
+are different facts and only the first is ours to assert. There are **no blank cells** —
+measured on a real guide: 598 rows × 40 columns, zero.
+
+`suggested_assay` states what each row is **eligible for**, never which to run: a
+haplotype with a buyable carrier can be tested by amplicon sequencing on that line, and
+one without can still be tested by a stand-in assay, which synthesises the sequence and
+needs no carrier at all. Which to run turns on budget and on whether the edit is being
+made in that very line — yours to decide, not this file's.
+
+Rows are ordered by risk (target-bearing first, then score, then the input's own rank),
+because a panel is cut from the top. `above_threshold` is an **operating point, not a
+safe/unsafe line** — its interval spans three orders of magnitude — so do not cut on it
+alone. The tool logs its join rates in three buckets (joined, not-joinable-and-why,
+missed) and warns below ~90% of what *could* match; the usual cause is two files from
+different runs.
+
+> [!NOTE]
+> Coordinates here are **1-based inclusive**, as `extract-flanks` writes them and a
+> genome browser reads them. `haplotype_scores.py`'s `site_start` is 0-based; the two
+> differ by exactly one. `row_id` joins every row back to the flanking TSV, its FASTA
+> (via `fasta_id`) and the annotation table.
+
+##### Checking the scorer itself: `scripts/check_haplotype_scores.py`
+---
+
+`haplotype_scores.py` ships with a standing gate that asserts the companion's own
+invariants against a real written file:
+
+```bash
+python3 scripts/check_haplotype_scores.py --tsv <your-job>.haplotype_scores.tsv
+```
+
+It is the regression net for the defects that are invisible in a complete-looking output
+— a score attached to the wrong block, a site identity taken from whichever block
+happened to be read, a `--targets` list that silently drops sites. `--threshold` supplies
+the operating point when the file's own header does not state it; `--quiet` prints only
+the verdict, which is what a CI step wants.
+
 ## 3 Test
 
 This section covers CRISPRme testing. This ensures that the software is 
