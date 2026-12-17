@@ -48,10 +48,6 @@ and the `release-crisprme` skill.
   BEARS an off-target, so a cell line can be bought rather than engineered.
   Zygosity is reported, never ranked — a heterozygous carrier is as usable as a
   homozygous one — and every count is quoted against the panel size.
-- `scripts/oligo_library.py`: a synthesis-ready stand-in oligo library from a
-  flanking run, with an `absolve-seq` preset and a `generic` one, and
-  `--length-policy variable|drop|pad` because a real off-target list is not
-  uniform: an indel or a bulge moves the target span.
 - `extract-flanks` reads genotypes from the run's own Tier-1 phased genotype
   store and phased indel store when the dataset's VCFs are not on disk. The
   documented install ships a prebuilt index and not the VCFs, so the whole
