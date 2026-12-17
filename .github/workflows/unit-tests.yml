@@ -512,6 +512,10 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_extract_flanks -v
 
+      - name: "Flank genotypes from the run's own stores (a standard install ships the index, not the VCFs): the SAME variants as a VCF and as the Tier-1 + indel stores give the SAME sequences; indels read too (Tier-1 is SNV-only by construction); FILTER reported as unknown, never as an empty list; two stores in one folder refused rather than guessed"
+        working-directory: PostProcess
+        run: python -m unittest test_genotype_store_source -v
+
       - name: "Dict-less bulge cap + defaults + 0-bulge indel routing (v2.3.3)"
         working-directory: PostProcess
         run: python -m unittest test_bulge_cap -v
