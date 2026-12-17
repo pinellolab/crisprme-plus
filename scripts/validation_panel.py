@@ -33,7 +33,8 @@ owns it, so this file cannot disagree with them:
                                                    comes from HERE, not there.
     --haplotypes  observed_haplotypes.tsv          AF and the carrier list
     --annotation  extract-flanks --annotate-table  gene, COSMIC, regulatory context
-    --library     scripts/oligo_library.py         the synthesised molecule's barcode
+    --library     a stand-in oligo library TSV      the synthesised molecule's
+                  keyed on row_id + haplotype      barcode, where one was made
 
 Every optional input is OPTIONAL and the file SAYS which it had. A column from an input
 you did not give reads "not-supplied", never a blank and never a zero, because "nobody
@@ -754,8 +755,11 @@ def main(argv=None):
                    help="extract-flanks --annotate-table output -- gene, COSMIC and "
                         "regulatory context, joined on flank_row_id")
     p.add_argument("--library", default=None,
-                   help="scripts/oligo_library.py output -- the synthesised "
-                        "molecule's barcode, where one was made")
+                   help="a stand-in oligo library TSV, keyed on row_id and "
+                        "haplotype -- the synthesised molecule's barcode, where one "
+                        "was made. Described by its shape rather than by a producing "
+                        "script, so this flag is usable with a library you built "
+                        "yourself.")
     p.add_argument("--max-examples", type=int, default=3,
                    help="named carriers per row (default 3). The true count is always "
                         "beside them.")
