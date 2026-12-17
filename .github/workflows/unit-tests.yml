@@ -586,6 +586,18 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_carrier_zygosity_companion -v
 
+      - name: "The carrier roster: orderable reagents, not ranked loci"
+        # scripts/carrier_roster.py answers "which real individuals already carry a
+        # haplotype that BEARS this off-target, so a line can be bought rather than
+        # engineered". Measured on the delivered flanking file: only 235 of 1,258
+        # haplotype rows bear their target, and 54% of carrier entries sit on rows that
+        # do NOT -- those people carry the sequence, not the risk. Pins that filter,
+        # that zygosity is REPORTED and never ranked, that the denominator is the panel
+        # (not extract-flanks' per-window n_samples), and that an empty roster is never
+        # written, since "nothing to order here" is not "nobody is at risk".
+        working-directory: PostProcess
+        run: python -m unittest test_carrier_roster -v
+
       - name: "SNP rows drop a carrier whose SNP haplotype holds an indel changing the target"
         working-directory: PostProcess
         run: python -m unittest test_snp_row_indel_carriers -v
