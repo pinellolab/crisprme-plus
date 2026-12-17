@@ -34,6 +34,58 @@ and the `release-crisprme` skill.
   companion the scan already writes instead of recomputing it. CONFIRMED means a
   real phased same-phase-set cis relationship; PUTATIVE means unphased or
   cross-phase-set. The column previously read `NA` on every row.
+- `scripts/validation_panel.py`: one file with everything a site needs to be
+  tested — one row per site × haplotype, carrying the score and `above_threshold`,
+  the variant set, CONFIRMED/PUTATIVE phase, the carriers with their denominator
+  and the ones whose ID a repository can be searched by, the flanking sequence,
+  gene/COSMIC/regulatory context, and a `suggested_assay` that states what each
+  row is eligible for rather than which assay to run. It composes the tools that
+  own each number and never recomputes them, so it cannot disagree with them.
+  Three kinds of absence are distinguished and none of them is blank: an input you
+  did not give, an input with no matching row, and a reference flank that carries
+  no variants for a variant-keyed table to match.
+- `scripts/carrier_roster.py`: which named individuals carry a haplotype that
+  BEARS an off-target, so a cell line can be bought rather than engineered.
+  Zygosity is reported, never ranked — a heterozygous carrier is as usable as a
+  homozygous one — and every count is quoted against the panel size.
+- `extract-flanks` reads genotypes from the run's own Tier-1 phased genotype
+  store and phased indel store when the dataset's VCFs are not on disk. The
+  documented install ships a prebuilt index and not the VCFs, so the whole
+  validation path — flanks, roster, library, panel — now runs on what the
+  download gives you, with no second download. Verified against the VCFs it
+  stands in for on a real panel of 4,091 samples: the FASTA byte-identical, and
+  every TSV column but `notes` identical. The stores keep no FILTER column, so a
+  window's non-PASS records are reported as unknown rather than as an empty list,
+  and `--include-filtered` is refused against a store instead of quietly writing
+  a PASS-only sequence under a flag that promises otherwise.
+- `carrier_zygosity` companion: the per-haplotype carrier zygosity the enumerator
+  already computed, which was collapsed before it could be written — two
+  identical slots of a homozygous carrier became one.
+
+### Fixed
+
+- `scripts/haplotype_scores.py` enumerated only the NON-best alignments. Both of
+  its sources were the altMerge dump and a row filter over it, so a site whose
+  only alignment is its best one was in neither, by construction — 83% of the
+  ALT-origin sites the report lists on a real 4/1/1 run, dominated by the
+  off-targets that exist only on a variant haplotype. It was invisible because a
+  missing site produces no row, so the file still looked complete. The sources are
+  now read as a union with `integrated_results`, which carries the best
+  alignments; observations are deduped across sources and the duplicate count is
+  reported. A run with only an integrated table — which a population-level search
+  produces — used to refuse outright and now works.
+- `pool_index_indels.py` and `pool_search_indels.py` read `sys.argv` and opened a
+  multiprocessing `Pool` at import time. Under `spawn` (macOS, Windows) a child
+  re-executes the parent module, so it spawned again without bound: 172 GB of
+  stderr from two runs, part of filling a machine to zero bytes free. Linux uses
+  `fork`, where a child never re-imports, so it was invisible there. The parent
+  now publishes one complete configuration instead of holding part of it in a
+  local — an asymmetry that had also silently disabled the fake-indel window
+  warning.
+- `extract-flanks` looked for the genotype store under the run's recorded working
+  directory and beside the results folder, but not in the working directory the
+  user is standing in — so it refused with "no genotype store under
+  Dictionaries/" while `./Dictionaries` sat beside it.
 
 ## [2.10.1] - 2026-11-25
 
