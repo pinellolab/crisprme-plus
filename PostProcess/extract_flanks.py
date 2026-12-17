@@ -1265,6 +1265,14 @@ def resolve_inputs(resdir, reference, vcfs, vcf_dirs, samples, reference_only=Fa
                            "VCFs not being on disk" % (store[1], store[0]))
             elif store is None:
                 how.append("VCFs: %d from the run's --vcf %s" % (len(paths), named))
+    elif genotype_store:
+        store = _store_for(genotype_store, workdir, resdir, [])
+        if store is None:
+            raise FlankError(
+                "--genotype-store %s holds no genotype store: expected a Dictionaries "
+                "folder with a genotypes_<dataset>/ in it." % genotype_store)
+        how.append("genotypes: the genotype store for %s (%s), no VCF given"
+                   % (store[1], store[0]))
     else:
         how.append("VCFs: none given: reference flanks only")
     seen = set()
@@ -1339,7 +1347,22 @@ def _store_for(given, workdir, resdir, datasets):
     for root in roots:
         if not root or not os.path.isdir(root):
             continue
-        for dataset in datasets:
+        names = list(datasets)
+        if not names:
+            # NO RUN TO NAME THE DATASET (a --targets table on its own). Then the
+            # folder must name it: exactly one store is unambiguous, several are not,
+            # and picking one would write the haplotypes of whichever panel sorted
+            # first. Refusing is the only safe reading of "there are two".
+            names = sorted(n[len("genotypes_"):] for n in os.listdir(root)
+                           if n.startswith("genotypes_")
+                           and os.path.isdir(os.path.join(root, n)))
+            if len(names) > 1:
+                raise FlankError(
+                    "%s holds genotype stores for %d datasets (%s) and nothing says "
+                    "which one these targets were searched against. Point --results at "
+                    "the run, or pass --genotype-store with the one dataset's folder."
+                    % (root, len(names), ", ".join(names)))
+        for dataset in names:
             if _gss.available(root, dataset):
                 return (os.path.abspath(root), dataset)
     return None
