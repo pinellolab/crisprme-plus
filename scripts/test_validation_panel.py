@@ -454,13 +454,23 @@ class PanelTest(unittest.TestCase):
         rows = list(vp.read_tsv(self.out))
         self.assertEqual(sorted(rows[0].keys()), sorted(vp.COLUMNS))
 
-    def test_a_low_join_rate_warns_and_a_high_one_does_not(self):
+    def test_a_low_join_rate_is_reported_but_not_called_a_failure(self):
+        """A LOW RATE IS USUALLY CORRECT, so it must not read like an error.
+        Measured against the dataset the search itself used: of 201 unjoined rows
+        carrying variants, 142 (71%) hold variants the search never reports -- those
+        haplotypes are not off-targets. extract-flanks enumerates every haplotype
+        observed at a site; the scorer holds only the ones the search scored. Calling
+        that a WARNING sent me hunting a data mismatch that did not exist."""
         said = []
         scores = write(os.path.join(self.dir, "s.tsv"),
                        "chrom\tvariant_set\tcrispr_bulge",
                        "chr1\tchr1_1005_A_G\t0.9")
         vp.build(self.out, flanks=self.flanks, scores=scores, log=said.append)
-        self.assertTrue(any("WARNING" in m and "score join" in m for m in said), said)
+        line = [m for m in said if "score join matched" in m]
+        self.assertTrue(line, said)
+        self.assertIn("1 of the 3", line[0])
+        self.assertIn("not an off-target", line[0])
+        self.assertNotIn("WARNING", line[0])
 
     def test_cli_round_trip(self):
         rc = vp.main(["--flanks", self.flanks, "--out", self.out])

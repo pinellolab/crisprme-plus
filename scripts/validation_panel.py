@@ -593,15 +593,24 @@ def build(out_path, flanks=None, scores=None, roster=None, haplotypes=None,
         if not path or not miss:
             continue
         pct = 100.0 * hit / (hit + miss)
-        say("panel: %s the %s join matched %d of the %d row(s) it COULD match "
-            "(%.0f%%)%s. A missing value reads '%s', never a zero. Below ~90%% the "
-            "usual cause is that the two files came from different runs -- or, for a "
-            "flanking file rebuilt against a different variant dataset than the "
-            "search used, haplotypes that simply are not the same set."
-            % ("WARNING" if pct < 90.0 else "note:", which, hit, hit + miss, pct,
+        # THE USUAL CAUSE IS NOT AN ERROR, so this does not read like one. Measured on
+        # a real guide, against the dataset the search itself used: of 201 unjoined
+        # rows that carry variants, 142 (71%) hold variants the search never reports
+        # at all -- those haplotypes are not off-targets, which is the most useful
+        # thing this file can tell you about them, not a failure to look them up.
+        # Only then is it worth suspecting coverage or a file from another run.
+        say("panel: note: the %s join matched %d of the %d row(s) it COULD match "
+            "(%.0f%%)%s. A missing value reads '%s', never a zero. Most unjoined "
+            "rows are EXPECTED: extract-flanks enumerates every haplotype observed "
+            "at a site, while %s only holds the ones the search scored, so a "
+            "haplotype whose variants put it outside the search's budget is simply "
+            "not an off-target. Suspect a problem only if rows whose variants the "
+            "search DOES report are missing -- that is a coverage gap -- or if the "
+            "two files came from different runs."
+            % (which, hit, hit + miss, pct,
                "; %d more row(s) it could not match in principle, and those are not "
                "misses (see the not-joinable counts above)" % na if na else "",
-               NOT_JOINED))
+               NOT_JOINED, which))
 
     # Risk first, then the input's own rank: a panel is cut from the top. A row with no
     # score sorts after every scored one rather than silently leading on a 0.
