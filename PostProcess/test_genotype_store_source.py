@@ -265,6 +265,21 @@ class WhereItLooks(unittest.TestCase):
         self.assertIsNone(ef._store_for(self.dicts, None, None, ["a_panel_not_here"]))
         self.assertEqual(ef._store_for(self.dicts, None, None, [VCF_NAME])[1], VCF_NAME)
 
+    def test_the_working_directory_is_searched(self):
+        """An install is a folder holding Genomes/, Dictionaries/, PAMs/ and the rest,
+        and every documented command is run from inside it. Leaving the CWD out made
+        extract-flanks refuse with "no genotype store under Dictionaries/" while
+        ./Dictionaries sat beside it."""
+        import extract_flanks as ef
+        here = os.getcwd()
+        try:
+            os.chdir(self.d)
+            got = ef._store_for(None, None, None, [VCF_NAME])
+            self.assertIsNotNone(got, "the store beside the working directory was missed")
+            self.assertEqual(os.path.realpath(got[0]), os.path.realpath(self.dicts))
+        finally:
+            os.chdir(here)
+
     def test_the_dictionaries_folder_is_found_under_a_given_workdir(self):
         import extract_flanks as ef
         got = ef._store_for(None, self.d, None, [VCF_NAME])

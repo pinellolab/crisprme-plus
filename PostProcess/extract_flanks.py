@@ -1337,7 +1337,14 @@ def _store_for(given, workdir, resdir, datasets):
         roots.append(given)
         # a user who passes the run folder, or the workdir, means its Dictionaries
         roots.append(os.path.join(given, "Dictionaries"))
-    for base in (workdir, resdir, os.path.dirname(resdir or "") or None):
+    # THE WORKING DIRECTORY IS WHERE A USER RUNS CRISPRme FROM. An install is a folder
+    # holding Genomes/, genome_library/, Dictionaries/, Annotations/ and PAMs/, and
+    # every documented command is run from inside it. Leaving os.getcwd() out of this
+    # list made the command refuse with "no genotype store under Dictionaries/" while
+    # ./Dictionaries sat beside it -- found by running the whole chain from a
+    # freshly-laid-out install.
+    for base in (os.getcwd(), workdir, resdir,
+                 os.path.dirname(resdir or "") or None):
         if base:
             roots.append(os.path.join(base, "Dictionaries"))
     try:
