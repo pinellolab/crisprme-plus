@@ -2124,5 +2124,105 @@ class TestZygosityFromTheRunsOwnCompanion(HaplotypeScoresMixin, unittest.TestCas
         self.assertEqual(self._parse(text)[0]["carriers_homozygous"], "1")
 
 
+class TestTheBestAlignmentsAreReadToo(HaplotypeScoresMixin, unittest.TestCase):
+    """The #130 regression: both old sources were the NON-best alignments.
+
+    crisprme.py calls the altMerge dump "the NON-best alignments per locus cluster",
+    and the raw sidecar is a row filter over that same file. So a site whose only
+    alignment is its best one was in NEITHER -- by construction. It produced no row at
+    all, so the companion still looked complete and its own self-check still passed.
+    Measured on a real 4/1/1 run: 65,283 of 79,026 ALT-origin sites absent, 83%, and
+    the class that dominated the gap was the off-targets that exist ONLY on a variant
+    haplotype -- what this tool is for.
+    """
+
+    def _write(self, name, rows):
+        path = os.path.join(self.dir, name)
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(_header()) + "\n")
+            for r in rows:
+                fh.write("\t".join(r) + "\n")
+        return path
+
+    def test_a_site_only_in_the_integrated_table_is_written(self):
+        """THE BUG. Before the fix this produced no row for chr2 at all."""
+        self._write("x_observed_haplotypes_raw.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        self._write("x_integrated_results.tsv",
+                    [_row("chr2", 200, HAP_TWO, 0.5, 0.8, "chr2_200_G_T")])
+        out = os.path.join(self.dir, "out.tsv")
+        n_rows, n_sites, _u = hs.build(self.dir, out, log=lambda m: None)
+        self.assertEqual(n_sites, 2, "the integrated table's site was not enumerated")
+        text = io.open(out, encoding="utf-8").read()
+        self.assertIn("chr2_200_G_T", text)
+        self.assertIn("chr1_100_A_C", text)
+
+    def test_both_sources_are_named_in_the_log(self):
+        self._write("x_observed_haplotypes_raw.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        self._write("x_integrated_results.tsv",
+                    [_row("chr2", 200, HAP_TWO, 0.5, 0.8, "chr2_200_G_T")])
+        said = []
+        hs.build(self.dir, os.path.join(self.dir, "out.tsv"), log=said.append)
+        kinds = [m for m in said if m.startswith("haplotype-scores: source ")]
+        self.assertEqual(len(kinds), 2, said)
+        self.assertTrue(any("integrated_results" in m for m in kinds), kinds)
+
+    def test_probe_sources_returns_the_alt_derived_source_first(self):
+        """Order matters: the richer per-haplotype enumeration should establish a site
+        before the single best-alignment row for it arrives."""
+        self._write("x_observed_haplotypes_raw.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        self._write("x_integrated_results.tsv",
+                    [_row("chr1", 100, HAP_TWO, 0.5, 0.8, "chr1_100_A_G")])
+        got = hs.probe_sources(self.dir)
+        self.assertEqual([k for _p, k in got],
+                         ["observed_haplotypes_raw", "integrated_results"])
+
+    def test_an_integrated_table_alone_is_a_usable_source(self):
+        """A run with no alt dump at all -- emit_alt is OFF for a population-level
+        search -- used to refuse outright. Its best alignments are still real."""
+        self._write("x_integrated_results.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        n_rows, n_sites, _u = hs.build(self.dir, os.path.join(self.dir, "o.tsv"),
+                                       log=lambda m: None)
+        self.assertEqual((n_rows > 0, n_sites), (True, 1))
+
+    def test_no_integrated_table_warns_that_best_alignments_are_absent(self):
+        """Not scored low -- ABSENT. The warning must say which, because a missing row
+        has no status column to carry a reason."""
+        self._write("x_observed_haplotypes_raw.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        said = []
+        hs.build(self.dir, os.path.join(self.dir, "o.tsv"), log=said.append)
+        warn = [m for m in said if "WARNING" in m and "integrated_results" in m]
+        self.assertTrue(warn, said)
+        self.assertIn("absent", warn[0])
+
+    def test_an_observation_in_both_sources_is_counted_once(self):
+        """The sources are complements by construction, so this should not happen --
+        but counting one haplotype twice would inflate every per-site counter, and
+        'should not happen' is not a guarantee."""
+        row = _row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")
+        # the control: that row from ONE source (a row names each alignment block, so
+        # it is several observations -- the point is that two sources give no more)
+        self._write("x_observed_haplotypes_raw.tsv", [row])
+        alone, _s, _u = hs.build(self.dir, os.path.join(self.dir, "alone.tsv"),
+                                 log=lambda m: None)
+        self._write("x_integrated_results.tsv", [row])
+        said = []
+        n_rows, n_sites, _u = hs.build(self.dir, os.path.join(self.dir, "o.tsv"),
+                                       log=said.append)
+        self.assertEqual(n_sites, 1)
+        self.assertEqual(n_rows, alone,
+                         "the same haplotype was written twice (%d vs %d alone)"
+                         % (n_rows, alone))
+        self.assertTrue(any("counted once" in m for m in said), said)
+
+    def test_still_refuses_when_there_is_no_source_at_all(self):
+        with self.assertRaises(hs.HaplotypeScoreError):
+            hs.probe_sources(self.dir)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
