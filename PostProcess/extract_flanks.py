@@ -217,6 +217,11 @@ PRESET_ENV = "CRISPRME_FLANK_PRESETS"
 REF_NOTE_CHECKED = "reference-of-every-sample-without-a-variant-here"
 REF_NOTE_NO_CONTIG = "no-vcf-covers-this-contig"   # VCFs read, none holds this contig
 REF_NOTE_NO_VCF = "reference-only"                 # no VCF was read at all
+# a source that keeps no FILTER column cannot say which records of a window are
+# non-PASS. "We were not told" is not "there are none", so it has its own note and is
+# never counted as a record (see genotype_store_source).
+FILTER_UNKNOWN = ("filtered-records-unknown"
+                  "(read-from-the-genotype-store,-which-keeps-no-FILTER)")
 # a VCF holds the contig but has no sample columns: there were no genotypes to check
 REF_NOTE_NO_GENOTYPES = "no-genotyped-vcf-for-this-contig"
 
@@ -1122,8 +1127,12 @@ def _config_entries(path):
                 if line.strip() and not line.strip().startswith("#")]
 
 
-def resolve_inputs(resdir, reference, vcfs, vcf_dirs, samples, reference_only=False):
-    """(reference path, [VCF paths], [samplesID paths], [how each was found]) for a run.
+def resolve_inputs(resdir, reference, vcfs, vcf_dirs, samples, reference_only=False,
+                   genotype_store=None):
+    """(reference, [VCF paths], [samplesID paths], [how each was found], store) for a run.
+
+    ``store`` is ``(Dictionaries dir, dataset name)`` when the genotypes are to be read
+    from the run's own genotype stores instead of VCFs, else None. See ``_store_for``.
 
     What the user gives wins. What the user does not give is read from the run's OWN
     records -- its .command_line.txt (--genome, --vcf, --samplesID, as the search was
@@ -1132,6 +1141,7 @@ def resolve_inputs(resdir, reference, vcfs, vcf_dirs, samples, reference_only=Fa
     there is raised by name, with what to pass instead, as check_indel_rows does.
     """
     how = []
+    store = None
     cmd = run_command_line(resdir) if resdir else ""
     workdir = run_workdir(resdir) if resdir else None
 
@@ -1191,12 +1201,36 @@ def resolve_inputs(resdir, reference, vcfs, vcf_dirs, samples, reference_only=Fa
         else:
             listed = under(named)
             if not os.path.isfile(listed):
-                raise FlankError(
-                    "the run searched the VCF list %r, which resolves to %s and is not "
-                    "there: pass --vcf-dir with the dataset folder(s) the run used"
-                    % (named, os.path.abspath(listed)))
+                # THE LIST FILE IS A POINTER, NOT THE DATA. CRISPRme writes it as
+                # list_vcf.<dataset>.txt, so when the file itself has moved the dataset
+                # it named is still recoverable from its name -- and the genotype store
+                # of that dataset is what we actually want. Refusing here because a
+                # one-line pointer is missing, while the genotypes sit under
+                # Dictionaries/, is the same mistake as refusing for absent VCFs.
+                guess = os.path.basename(named)
+                for pre, suf in (("list_vcf.", ".txt"),):
+                    if guess.startswith(pre) and guess.endswith(suf):
+                        guess = guess[len(pre):-len(suf)]
+                        break
+                else:
+                    guess = None
+                store = _store_for(genotype_store, workdir, resdir,
+                                   [guess] if guess else [])
+                if store is None:
+                    raise FlankError(
+                        "the run searched the VCF list %r, which resolves to %s and is "
+                        "not there, and no genotype store for %s under Dictionaries/ "
+                        "either: pass --vcf-dir with the dataset folder(s) the run "
+                        "used, or --genotype-store with the Dictionaries folder of the "
+                        "index it used"
+                        % (named, os.path.abspath(listed),
+                           guess or "the dataset it names"))
+                how.append("genotypes: the run's own genotype store for %s (%s) -- its "
+                           "VCF list %s is not on this machine"
+                           % (store[1], store[0], named))
+                listed = None
             missing = []
-            for dataset in _config_entries(listed):
+            for dataset in (_config_entries(listed) if listed else []):
                 folder = dataset if os.path.isabs(dataset) else (
                     os.path.join(workdir, "VCFs", dataset) if workdir else
                     os.path.join("VCFs", dataset))
@@ -1204,16 +1238,41 @@ def resolve_inputs(resdir, reference, vcfs, vcf_dirs, samples, reference_only=Fa
                 if not found:
                     missing.append((dataset, os.path.abspath(folder)))
                 paths.extend(found)
-            if missing:
+            if missing and not paths:
+                # THE GENOTYPES ARE PROBABLY STILL THERE. A run made with a prebuilt
+                # index never had the raw VCFs -- the documented install fetches the
+                # index and offers the VCFs only as the OTHER way to satisfy the
+                # dataset gate -- but that index brings the Tier-1 phased genotype
+                # store and the phased indel store, which hold the same genotypes the
+                # search read (verified record for record against the VCFs they were
+                # built from). Refusing here sent such a user off to download hundreds
+                # of gigabytes a second time to read what was already on their disk.
+                store = _store_for(genotype_store, workdir, resdir,
+                                   [d for d, _ in missing])
+            if missing and store is None:
                 raise FlankError(
                     "the run searched the variant dataset(s) %s, whose VCFs are not where "
-                    "the run read them (%s: no *.vcf.gz). A run made with --index-path "
-                    "does not need its VCFs at search time, so they are often gone. Pass "
+                    "the run read them (%s: no *.vcf.gz), and no genotype store for them "
+                    "under Dictionaries/ either. A run made with --index-path does not "
+                    "need its VCFs at search time, so they are often gone. Pass "
                     "--vcf-dir with the dataset folder(s) the run was built from, or "
-                    "--reference-only for the reference flank alone."
+                    "--genotype-store with the Dictionaries folder of the index it used, "
+                    "or --reference-only for the reference flank alone."
                     % (", ".join(d for d, _ in missing),
                        "; ".join(p for _, p in missing)))
-            how.append("VCFs: %d from the run's --vcf %s" % (len(paths), named))
+            if store is not None and listed is not None:
+                how.append("genotypes: the run's own genotype store for %s (%s), its "
+                           "VCFs not being on disk" % (store[1], store[0]))
+            elif store is None:
+                how.append("VCFs: %d from the run's --vcf %s" % (len(paths), named))
+    elif genotype_store:
+        store = _store_for(genotype_store, workdir, resdir, [])
+        if store is None:
+            raise FlankError(
+                "--genotype-store %s holds no genotype store: expected a Dictionaries "
+                "folder with a genotypes_<dataset>/ in it." % genotype_store)
+        how.append("genotypes: the genotype store for %s (%s), no VCF given"
+                   % (store[1], store[0]))
     else:
         how.append("VCFs: none given: reference flanks only")
     seen = set()
@@ -1258,7 +1317,62 @@ def resolve_inputs(resdir, reference, vcfs, vcf_dirs, samples, reference_only=Fa
     for p in sample_paths:
         if not os.path.isfile(p):
             raise FlankError("the samples file given does not exist: %s" % p)
-    return reference, paths, sample_paths, how
+    return reference, paths, sample_paths, how, store
+
+
+def _store_for(given, workdir, resdir, datasets):
+    """``(Dictionaries dir, dataset)`` whose genotype store can stand in for the VCFs.
+
+    Looked for where the run would keep it: the folder ``--genotype-store`` names, then
+    ``Dictionaries/`` under the search's working directory, then beside the results.
+    Only a dataset the run actually searched is accepted -- picking up some other
+    dataset's store because it happened to be on disk would write haplotypes of the
+    wrong panel, which is worse than refusing.
+
+    None when no dataset the run names has a store, so the caller still refuses rather
+    than quietly producing reference-only flanks.
+    """
+    roots = []
+    if given:
+        roots.append(given)
+        # a user who passes the run folder, or the workdir, means its Dictionaries
+        roots.append(os.path.join(given, "Dictionaries"))
+    # THE WORKING DIRECTORY IS WHERE A USER RUNS CRISPRme FROM. An install is a folder
+    # holding Genomes/, genome_library/, Dictionaries/, Annotations/ and PAMs/, and
+    # every documented command is run from inside it. Leaving os.getcwd() out of this
+    # list made the command refuse with "no genotype store under Dictionaries/" while
+    # ./Dictionaries sat beside it -- found by running the whole chain from a
+    # freshly-laid-out install.
+    for base in (os.getcwd(), workdir, resdir,
+                 os.path.dirname(resdir or "") or None):
+        if base:
+            roots.append(os.path.join(base, "Dictionaries"))
+    try:
+        import genotype_store_source as _gss
+    except ImportError:
+        return None
+    for root in roots:
+        if not root or not os.path.isdir(root):
+            continue
+        names = list(datasets)
+        if not names:
+            # NO RUN TO NAME THE DATASET (a --targets table on its own). Then the
+            # folder must name it: exactly one store is unambiguous, several are not,
+            # and picking one would write the haplotypes of whichever panel sorted
+            # first. Refusing is the only safe reading of "there are two".
+            names = sorted(n[len("genotypes_"):] for n in os.listdir(root)
+                           if n.startswith("genotypes_")
+                           and os.path.isdir(os.path.join(root, n)))
+            if len(names) > 1:
+                raise FlankError(
+                    "%s holds genotype stores for %d datasets (%s) and nothing says "
+                    "which one these targets were searched against. Point --results at "
+                    "the run, or pass --genotype-store with the one dataset's folder."
+                    % (root, len(names), ", ".join(names)))
+        for dataset in names:
+            if _gss.available(root, dataset):
+                return (os.path.abspath(root), dataset)
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -1557,6 +1671,14 @@ def site_entries(refseq, chrom, row, variants, geometry, include_filtered,
         fhi = len(refseq)
 
     alleles, calls, filtered = variants.alleles(chrom, flo, fhi, include_filtered)
+    if filtered == [FILTER_UNKNOWN]:
+        # A SOURCE THAT KEEPS NO FILTER SAYS SO, AND IS NOT COUNTED. The genotype
+        # stores hold what the search read and no FILTER column, so they cannot list
+        # the non-PASS records of a window. Counting the marker as one such record
+        # wrote "filtered-records-in-window:1" on every row -- a number about the
+        # source, presented as a fact about the genome.
+        notes.add(FILTER_UNKNOWN)
+        filtered = []
     if filtered:
         # WRITTEN: their bases are in these sequences (and their tokens carry the FILTER,
         # token_of). IN-WINDOW: they are not written, as the search did not model them,
@@ -1960,7 +2082,7 @@ def run(targets=None, results=None, reference=None, vcfs=(), vcf_dirs=(), sample
         pam_motif=None, pam_side=None, row_filter=None, annotate_table=None,
         alt_list=False, filter_drop=False, block=DEFAULT_BLOCK, anonymise=False,
         include_filtered=False, max_rows=0, max_haplotypes=None,
-        reference_only=False, log=None):
+        reference_only=False, genotype_store=None, log=None):
     """Write the flanking sequences of a results table. Returns a summary dict.
 
     Raises FlankError with the whole message for anything it cannot resolve.
@@ -2013,8 +2135,9 @@ def run(targets=None, results=None, reference=None, vcfs=(), vcf_dirs=(), sample
             "--annotate-table would write over the input table (%s): give it a path of "
             "its own. The input is never modified in place." % table)
 
-    ref_path, vcf_paths, sample_paths, how = resolve_inputs(
-        resdir, reference, list(vcfs), list(vcf_dirs), list(samples), reference_only)
+    ref_path, vcf_paths, sample_paths, how, store_spec = resolve_inputs(
+        resdir, reference, list(vcfs), list(vcf_dirs), list(samples), reference_only,
+        genotype_store)
     for line in how:
         say("extract-flanks: " + line)
 
@@ -2079,8 +2202,22 @@ def run(targets=None, results=None, reference=None, vcfs=(), vcf_dirs=(), sample
            " (%s %s PAM)" % (motif, side) if side else ""))
 
     panel = read_panel(sample_paths) if sample_paths else None
-    variants = Variants(vcf_paths, panel)
-    if panel is not None and vcf_paths:
+    if store_spec is not None:
+        if include_filtered:
+            raise FlankError(
+                "--include-filtered needs the dataset's VCFs: the genotype stores keep "
+                "what the search read and no FILTER column, so a non-PASS record can be "
+                "neither written into the sequence nor listed. Pass --vcf-dir to use it.")
+        import genotype_store_source
+        variants = genotype_store_source.StoreVariants(store_spec[0], store_spec[1],
+                                                       panel)
+        say("extract-flanks: genotypes from the %s -- the same records the search read, "
+            "so no VCF download is needed" % variants.describe())
+        for note in variants.notes():
+            say("extract-flanks: " + note)
+    else:
+        variants = Variants(vcf_paths, panel)
+    if panel is not None and (vcf_paths or store_spec is not None):
         unseen = panel - variants.samples()
         if len(unseen) == len(panel):
             raise FlankError(
@@ -2090,7 +2227,8 @@ def run(targets=None, results=None, reference=None, vcfs=(), vcf_dirs=(), sample
             say("extract-flanks: %d of %d listed samples are in no VCF given"
                 % (len(unseen), len(panel)))
 
-    sites_only = [os.path.basename(v.path) for v in variants.vcfs if not v.samples]
+    sites_only = ([os.path.basename(v.path) for v in variants.vcfs if not v.samples]
+                  if store_spec is None else [])
     if sites_only:
         # such a dataset has no genotypes, so it names no carrier and no haplotype can be
         # written from it: said once, not left for the user to infer from empty output
@@ -2126,8 +2264,20 @@ def run(targets=None, results=None, reference=None, vcfs=(), vcf_dirs=(), sample
                 "the reference %s has no contig %s, which row(s) %s name: pass the "
                 "reference the run searched"
                 % (ref_path, chrom, ",".join(str(i) for i, _ in by_chrom[chrom][:5])))
-        covering = variants.covering(chrom) if vcf_paths else []
-        if not vcf_paths:
+        from_store = store_spec is not None
+        covering = variants.covering(chrom) if (vcf_paths and not from_store) else []
+        if from_store:
+            # the genotypes were read; whether THIS contig is in the store is its own
+            # question, and the store answers it
+            # REF_NOTE_CHECKED means the same thing it means for a VCF: samples WERE
+            # read here, so a reference entry is "everyone without a variant", not
+            # "nothing was read". A contig the store has no file for is the other case.
+            if variants.holds(chrom):
+                ref_note = REF_NOTE_CHECKED
+            else:
+                ref_note = REF_NOTE_NO_CONTIG
+                uncovered.append(chrom)
+        elif not vcf_paths:
             ref_note = REF_NOTE_NO_VCF
         elif not covering:
             ref_note = REF_NOTE_NO_CONTIG
@@ -2327,6 +2477,7 @@ HELP_TEMPLATE = """crisprme.py extract-flanks --targets <table> | --results <fol
     [--samples <samplesID file>] [--pam-file <PAM file>] [--pam-motif M --pam-side S]
     [--block highest_CFD] [--anonymise] [--include-filtered] [--max-rows N]
     [--max-haplotypes 10] [--reference-only] [--preset-file <file>]
+    [--genotype-store <Dictionaries folder>]
 
 Writes the genomic sequence around each off-target site -- the REFERENCE flank and one
 flank per distinct observed haplotype, with the samples that carry each -- so a site on a
@@ -2452,6 +2603,16 @@ amplicon-scale context use --window 200 (which IS --upstream 200 --downstream 20
                        off-target, then by carrier count; 0 writes every one). The
                        n_haplotypes column always gives the true total, and the notes
                        say how many were left out
+    --genotype-store   the Dictionaries folder of the index the run used, to read the
+                       genotypes from the run's OWN stores instead of raw VCFs. Found
+                       on its own under the run's working directory, so this flag is
+                       only needed when the folder is elsewhere. The stores hold the
+                       same records the search read (verified against the VCFs they
+                       were built from), so a standard install -- which ships the index
+                       and not the VCFs -- needs no second download.
+                       --include-filtered is refused against a store: the stores keep
+                       no FILTER column, so a non-PASS record can be neither written
+                       nor listed
     --reference-only   do not read any VCF: the reference flank alone
     --preset-file      an INI file of presets (repeatable), also read from
                        $%s. A section [name] with any of
@@ -2509,6 +2670,7 @@ def main(argv=None):
     p.add_argument("--max-rows", dest="max_rows", type=int, default=0)
     p.add_argument("--max-haplotypes", dest="max_haplotypes", type=int, default=None)
     p.add_argument("--reference-only", dest="reference_only", action="store_true")
+    p.add_argument("--genotype-store", dest="genotype_store")
     p.add_argument("--help", "-h", action="store_true")
     args = p.parse_args(argv)
     if args.help or (not args.targets and not args.results):
@@ -2526,7 +2688,8 @@ def main(argv=None):
             block=args.block, anonymise=args.anonymise,
             include_filtered=args.include_filtered, max_rows=args.max_rows,
             max_haplotypes=args.max_haplotypes,
-            reference_only=args.reference_only, log=lambda m: print(m))
+            reference_only=args.reference_only,
+            genotype_store=args.genotype_store, log=lambda m: print(m))
     except FlankError as e:
         sys.stderr.write("ERROR: %s\n" % e)
         return 2

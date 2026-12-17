@@ -91,6 +91,74 @@ class TestSyntheticRoundTrip(unittest.TestCase):
         records = list(reversed(records))
         t1.compile_genotypes(records, self.axis, self.binp, self.idxp)
 
+    # ---- records_in: the window query a flank-reconstructing caller needs ----
+
+    def test_records_in_returns_every_record_of_the_window_in_order(self):
+        """The fixture holds pos 100 (two alts), 300 (two alts) and 500."""
+        r = t1.GenotypeReader(self.binp, self.idxp)
+        try:
+            got = list(r.records_in(100, 300))
+            self.assertEqual([(p, a) for (p, _ref, a) in got],
+                             [(100, "A"), (100, "C"), (300, "G"), (300, "T")])
+            # the ref base travels with each record, so a caller need not re-look it up
+            self.assertEqual([ref for (_p, ref, _a) in got], ["G", "G", "C", "C"])
+        finally:
+            r.close()
+
+    def test_records_in_bounds_are_inclusive_at_both_ends(self):
+        r = t1.GenotypeReader(self.binp, self.idxp)
+        try:
+            self.assertEqual([p for (p, _r, _a) in r.records_in(100, 100)], [100, 100])
+            self.assertEqual([p for (p, _r, _a) in r.records_in(500, 500)], [500])
+            # a window that starts and ends between records is empty, not an error
+            self.assertEqual(list(r.records_in(101, 299)), [])
+        finally:
+            r.close()
+
+    def test_records_in_carries_the_exact_carrier_tokens(self):
+        """Same token form as carrier_tokens(), so a caller need not know the
+        encoding -- and must not have to re-bisect per record to get them."""
+        r = t1.GenotypeReader(self.binp, self.idxp)
+        try:
+            by_key = {(p, a): set(c)
+                      for (p, _ref, a, c) in r.records_in(100, 500, with_carriers=True)}
+            self.assertEqual(by_key[(100, "A")],
+                             {"S_EUR_M1:1|0", "S_EUR_F1:0|1", "S_AFR_F1:1|1"})
+            # the multiallelic position keeps its two alts' carriers apart
+            self.assertEqual(by_key[(100, "C")], {"H_EAS_F1:0|1"})
+            self.assertNotEqual(by_key[(300, "G")], by_key[(300, "T")])
+            # and it agrees with the exact-lookup API, record for record
+            for (pos, alt), carriers in by_key.items():
+                self.assertEqual(set(r.carrier_tokens(pos, alt)), carriers)
+        finally:
+            r.close()
+
+    def test_records_in_does_not_decode_carriers_unless_asked(self):
+        """A flank window can hold hundreds of records over thousands of carriers.
+        A caller asking only which positions vary must not pay to rebuild them."""
+        r = t1.GenotypeReader(self.binp, self.idxp)
+        try:
+            calls = []
+            real = r._decode_carriers
+            r._decode_carriers = lambda n, off: (calls.append(1), real(n, off))[1]
+            list(r.records_in(0, 10 ** 9))
+            self.assertEqual(calls, [])
+            list(r.records_in(0, 10 ** 9, with_carriers=True))
+            self.assertEqual(len(calls), 5)
+        finally:
+            r.close()
+
+    def test_an_inverted_range_is_refused_not_silently_empty(self):
+        """end < start yields nothing, which reads exactly like a window that holds
+        no record -- a different fact, and the one a caller would act on."""
+        r = t1.GenotypeReader(self.binp, self.idxp)
+        try:
+            with self.assertRaises(ValueError) as cm:
+                list(r.records_in(500, 100))
+            self.assertIn("before start", str(cm.exception))
+        finally:
+            r.close()
+
     def test_multichar_ref_raises(self):
         # SNP-first: a multi-char ref (indel) must be REJECTED, not silently
         # truncated 'AT' -> 'A'. (The dict adapter pre-filters these; guard direct callers.)
