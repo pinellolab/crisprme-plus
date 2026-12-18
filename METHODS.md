@@ -2849,6 +2849,12 @@ would mean that assumption had broken.
 `scripts/check_haplotype_scores.py --tsv <file>` re-asserts the companion's invariants on
 a written file, as a standing gate rather than a one-time test.
 
+Both are written without being asked for: the whole-run file beside the results, and a
+copy **scoped to the report's top-1000 sites** inside the shareable report. The scoping
+is a size decision — the whole-run file is 627 MB on the run above, against a 4.4 MB
+report — and it is what lets a report reader see every haplotype of a top-ranked site,
+824 of them there against the 200 the observed-haplotypes companion reaches.
+
 **Why not the observed-haplotypes companion.** `observed_haplotypes.tsv` (§ 4) already
 carries both scores per haplotype with carriers, allele frequency and phase, and the
 report links it from the `Observed` column of every top-1000 row. But it is **gated to
@@ -2909,7 +2915,8 @@ that promises the opposite.
 | file | written by | when |
 | --- | --- | --- |
 | `<prefix>.tsv`, `<prefix>.fa` | `extract-flanks` | on request |
-| `<job>.haplotype_scores.tsv` | `scripts/haplotype_scores.py` | on request |
+| `<job>_haplotype_scores.tsv` | the pipeline (`scripts/haplotype_scores.py`) | **every run**; `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` to skip |
+| `data/haplotype_scores_top1000.tsv` | the report | every report, scoped to its top-1000 sites |
 | carrier roster `.tsv` | `scripts/carrier_roster.py` | on request |
 | validation panel `.tsv` | `scripts/validation_panel.py` | on request |
 | `<out>.phase_confirmation.tsv` | the scan | per chromosome, on a genotype-tier run |
