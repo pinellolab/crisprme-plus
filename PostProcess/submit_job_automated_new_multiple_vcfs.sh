@@ -3133,7 +3133,13 @@ if [ "${CRISPRME_SKIP_HAPLOTYPE_SCORES:-0}" != "1" ]; then
 	# otherwise land as a bare python traceback in report.log on every run.
 	hs_script="$starting_dir/../scripts/haplotype_scores.py"
 	if [ -n "${hs_integrated}" ] && [ ! -f "${hs_script}" ]; then
-		printf "NOTE: %s not found - per-haplotype scored companion skipped\n" "${hs_script}" >&2
+		# TO THE RUN LOG, NOT TO STDERR. This is a note, not a failure: an image built
+		# before this companion existed simply has no scripts/haplotype_scores.py, and
+		# the read-only smoke test asserts the job's stderr is EMPTY -- so an
+		# informational line there fails a run that did nothing wrong. stderr stays for
+		# things that actually went wrong, as the sidecar step above uses it.
+		printf "NOTE: %s not found - per-haplotype scored companion skipped\n" \
+			"${hs_script}" >>"${output_folder}/report.log" 2>/dev/null || true
 	fi
 	if [ -n "${hs_integrated}" ] && [ -f "${hs_script}" ]; then
 		hs_out="${hs_integrated%_integrated_results.tsv}_haplotype_scores.tsv"

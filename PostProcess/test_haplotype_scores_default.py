@@ -75,6 +75,17 @@ class ItNeverCostsAFinishedRun(unittest.TestCase):
         """Half a companion is worse than none: the next tool reads it as complete."""
         self.assertRegex(_step(), r"rm -f\s+\"\$\{hs_out\}\"")
 
+    def test_the_not_found_note_never_goes_to_stderr(self):
+        """A note is not a failure. The read-only smoke test asserts the job's stderr
+        is EMPTY, and an image built before this companion existed has no
+        scripts/haplotype_scores.py -- so an informational line on stderr failed a run
+        that did nothing wrong. stderr stays for things that actually went wrong."""
+        step = _step()
+        note = [ln for ln in step.splitlines() if "not found" in ln and "printf" in ln]
+        self.assertTrue(note, step)
+        self.assertNotIn(">&2", note[0])
+        self.assertIn("report.log", step)
+
     def test_it_checks_the_script_is_there_before_calling_it(self):
         """scripts/ ships beside PostProcess/ in every install, but an assumption that
         fails lands as a bare traceback in report.log on EVERY run."""
