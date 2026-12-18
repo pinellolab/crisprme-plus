@@ -516,6 +516,10 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_genotype_store_source -v
 
+      - name: "The per-haplotype scored companion is written for EVERY run (integrated_results keeps one representative per site; observed_haplotypes expands only top-1000 sites carrying >=2 haplotypes -- 200 of 130,034 on a real run), the report bundles a top-1000-SCOPED copy (the full one is 627 MB against a 4.4 MB report), and a failure never costs a finished search"
+        working-directory: PostProcess
+        run: python -m unittest test_haplotype_scores_default -v
+
       - name: "Dict-less bulge cap + defaults + 0-bulge indel routing (v2.3.3)"
         working-directory: PostProcess
         run: python -m unittest test_bulge_cap -v
