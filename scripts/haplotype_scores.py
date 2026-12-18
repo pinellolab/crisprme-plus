@@ -591,6 +591,21 @@ def probe_sources(results_dir, say=None):
                     "their best one will be absent" % os.path.basename(path))
     if not sources:
         raise first_error
+    if first_error is not None and all(k == "integrated_results" for _p, k in sources):
+        # THE REFUSAL STILL APPLIES, IT JUST NO LONGER STOPS THE FILE. probe_source
+        # refuses at length when no per-haplotype source is there, and integrated
+        # results are "NOT a substitute: one row per site holding each axis's single
+        # best representative, not every haplotype". Swallowing that silently wrote
+        # exactly the file the refusal exists to prevent -- and since the pipeline now
+        # builds this companion on EVERY run, it would ship on precisely the runs it
+        # was written to refuse for. So it is written, and the reason is shouted.
+        if say:
+            say("haplotype-scores: WARNING this run has NO per-haplotype source -- "
+                "only integrated_results, which holds ONE representative per site per "
+                "axis, not every haplotype. The rows below are those representatives, "
+                "so this file is NOT the enumeration its name suggests and must not be "
+                "read as 'every ALT haplotype'. The refusal this replaces said: %s"
+                % first_error)
     return sources
 
 
@@ -1170,7 +1185,11 @@ def file_header(sources, budget, threshold, recall, cap, strict,
         "#",
         "# score_source=%s" % ", ".join(
             "%s (%s)" % (k, os.path.basename(p)) for p, k in sources),
-        "#   READ AS A UNION. The alt-derived table holds the NON-best alignment of",
+        ("#   NO PER-HAPLOTYPE SOURCE IN THIS RUN: the rows below are "
+         "integrated_results'\n#   single best representative per site per axis, NOT "
+         "every haplotype. Do not read\n#   this file as 'every ALT haplotype'."
+         if all(k == "integrated_results" for _p, k in sources) else
+         "#   READ AS A UNION. The alt-derived table holds the NON-best alignment of"),
         "#   each locus cluster and integrated_results holds the best one: complements,",
         "#   not alternatives. Reading only the first lost 83% of the variant",
         "#   off-target sites the report lists -- silently, because a site missing from",
@@ -1582,8 +1601,13 @@ def build(results_dir, out_path, cap=0, strict=False,
     duplicates = 0
     with contextlib.ExitStack() as stack:
         streams = [stack.enter_context(open_table(p)) for p, _k in sources]
-        for obs in itertools.chain.from_iterable(
-                harvest_rows(st) for st in streams):
+        # THE KIND TRAVELS WITH THE OBSERVATION. scope_reason used to be stamped from
+        # sources[0] on every row, so rows harvested from the SECOND source wore the
+        # first one's name -- and the header's caveat about that source (filtered on
+        # two of three alignment axes) was then attached to rows it is false for.
+        for obs, obs_kind in itertools.chain.from_iterable(
+                ((o, k) for o in harvest_rows(st))
+                for st, (_p, k) in zip(streams, sources)):
             dedup_key = (obs.site, obs.block, obs.variants, obs.aligned_alt)
             if dedup_key in seen_obs:
                 duplicates += 1
@@ -1694,7 +1718,7 @@ def build(results_dir, out_path, cap=0, strict=False,
                     v for v in obs.variants.split(",")
                     if v.strip() and v.strip().upper() not in ("NA", "N", "-", ".")])),
                 "max_af": _max_af(obs.maf),
-                "scope_reason": source_kind,
+                "scope_reason": obs_kind,
             }
             hap_key = obs.variants or obs.aligned_alt or "-"
             # Carried, not reconstructed. _hap() used to rebuild this from the WRITTEN

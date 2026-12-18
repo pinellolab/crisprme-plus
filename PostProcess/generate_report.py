@@ -4707,6 +4707,21 @@ def build_observed_haplotypes_modals_html(oh_modals):
 SCOPED_SCORES_NAME = "haplotype_scores_top1000.tsv"
 
 
+def _staged_targets_for_scores(staging, top_df, cols, has_crispr_bulge):
+    """A curated top-1000 table for ``--targets``, written before the report's own.
+
+    The staged ``top1000.tsv`` is written AFTER the HTML, and the scoped companion has
+    to exist BEFORE it so the page cannot claim a file that was never made. Rather than
+    reorder the report's own writes, this puts the same curated frame in a scratch file
+    the scoped build reads and nothing else sees.
+    """
+    try:
+        path = os.path.join(staging, ".targets_for_scores.tsv")
+        write_top1000_tsv(top_df, cols, has_crispr_bulge, path)
+        return path
+    except Exception:  # noqa: BLE001 - no targets -> no scoped companion, never a crash
+        return ""
+
 def _bundle_scoped_haplotype_scores(staging, result_dir, targets_path):
     """Write the per-haplotype companion restricted to the report's top-1000 sites.
 
@@ -5511,6 +5526,7 @@ def render_html(
     snp_snp_bundle_name=None, snp_snp_n_rows=0, snp_snp_n_confirmed=0,
     indel_af_bundle_name=None, indel_af_n_rows=0,
     observed_haplotypes_bundle_name=None, observed_haplotypes_modals="",
+    scoped_scores_bundle_name=None,
     table_crispr_bulge_html="", inputs_criteria_html="", legend_html=None,
     next_steps_html="", plots_exclusion_note="", table_exclusion_note="", untiered=None,
     n_variant=None, unobserved_html="", unobserved_name=None, gate_companion_name=None,
@@ -5709,13 +5725,30 @@ def render_html(
             # them on a real 4/1/1 run, against the 200 this companion reaches -- and
             # the WHOLE run's version is written beside the results, not bundled,
             # because it is 627 MB against a 4.4 MB report.
-            f"For <strong>every</strong> ALT haplotype of the sites in this report "
-            f"&mdash; including the sites reached by a single one, each with a score "
-            f"and a never-blank reason where it has none &mdash; see "
-            f"<code>{_esc(SCOPED_SCORES_NAME)}</code> bundled here. The same file for "
-            f"the <em>whole</em> run is written beside the results. The two companions "
-            f"are complementary: neither is a subset of the other.</p>"
+            f"</p>"
         )
+    # THE BROAD PER-HAPLOTYPE VIEW. Its own block, for two reasons the review found:
+    # it used to sit inside `if observed_haplotypes_bundle_name:`, so on a dense run
+    # whose observed-haplotypes companion exceeds the slim size gate -- exactly where
+    # this file matters most -- the report mentioned it nowhere; and it asserted
+    # "bundled here" from render_html, which runs BEFORE the bundling is attempted, so
+    # a failed bundle left the report claiming a file the ZIP did not hold.
+    scoped_scores_callout = ""
+    if scoped_scores_bundle_name:
+        scoped_scores_callout = (
+            f'<p class="caption" style="border-left:4px solid #2563eb;'
+            f'padding-left:0.7em;background:#eff6ff">'
+            f"<strong>Every haplotype of the sites in this report:</strong> "
+            f"the companion above expands only the sites carrying two or more observed "
+            f"haplotypes. <code>{_esc(scoped_scores_bundle_name)}</code>, bundled here, "
+            f"carries <strong>every</strong> ALT haplotype of the top-ranked sites "
+            f"&mdash; including the sites reached by a single one &mdash; each with "
+            f"its score and a never-blank reason where it has none. The same file for "
+            f"the <em>whole</em> run is written beside the results. "
+            f'<a class="download" href="{_dl_href(scoped_scores_bundle_name)}" '
+            f"download>&#11015; Download (TSV)</a></p>"
+        )
+
     # Prominent download + explainer shown right by the top-1000 table, where the
     # per-site "N other haplotypes" links live, so the full set is always one click
     # away from the table itself (the modal also carries this same link).
@@ -5881,6 +5914,7 @@ unavailable). A site is counted once per group with at least one carrier.</p>
 {snp_snp_callout}
 {indel_af_callout}
 {observed_haplotypes_callout}
+{scoped_scores_callout}
 <p class="caption">All files are bundled alongside this HTML in the same ZIP;
 the links resolve after unzipping on any machine. The top-1000 TSV, the panel,
 and the per-tier subsets share the SAME curated, readable columns as the table
@@ -7327,6 +7361,16 @@ def build_report(
     # where a --per-sample search can still report a dense window by its greedy worst-case
     # alignment (the legend's High_complexity_region entry, the --report-full callout)
     dense_greedy = _dense_greedy_clauses(df, cols, untiered)
+    # BUILT BEFORE THE HTML. The page says "bundled here"; if that sentence is written
+    # before the file is made, a failed bundle leaves the report asserting a file the
+    # ZIP does not hold. So it is produced first and its NAME is threaded in -- the
+    # same shape the observed-haplotypes companion already uses.
+    _scoped_scores_path = _bundle_scoped_haplotype_scores(
+        staging, result_dir, _staged_targets_for_scores(staging, top_df, cols,
+                                                        has_crispr_bulge))
+    _scoped_scores_name = (os.path.basename(_scoped_scores_path)
+                           if _scoped_scores_path else None)
+
     html_doc = render_html(
         job_id, summary_matrix_html, scatter_panels, pop_uri, validation_html,
         table_html, (tsv_gz_name if report_full else None), top1000_name, footer_html,
@@ -7343,6 +7387,7 @@ def build_report(
         indel_af_bundle_name=indel_af_bundle_name,
         indel_af_n_rows=indel_af_n_rows,
         observed_haplotypes_bundle_name=observed_haplotypes_bundle_name,
+        scoped_scores_bundle_name=_scoped_scores_name,
         observed_haplotypes_modals=observed_haplotypes_modals_html,
         perfect_banner=perfect_banner,
         next_steps_html=render_next_steps_box(vp),
@@ -7373,6 +7418,9 @@ def build_report(
     # make every inline <code>FILE</code> reference to a bundled download clickable
     # (only files ACTUALLY bundled -> a slim report never links the full-data files)
     _linkable = {top1000_name}
+    if _scoped_scores_name:
+        # the one bundled file the report named without linking it
+        _linkable.add(_scoped_scores_name)
     if report_full:
         _linkable.add(tsv_gz_name)
     if panel_top100_name:
@@ -7443,10 +7491,8 @@ def build_report(
         # SCOPED TO top1000.tsv it is small; unscoped the same run gives 627 MB against
         # a 4.4 MB report, which is why the scoped file is bundled and the full one is
         # written beside the results instead.
-        _scoped_scores = _bundle_scoped_haplotype_scores(staging, result_dir,
-                                                         top1000_path)
-        if _scoped_scores:
-            bundle.append(_scoped_scores)
+        if _scoped_scores_path:
+            bundle.append(_scoped_scores_path)
         bundle += staged_tier_paths
         if hvdr_bundle_name:
             bundle.append(os.path.join(staging, hvdr_bundle_name))

@@ -2219,6 +2219,45 @@ class TestTheBestAlignmentsAreReadToo(HaplotypeScoresMixin, unittest.TestCase):
                          % (n_rows, alone))
         self.assertTrue(any("counted once" in m for m in said), said)
 
+    def test_scope_reason_names_the_source_each_row_came_from(self):
+        """It was stamped from sources[0] on EVERY row, so rows from the second source
+        wore the first one's name -- and the header's caveat about that source (it is
+        filtered on two of three alignment axes) was attached to rows it is false for."""
+        self._write("x_all_results_with_alternative_alignments.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        self._write("x_integrated_results.tsv",
+                    [_row("chr2", 200, HAP_TWO, 0.5, 0.8, "chr2_200_G_T")])
+        out = os.path.join(self.dir, "scope.tsv")
+        hs.build(self.dir, out, log=lambda m: None)
+        got = {}
+        hdr = None
+        for line in io.open(out, encoding="utf-8"):
+            if line.startswith("#"):
+                continue
+            f = line.rstrip("\n").split("\t")
+            if hdr is None:
+                hdr = f
+                continue
+            r = dict(zip(hdr, f))
+            got[r["chrom"]] = r["scope_reason"]
+        self.assertEqual(got.get("chr1"), "all_results_with_alternative_alignments")
+        self.assertEqual(got.get("chr2"), "integrated_results")
+
+    def test_only_an_integrated_table_warns_that_it_is_not_an_enumeration(self):
+        """probe_source refuses at length when there is no per-haplotype source --
+        integrated_results holds ONE representative per site per axis. Swallowing that
+        wrote the very file the refusal exists to prevent, and the pipeline now builds
+        this companion on every run, so it would ship on exactly those runs."""
+        self._write("x_integrated_results.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        said = []
+        hs.build(self.dir, os.path.join(self.dir, "o.tsv"), log=said.append)
+        warn = [m for m in said if "WARNING" in m and "NO per-haplotype source" in m]
+        self.assertTrue(warn, said)
+        self.assertIn("NOT the enumeration", warn[0])
+        header = io.open(os.path.join(self.dir, "o.tsv"), encoding="utf-8").read()
+        self.assertIn("NO PER-HAPLOTYPE SOURCE IN THIS RUN", header)
+
     def test_still_refuses_when_there_is_no_source_at_all(self):
         with self.assertRaises(hs.HaplotypeScoreError):
             hs.probe_sources(self.dir)
