@@ -17,6 +17,19 @@ and the `release-crisprme` skill.
 
 ### Added
 
+- **The per-haplotype scored companion is written for every run**, and the shareable
+  report bundles a top-1000-scoped copy of it. Neither existing product answered "every
+  ALT haplotype, with a score and a reason where there is none": `integrated_results`
+  keeps one representative per site per axis, and the observed-haplotypes companion
+  expands a site only where it carries ≥ 2 haplotypes **and** it is among the report's
+  top-1000 — 980 haplotypes over 200 sites on a real 4/1/1 run, where the scored
+  companion covers 130,034. The bundled copy is scoped because the whole-run file is
+  627 MB against a 4.4 MB report; measured after, the report grows 4.39 → 5.11 MB and
+  carries 3,498 rows over 824 of its top-1000 sites. Best-effort like every
+  supplementary artifact here (a finished search is never failed by a companion, and a
+  partial file is removed rather than left to read as complete);
+  `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` turns the whole-run file off, which costs about
+  1.9 GB peak and two minutes for one guide genome-wide.
 - `scripts/haplotype_scores.py`: a per-haplotype scored companion — one row per
   site × haplotype × alignment frame, each carrying a score and a never-blank
   `score_status`. Answers "give me every ALT above a threshold, not one
