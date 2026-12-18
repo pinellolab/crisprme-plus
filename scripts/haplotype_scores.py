@@ -162,12 +162,25 @@ def read_budget(results_dir):
     Deliberately NOT a flag: a budget wider than the search's produces alignments, and so
     numbers, the report could never have produced. Unreadable means refuse.
     """
-    path = os.path.join(results_dir, ".Params.txt")
-    if not os.path.isfile(path):
+    # EITHER NAME, because the run has both at different moments of its life.
+    # crisprme.py writes `Params.txt` when the job starts and it becomes `.Params.txt`
+    # only after the pipeline shell returns -- so anything running INSIDE that shell,
+    # which is where the pipeline builds this companion, sees the undotted one and
+    # nothing else. Looking only for the dotted name meant the automatic step could
+    # never succeed on a real run: it failed on every search, non-fatally and in a log
+    # nobody reads. generate_report has read both names for exactly this reason.
+    path = ""
+    for name in (".Params.txt", "Params.txt"):
+        candidate = os.path.join(results_dir, name)
+        if os.path.isfile(candidate):
+            path = candidate
+            break
+    if not path:
         raise HaplotypeScoreError(
-            "no .Params.txt in %s: the search's own budget (mismatches, bulges, PAM) is "
-            "read from the run, never passed as a flag, because a different budget "
-            "produces numbers the report could not have produced." % results_dir)
+            "no .Params.txt or Params.txt in %s: the search's own budget (mismatches, "
+            "bulges, PAM) is read from the run, never passed as a flag, because a "
+            "different budget produces numbers the report could not have "
+            "produced." % results_dir)
     raw = {}
     with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
