@@ -2579,10 +2579,20 @@ is under `data/`). Reading top to bottom:
   provenance (Zenodo 10.5281/zenodo.10902445) in `docs/offtarget_risk_summary_METHODS.md`.
 - **`data/observed_haplotypes.tsv`** — for every site reached by **two or more distinct observed
   variant haplotypes**, this companion lists **each** haplotype with its variants, rsIDs, mm/bulges,
-  **both** scores, origin, allele frequency and **named carriers**. The main table shows one
+  **both** scores, origin, allele frequency, **named carriers** and each haplotype's **phase**
+  (`CONFIRMED` seen in cis on one real phased haplotype, `PUTATIVE` not resolvable; before 2.10.2
+  this column read `NA` on every row). The main table shows one
   representative per site (highest score, ties → most carriers); this companion is where you see the
   *full* set of real haplotypes a dense/multi-haplotype site contributes (it serves the CFD- and the
-  CRISPR-Bulge-ranked views alike).
+  CRISPR-Bulge-ranked views alike). The report links it from the `Observed` column of each top-1000
+  row, and bundles it with a download button beside that table.
+
+  > [!IMPORTANT]
+  > **The `≥2` is a gate, not a coverage claim.** A site reached by a *single* observed haplotype
+  > has **no row here at all** — on a real 4/1/1 run this file held 980 haplotypes over **200**
+  > sites, while the per-haplotype companion covered 130,034. Read this as the *deep* view of a few
+  > multi-haplotype sites; for the *broad* view — every ALT haplotype with a score and a never-blank
+  > reason where there is none — use `scripts/haplotype_scores.py`.
 - **`--per-sample` reports only off-targets a real individual carries, on an index with the dict-less
   tiers.** In a high-variant-density
   window CRISPRme does **not** fabricate a synthetic cross-sample "worst-case" haplotype under
@@ -3200,6 +3210,33 @@ Carriers are reported, **never ranked on**: a heterozygous carrier is as orderab
 homozygous one. `carriers_homozygous`/`heterozygous` read `unknown` when the source does
 not record which allele — which these sidecars do not, so for zygosity use
 `extract-flanks`, whose `SAMPLE:slot` form carries it.
+
+##### Who can actually be ordered: `scripts/carrier_roster.py`
+---
+
+A scored shortlist says which haplotypes are risky. Testing one means getting the
+sequence into a cell, and the cheapest way is often an individual who **already carries
+it** — many 1000 Genomes and HGDP individuals are available as cell lines.
+
+```bash
+python3 scripts/carrier_roster.py \
+  --flanks <your-job>.flanks.tsv \
+  --scores <your-job>.haplotype_scores.tsv \
+  --results Results/<your-job> \
+  --out <your-job>.carrier_roster.tsv
+```
+
+One row per **carrying individual**, for the haplotypes that **bear** the target. That
+filter is the whole point: on a delivered flanking file only 235 of 1,258 haplotype rows
+bear their target, and **54% of carrier entries sit on rows that do not** — those people
+carry the *sequence*, not the *risk*.
+
+> [!NOTE]
+> **Zygosity is reported, never ranked or filtered.** A heterozygous carrier is as usable
+> as a homozygous one — allele-specific quantification handles it — so nothing here sorts
+> or warns on it. Every count is quoted against the **panel size**, which is not
+> `extract-flanks`'s per-window `samples_with_a_record_here`; both are written, in their
+> own columns, so neither can be mistaken for the other.
 
 ##### Everything a site needs, in one file: `scripts/validation_panel.py`
 ---
