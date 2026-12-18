@@ -13,6 +13,8 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
+## [2.10.2] - 2026-12-17
+
 ### Added
 
 - `scripts/haplotype_scores.py`: a per-haplotype scored companion — one row per
@@ -11086,7 +11088,8 @@ below for the full history); the entries here are the changes since `alpha.30`.
 ### Changed
 - Upgraded the DockerHub image with the latest fixes.
 
-[Unreleased]: https://github.com/pinellolab/crisprme-plus/compare/v2.10.1...HEAD
+[Unreleased]: https://github.com/pinellolab/crisprme-plus/compare/v2.10.2...HEAD
+[2.10.2]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.2
 [2.10.1]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.1
 [2.10.0]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.0
 [2.8.1]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.8.1

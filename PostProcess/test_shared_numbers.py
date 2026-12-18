@@ -139,12 +139,30 @@ def _newest_changelog_section():
     changelog that states all of them. Reading both keeps the protection the single-
     section read was for -- the numbers must be stated in a CURRENT entry, not in some
     ancient one -- without assuming what else the open section contains.
+
+        THE CURRENT MINOR, not the newest section alone. These numbers describe the
+    shipped CRISPR-Bulge model, and docs/RELEASING.md ties the model and the index
+    format to the major.minor: within 2.10.x they do not change, so the entry that
+    states them is current for every 2.10.z. Reading only the newest dated section
+    made the first PATCH release fail a dozen assertions at once -- 2.10.2 does not
+    touch the scorer, and restating its benchmark figures there would be duplication
+    that reads as "these changed", which is the opposite of true.
+
+    At a MINOR bump the window resets to the new minor's own entries, so a release
+    that may have moved the model has to state the figures again. That is the
+    protection this function exists for, kept where it bites.
     """
     txt = _read("CHANGELOG.md")
     start = txt.index("## [Unreleased]")
-    end = txt.index("\n## [", start + 1)
-    nxt = end + 1
-    return txt[start:end] + "\n" + txt[nxt:txt.index("\n## [", nxt + 1)]
+    heads = [(m.start(), m.group(1))
+             for m in re.finditer(r"\n## \[(\d+\.\d+)\.\d+\][^\n]*\n", txt)]
+    if not heads:
+        return txt[start:]
+    minor = heads[0][1]                      # the newest dated section's major.minor
+    for pos, mm in heads:
+        if mm != minor:
+            return txt[start:pos]
+    return txt[start:]
 
 
 def _block(text, opening, closing):
@@ -827,6 +845,44 @@ class TestTheChangelogReadItself(unittest.TestCase):
         got = _newest_changelog_section()
         self.assertIn("## [Unreleased]", got)
         self.assertRegex(got, r"## \[\d+\.\d+\.\d+\]")
+
+    def test_the_window_is_the_whole_current_minor(self):
+        """A PATCH must not have to restate the model's figures.
+
+        These numbers describe the shipped CRISPR-Bulge model, and RELEASING.md ties
+        the model and the index format to the major.minor. Reading only the newest
+        dated section made the first patch release (2.10.2, which does not touch the
+        scorer) fail a dozen assertions at once -- and restating the benchmarks there
+        would read as "these changed", the opposite of true.
+        """
+        got = _newest_changelog_section()
+        heads = re.findall(r"## \[(\d+\.\d+)\.\d+\]", got)
+        self.assertTrue(heads, got[:200])
+        self.assertEqual(set(heads), {heads[0]},
+                         "the window reaches past the current minor: %s" % set(heads))
+
+    def test_the_window_resets_at_a_minor_bump(self):
+        """Where the protection bites. A release that may have moved the model has to
+        state the figures again, because the previous minor's entries fall out."""
+        import io as _io
+        import tempfile
+        txt = _read("CHANGELOG.md")
+        self.assertIn("## [Unreleased]", txt)
+        bumped = txt.replace("## [Unreleased]\n",
+                             "## [Unreleased]\n\n## [9.9.0] - 2026-12-18\n\n- new.\n",
+                             1)
+        d = tempfile.mkdtemp()
+        with _io.open(os.path.join(d, "CHANGELOG.md"), "w",
+                      encoding="utf-8") as fh:
+            fh.write(bumped)
+        import unittest.mock as mock
+        with mock.patch(__name__ + "._read",
+                        lambda name: _io.open(os.path.join(d, name),
+                                              encoding="utf-8").read()):
+            got = _newest_changelog_section()
+        self.assertIn("9.9.0", got)
+        self.assertNotIn("2.10.1", got,
+                         "the previous minor's entries must fall out of the window")
 
     def test_an_unrelated_unreleased_entry_does_not_hide_the_released_one(self):
         """The exact break. A number in the dated section must still be found when
