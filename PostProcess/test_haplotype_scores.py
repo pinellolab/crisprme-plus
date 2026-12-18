@@ -2258,6 +2258,23 @@ class TestTheBestAlignmentsAreReadToo(HaplotypeScoresMixin, unittest.TestCase):
         header = io.open(os.path.join(self.dir, "o.tsv"), encoding="utf-8").read()
         self.assertIn("NO PER-HAPLOTYPE SOURCE IN THIS RUN", header)
 
+    def test_the_budget_is_read_from_either_params_name(self):
+        """crisprme.py writes `Params.txt` at job start; it becomes `.Params.txt` only
+        after the pipeline shell returns. The automatic step runs INSIDE that shell, so
+        it only ever sees the undotted name -- and looking for the dotted one alone
+        meant it failed on every real search, non-fatally, in a log nobody reads.
+        Caught by running it for real, not by a test."""
+        import shutil as _sh
+        dotted = os.path.join(self.dir, ".Params.txt")
+        undotted = os.path.join(self.dir, "Params.txt")
+        self.assertTrue(os.path.isfile(dotted), "fixture has no .Params.txt")
+        _sh.move(dotted, undotted)
+        self._write("x_integrated_results.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        n_rows, _s, _u = hs.build(self.dir, os.path.join(self.dir, "o.tsv"),
+                                  log=lambda m: None)
+        self.assertTrue(n_rows > 0, "the undotted Params.txt was not read")
+
     def test_still_refuses_when_there_is_no_source_at_all(self):
         with self.assertRaises(hs.HaplotypeScoreError):
             hs.probe_sources(self.dir)
