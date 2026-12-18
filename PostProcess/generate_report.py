@@ -5704,9 +5704,9 @@ def render_html(
             f"<strong>Observed haplotypes at multi-haplotype sites:</strong> "
             f"each off-target site is reported in the table above by a single "
             f"per-cluster representative (the highest-scoring haplotype on each "
-            f"score axis). Where a site is reached by <strong>&ge;2 distinct observed "
-            f"variant haplotypes</strong> &mdash; separate genotype combinations, each "
-            f"a distinct experimental liability &mdash; this sidecar lists them ALL, "
+            f"score axis). This sidecar lists <strong>every</strong> observed variant "
+            f"haplotype of those sites &mdash; separate genotype combinations, each a "
+            f"distinct experimental liability, including a site that has only one &mdash; "
             f"with BOTH the CFD and {scorer_label()} score, the variant set, rsIDs, "
             f"carriers, allele frequency, and each haplotype&rsquo;s "
             f"<strong>phase</strong> (<code>CONFIRMED</code> seen in cis on one real "
@@ -5716,9 +5716,8 @@ def render_html(
             # reads as coverage; it is a GATE. A site with a single observed ALT
             # haplotype has no row here at all, and a reader treating this as the list
             # of variant off-targets would silently be reading a subset of the sites.
-            f"It covers multi-haplotype sites only: a site reached by a single observed "
-            f"haplotype has no row here, so this is the deep view of a few sites rather "
-            f"than the full list of variant off-targets. "
+            f"It covers the sites this report shows; for the whole run, see the "
+            f"per-haplotype companion written beside the results. "
             # THE OTHER HALF, NAMED, AND NOW BUNDLED. A reader who has only ever seen
             # this companion has no way to learn the broad view exists. The scoped copy
             # beside it covers every haplotype of the sites this report shows -- 824 of
@@ -5739,8 +5738,7 @@ def render_html(
             f'<p class="caption" style="border-left:4px solid #2563eb;'
             f'padding-left:0.7em;background:#eff6ff">'
             f"<strong>Every haplotype of the sites in this report:</strong> "
-            f"the companion above expands only the sites carrying two or more observed "
-            f"haplotypes. <code>{_esc(scoped_scores_bundle_name)}</code>, bundled here, "
+            f"the companion above covers the top-ranked sites; <code>{_esc(scoped_scores_bundle_name)}</code>, bundled here, "
             f"carries <strong>every</strong> ALT haplotype of the top-ranked sites "
             f"&mdash; including the sites reached by a single one &mdash; each with "
             f"its score and a never-blank reason where it has none. The same file for "
@@ -6521,8 +6519,18 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                         rec.setdefault("aln_spacer", obs.get("aln_spacer", "NA"))
                         rec.setdefault("row_start", obs.get("start", ""))
 
-            if len(by_varset) < 2:
-                continue  # need >=2 DISTINCT variant haplotypes to be interesting
+            # EVERY observed haplotype, including a site that has exactly one. The
+            # file used to skip those ("need >=2 ... to be interesting"), which made
+            # the report's "Download all observed haplotypes" button a false promise:
+            # on the shipped example it served 175 of the 1,000 sites the table shows,
+            # and 73 further sites each had one real haplotype, carried by real
+            # people, that appeared in no download at all. A site with one haplotype
+            # is less INTERESTING to compare; it is not less real, and a reader
+            # filtering for carriers or phase needs it.
+            #
+            # The per-site modal and its "N other observed haplotypes" link are
+            # unaffected: both are gated on len(haps) >= 2 where the row is built,
+            # because a lone haplotype has no OTHERS to show.
 
             emitted = []
             for rec in by_varset.values():
