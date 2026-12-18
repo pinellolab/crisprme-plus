@@ -2808,6 +2808,119 @@ either window. `--max-haplotypes` (default 10) writes the most useful and the no
 the rest, while `n_haplotypes` (and the column mode's `flank_alt_count`) always gives the
 true total.
 
+### 7.2 From a shortlist to an orderable panel
+
+`extract-flanks` answers "what is the sequence here". Deciding **which sites to test, in
+whom, and with what** needs five more answers, and until 2.10.2 each lived in its own
+artifact under its own key: how risky this haplotype is (per alignment axis), whether its
+variants are real in a named person (the carrier columns), whether the combination was
+seen in *cis* (the phase companion), what the sequence is (the flanking files), and what
+the locus is (the annotation table). A reader had to join six files on six keys, and
+several of them are not discoverable from the report at all.
+
+Three products close that, and each is a **companion file**, never an added column: both
+scorers address the finalized results row by **negative index** (`t[-2]`, `target[-3]`),
+so a trailing column silently corrupts every variant row's score. That constraint, not
+style, is why none of this is in `integrated_results.tsv`.
+
+**A score on every haplotype — `scripts/haplotype_scores.py`.** One row per *site ×
+haplotype × alignment frame*, each carrying its score and a **never-blank**
+`score_status`: where a number is absent the row says why (the model declined, the run's
+PAM/guide shape leaves `do_scores` false, the axis carries no such score) rather than
+leaving a cell empty, which reads as zero. It takes each score **only from the axis that
+named the haplotype** — the integrated projections carry CFD on the CFD axis and
+CRISPR-Bulge on the CB axis, with no cross-axis score — so promising both would be
+inventing a number.
+
+Its sources are a **union**, and that is load-bearing. The run's alt-alignments dump is
+by definition *the non-best alignments per locus cluster* (§ 7), and the
+`observed_haplotypes_raw` sidecar is a row filter over that same dump. Reading only those
+— as the first implementation did — misses every site whose single alignment is its best
+one: measured on a 4/1/1 SpCas9 NRR run over HGDP+1kGP (4,091 samples), **65,283 of
+79,026 ALT-origin sites, 83%**, dominated by rows flagged `Not_found_in_REF` — the
+off-targets that exist *only* on a variant haplotype, which is the class the whole method
+exists to find. The gap was invisible because a site absent from the source produces **no
+row**, and a row that was never written has no status column to carry a reason.
+`integrated_results.tsv` holds the best alignments in the same per-block schema and is
+read alongside the dump; observations are deduplicated across the two, and the duplicate
+count is reported, because they are complements by construction and a non-zero count
+would mean that assumption had broken.
+
+`scripts/check_haplotype_scores.py --tsv <file>` re-asserts the companion's invariants on
+a written file, as a standing gate rather than a one-time test.
+
+**Why not the observed-haplotypes companion.** `observed_haplotypes.tsv` (§ 4) already
+carries both scores per haplotype with carriers, allele frequency and phase, and the
+report links it from the `Observed` column of every top-1000 row. But it is **gated to
+sites carrying ≥ 2 distinct observed haplotypes**: a site reached by a single observed
+haplotype has no row in it at all. On the 4/1/1 run above it held 980 haplotypes over
+**200** sites, where the scored companion covered **130,034**. The two are complementary
+and should be read that way — the companion is the *deep* view of a few multi-haplotype
+sites, the scored file the *broad* view of every ALT haplotype, each with a never-blank
+reason where it carries no number. Neither is a substitute for the other, and "give me
+every ALT above a threshold" can only be asked of the second.
+
+**Who can actually be ordered — `scripts/carrier_roster.py`.** One row per *carrying
+individual*, for the haplotypes that **bear** the target. That filter is the point: on a
+delivered flanking file only 235 of 1,258 haplotype rows bear their target, and **54% of
+carrier entries sit on rows that do not** — those people carry the *sequence*, not the
+*risk*, and listing them as carriers of an off-target would be wrong. Zygosity is
+**reported, never ranked or filtered**: a heterozygous carrier is as usable as a
+homozygous one, since allele-specific quantification handles it. Every count is quoted
+against the **panel size**, which is not `extract-flanks`'s per-window `n_samples`; both
+are written, in their own columns, so neither can be mistaken for the other.
+
+**Everything a site needs, in one file — `scripts/validation_panel.py`.** One row per
+*site × haplotype* — the unit actually tested. Not per individual (the roster is tens of
+thousands of rows for a few hundred testable things) and not per molecule. It **composes
+and never recomputes**: every number is carried from the tool that owns it, so the panel
+cannot disagree with the companion it came from.
+
+Three kinds of absence are distinguished and **none of them is blank**: an input not
+supplied, an input supplied that holds no matching row, and a reference flank, which
+carries no variants for a variant-keyed table to match and so is not a failed join at
+all. A `suggested_assay` column states what each row is **eligible** for — amplicon
+sequencing on a carrier line where one can be bought, a stand-in synthesised assay
+otherwise — and never which assay to run, which turns on budget and on whether the edit
+is being made in that very line.
+
+Most unjoined rows are **expected**: `extract-flanks` enumerates every haplotype observed
+at a site, while the scored companion holds the ones the search scored, so a haplotype
+whose variants put it outside the search budget is simply not an off-target. On the run
+above, of 201 unjoined rows carrying variants, **142 (71%) hold variants the search never
+reports anywhere**. That is the most useful thing the file can say about them.
+
+**Reading genotypes without the VCFs.** The documented install fetches a prebuilt index,
+which brings the Dictionaries bundle, the Tier-1 phased genotype store and the phased
+indel store, and offers the raw VCFs only as the *other* way to satisfy the dataset gate.
+`extract-flanks` therefore reads genotypes from those stores when the dataset's VCFs are
+not on disk, and the whole chain above runs on what the download gives you. Verified
+against the VCFs the stores were built from, on the 4,091-sample panel: the emitted FASTA
+**byte-identical**, and every column of the TSV identical but `notes`. Both stores are
+read, because Tier-1 holds single-base REF and ALT by construction and reading it alone
+would drop every indel — and an indel is what moves a target span. The stores keep no
+`FILTER` column, so a window's non-PASS records are reported as **unknown** rather than as
+an empty list (an empty list would mean "there are none"), and `--include-filtered` is
+refused against a store rather than quietly writing a PASS-only sequence under a flag
+that promises the opposite.
+
+**What is written, and when.**
+
+| file | written by | when |
+| --- | --- | --- |
+| `<prefix>.tsv`, `<prefix>.fa` | `extract-flanks` | on request |
+| `<job>.haplotype_scores.tsv` | `scripts/haplotype_scores.py` | on request |
+| carrier roster `.tsv` | `scripts/carrier_roster.py` | on request |
+| validation panel `.tsv` | `scripts/validation_panel.py` | on request |
+| `<out>.phase_confirmation.tsv` | the scan | per chromosome, on a genotype-tier run |
+| `<out>.carrier_zygosity.tsv` | the scan | only where the dict-less observed-haplotype path runs **and** a haplotype is phase-CONFIRMED; a `--per-sample` search that does not take that path writes none |
+
+A search's output directory otherwise gains **no new file** in 2.10.2. What changes inside
+one is the observed-haplotypes companion's `Phase` column, which previously read `NA` on
+every row and now carries the scan's own CONFIRMED/PUTATIVE verdict — and since that file
+is bundled into the shareable report (§ 7), the change is visible there.
+
+
 ## 8. Off-target scoring, assumptions and limitations
 
 **Scoring models.** Candidate off-targets are scored with two independent,
