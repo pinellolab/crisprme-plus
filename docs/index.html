@@ -18,7 +18,7 @@
       <img src="crisprme-logo.svg" alt="CRISPRme" class="logo">
     </h1>
     <p class="tagline">Variant-aware CRISPR off-target nomination</p>
-    <p class="tagline" style="font-size:0.9em;color:#2b6cb0">Latest: <strong>v2.10.1</strong> &mdash; the phase of HPRC&rsquo;s multi-nucleotide variants, so a search no longer lists a carrier whose haplotype one of them changes; <code>extract-flanks</code>, the sequence around an off-target per observed haplotype, to order validation oligos from; corrected precision-recall figures and off-target explanation; and a CRISPR-Bulge score that keeps a DNA bulge falling inside the PAM. It runs on the indexes of 2.10.0 (HPRC&rsquo;s dictionaries are republished with the new files). <a href="example-report.html">See an example report &rarr;</a> <a href="https://github.com/pinellolab/crisprme-plus/blob/main/CHANGELOG.md">Release notes and known limitations &rarr;</a> <a href="https://github.com/pinellolab/crisprme-plus/blob/main/docs/release-notes-2.10.0.md">What 2.10.0 brought &rarr;</a></p>
+    <p class="tagline" style="font-size:0.9em;color:#2b6cb0">Latest: <strong>v2.10.2</strong> &mdash; the validation chain: every search now writes a per-haplotype scored companion, and the report bundles a copy scoped to its top-1000 sites; a new <code>validation_panel</code> puts the score, the phase, the named carriers, the flanking sequence and the gene context for one off-target haplotype on one row; and <code>extract-flanks</code> reads genotypes from the index’s own stores, so the whole path runs on what the download gives you — no VCFs needed.</p>
   </header>
 
   <main>
@@ -348,7 +348,7 @@ conda config --add channels conda-forge
 conda config --set channel_priority strict
 
 # Create and activate the environment, set up the CRISPR-Bulge scorer, then verify
-conda create -n crisprme crisprme=2.10.1 python=3.11 -y
+conda create -n crisprme crisprme=2.10.2 python=3.11 -y
 conda activate crisprme
 crisprme.py scorer-env create
 crisprme.py scorer-env doctor
@@ -454,6 +454,7 @@ docker run -v ${PWD}:/DATA -w /DATA -i pinellolab/crisprme:latest \
         <li><a href="https://github.com/pinellolab/crisprme-plus#228-local-web-interface">Web Interface</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#3-test">Testing</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#4-citation">Citation</a></li>
+        <li><a href="https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.2">Release notes (2.10.2)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.1">Release notes (2.10.1)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus/blob/main/docs/release-notes-2.10.0.md">Release notes (2.10.0)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#known-limitations-and-roadmap">Known limitations</a></li>

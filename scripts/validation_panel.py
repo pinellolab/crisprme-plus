@@ -228,6 +228,22 @@ def first(row, *names):
     return ""
 
 
+def _vkey(chrom, variants):
+    """A variant-set index key, or ``""`` when there is no variant set to key on.
+
+    AN EMPTY VARIANT SET IS NOT A KEY, and a tuple like ``("chr1", "")`` is TRUTHY, so
+    returning one sailed past ``index_by``'s falsy-key check and created a bucket that
+    matched any row whose variant cell was blank, ``NA`` or ``-``. The scored companion
+    writes ``variant_set = <variants> or "-"``, so that bucket is routinely populated:
+    a flank row whose variants all sit in the WINDOW PADDING -- narrowed to empty,
+    which is the common case, not an edge one -- then collected another site's score,
+    its above_threshold, its carrier count and another haplotype's phase, on the one
+    file a bench scientist cuts a panel from.
+    """
+    v = norm_variants(variants)
+    return (chrom, v) if v else ""
+
+
 def index_by(path, key_fn, keep=None):
     """``{key: first row}`` from a TSV, keyed by ``key_fn(row)``.
 
@@ -353,8 +369,10 @@ def load_phase(paths):
             verdict = first(row, "Phase_Confirmation", "Phase", "phase")
             if verdict not in ("CONFIRMED", "PUTATIVE"):
                 continue
-            key = (first(row, "Chromosome", "chrom"),
-                   norm_variants(first(row, "SNP", "variants", "variant_set")))
+            key = _vkey(first(row, "Chromosome", "chrom"),
+                        first(row, "SNP", "variants", "variant_set"))
+            if not key:
+                continue      # a phase row naming no variant keys nothing
             prev = out.get(key)
             if prev is None:
                 out[key] = verdict
@@ -403,12 +421,11 @@ def build(out_path, flanks=None, scores=None, roster=None, haplotypes=None,
                             ("library", library)) if p]
     say("panel: composing from flanks + %s" % (", ".join(given) or "nothing else"))
 
-    score_ix = index_by(scores, lambda r: (r.get("chrom", ""),
-                                           norm_variants(r.get("variant_set", ""))))
+    score_ix = index_by(scores, lambda r: _vkey(r.get("chrom", ""),
+                                               r.get("variant_set", "")))
     hap_ix = index_by(haplotypes,
-                      lambda r: (first(r, "Chromosome", "chrom"),
-                                 norm_variants(first(r, "Variant_info_genome",
-                                                     "variants"))))
+                      lambda r: _vkey(first(r, "Chromosome", "chrom"),
+                                      first(r, "Variant_info_genome", "variants")))
     phase_ix = load_phase(phase_paths)
     if phase_paths:
         say("panel: phase: %d haplotype key(s) from %d file(s)"
@@ -441,12 +458,19 @@ def build(out_path, flanks=None, scores=None, roster=None, haplotypes=None,
         raw = norm_variants(rec.get("variants", ""))
 
         def pick(ix):
-            """A variant-keyed lookup. NEVER on an empty set: a row with no variants
-            is the reference, and matching it against a variant table's own empty
-            bucket attaches another haplotype's facts to it."""
-            if not (narrowed or raw):
-                return {}
-            return ix.get((chrom, narrowed)) or ix.get((chrom, raw)) or {}
+            """A variant-keyed lookup, tried on each NON-EMPTY key in turn.
+
+            Guarding only the both-empty case left the real one open: narrowed empty
+            (every variant in the padding) with raw non-empty still looked up
+            ``(chrom, "")`` first and took whatever sat in that bucket.
+            """
+            for key in (narrowed, raw):
+                if not key:
+                    continue
+                got = ix.get((chrom, key))
+                if got:
+                    return got
+            return {}
 
         srow, hrow = pick(score_ix), pick(hap_ix)
         lrow = lib_ix.get((row_id, rec.get("haplotype", "").strip()), {})
@@ -505,7 +529,8 @@ def build(out_path, flanks=None, scores=None, roster=None, haplotypes=None,
         # when it actually recorded one -- on the manuscript runs its Phase column is
         # the literal string NA on every row, which reads like a verdict and is not.
         if phase_paths:
-            verdict = phase_ix.get((chrom, narrowed)) or phase_ix.get((chrom, raw))
+            verdict = next((phase_ix.get((chrom, k)) for k in (narrowed, raw)
+                             if k and phase_ix.get((chrom, k))), None)
             phase_cell = verdict or NOT_JOINED
             if verdict:
                 hits["phase-joined"] += 1

@@ -244,6 +244,42 @@ class PanelTest(unittest.TestCase):
         for r in vp.read_tsv(self.out):
             self.assertEqual(r["phase"], vp.NOT_SUPPLIED)
 
+    def test_padding_only_variants_never_borrow_another_sites_facts(self):
+        """THE REAL CASE, not the both-empty one.
+
+        extract-flanks lists every record in the WINDOW; this file narrows them to the
+        target. A row whose variants all sit in the padding narrows to empty while its
+        raw set is non-empty -- the common case, not an edge one. The guard used to
+        fire only when BOTH were empty, so such a row looked up (chrom, "") first and
+        took whatever sat there. The scored companion writes variant_set = variants or
+        "-", so that bucket is routinely populated: the row came back carrying another
+        site's score, its above_threshold, its carrier count, and another haplotype's
+        phase, on the file a bench scientist cuts a panel from.
+        """
+        flanks = write(os.path.join(self.dir, "pad.tsv"), FLANK_HEADER,
+                       flank_row(2, start=2000, end=2022, variants="chr1_2500_C_T"))
+        scores = write(os.path.join(self.dir, "s_dash.tsv"),
+                       "chrom\tvariant_set\tcrispr_bulge\tabove_threshold\tn_carriers",
+                       "chr1\t-\t0.99\tyes\t4091")
+        phase = write(os.path.join(self.dir, "p_na.tsv"),
+                      "Chromosome\tSNP\tPhase_Confirmation",
+                      "chr1\tNA\tCONFIRMED")
+        vp.build(self.out, flanks=flanks, scores=scores, phase=[phase],
+                 log=lambda m: None)
+        r = list(vp.read_tsv(self.out))[0]
+        self.assertEqual(r["variants"], "none-inside-the-target")
+        for col in ("crispr_bulge", "above_threshold", "phase"):
+            self.assertEqual(r[col], vp.NOT_JOINED,
+                             "%s was taken from an unrelated row" % col)
+
+    def test_an_empty_variant_set_is_not_an_index_key(self):
+        """('chr1', '') is a TRUTHY tuple, so it sailed past index_by's falsy-key
+        check and created a bucket matching every blank/NA/'-' variant cell."""
+        self.assertEqual(vp._vkey("chr1", ""), "")
+        self.assertEqual(vp._vkey("chr1", "-"), "")
+        self.assertEqual(vp._vkey("chr1", "NA"), "")
+        self.assertEqual(vp._vkey("chr1", "chr1_1_A_G"), ("chr1", "chr1_1_A_G"))
+
     def test_a_reference_flank_matches_no_library_member(self):
         """AN EMPTY VARIANT SET IS NOT A KEY. Keying the library on the variant set
         put every reference flank of a chromosome in the same (chrom, "") bucket, so
