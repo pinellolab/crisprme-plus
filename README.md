@@ -3178,7 +3178,19 @@ against the site's own reported alignment. "Give me every ALT above a threshold,
 reason wherever there is no number" could not be asked of any of them.
 
 `scripts/haplotype_scores.py` writes that file — one row per **site × haplotype ×
-alignment frame**, each with its score and a never-blank `score_status`:
+alignment frame**, each with its score and a never-blank `score_status`.
+
+> [!IMPORTANT]
+> **Since 2.10.2 you do not have to run it: every search writes it.** The pipeline
+> produces `<job>_haplotype_scores.tsv` beside the results, and the shareable report
+> bundles a copy scoped to its top-1000 sites as `data/haplotype_scores_top1000.tsv`
+> (the whole-run file is ~627 MB on a genome-wide 4/1/1 run, against a ~5 MB report, so
+> only the scoped copy is bundled). It is best-effort — a search is never failed by a
+> companion, and a partial file is removed rather than left to read as complete. Set
+> `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` to skip it; it costs about 1.9 GB peak memory and
+> two minutes for one guide genome-wide.
+>
+> Run it yourself to re-make the file, or to scope it with `--targets`:
 
 ```bash
 python3 scripts/haplotype_scores.py \
@@ -3197,7 +3209,9 @@ the candidate's alignment shape). Useful flags:
   each site's own reported haplotype against the ones written
   (`row_reported_alignment_found`). Sites the source does not hold are **counted and
   named** rather than silently absent. Without it the whole run is written, which a
-  genome-wide search will not fit in memory.
+  genome-wide search holds every site at once (about 1.9 GB peak on a real 4/1/1 run,
+  which is what the automatic step above costs). Use it to keep the file — and the
+  memory — to a shortlist.
 - `--max-haplotypes N` — cap rows per site. Counters are computed before the cap, so a
   capped file still reports the true totals, and `rank_score_axis` says which score the
   rank used: CRISPR-Bulge-bearing rows rank first, then CFD-only — the two scales are

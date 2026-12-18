@@ -520,6 +520,10 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_haplotype_scores_default -v
 
+      - name: "The validation panel: one row per site x haplotype, composed from the tools that own each number. Pins that an empty variant set is never an index key (a padding-only row used to collect another site's score, above_threshold, carrier count and another haplotype's phase), the three kinds of absence, and that no cell is ever blank"
+        working-directory: scripts
+        run: python -m unittest test_validation_panel -v
+
       - name: "Dict-less bulge cap + defaults + 0-bulge indel routing (v2.3.3)"
         working-directory: PostProcess
         run: python -m unittest test_bulge_cap -v

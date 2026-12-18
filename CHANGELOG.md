@@ -66,7 +66,7 @@ and the `release-crisprme` skill.
 - `extract-flanks` reads genotypes from the run's own Tier-1 phased genotype
   store and phased indel store when the dataset's VCFs are not on disk. The
   documented install ships a prebuilt index and not the VCFs, so the whole
-  validation path — flanks, roster, library, panel — now runs on what the
+  validation path — flanks, roster, panel — now runs on what the
   download gives you, with no second download. Verified against the VCFs it
   stands in for on a real panel of 4,091 samples: the FASTA byte-identical, and
   every TSV column but `notes` identical. The stores keep no FILTER column, so a

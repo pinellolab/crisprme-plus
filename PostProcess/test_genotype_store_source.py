@@ -158,6 +158,16 @@ class WhatItReads(Base):
         self.assertIn((1000, "A", "G"), {a.key for a in src.alleles("chr1", 999, 1000)[0]})
         self.assertNotIn((1000, "A", "G"),
                          {a.key for a in src.alleles("chr1", 1000, 1005)[0]})
+        # AND THE EXCLUSIVE END ITSELF. Without a record sitting exactly one past the
+        # window, making the end INCLUSIVE changes nothing any assertion can see --
+        # an off-by-one that pulls an extra variant into every flank, and which the
+        # byte-identical FASTA comparison also misses because the fixtures have no
+        # record there. The 1010 SNV is one past this window's last base.
+        self.assertNotIn((1010, "C", "T"),
+                         {a.key for a in src.alleles("chr1", 1000, 1009)[0]},
+                         "the window's end must be EXCLUSIVE")
+        self.assertIn((1010, "C", "T"),
+                      {a.key for a in src.alleles("chr1", 1000, 1010)[0]})
         src.close()
 
 

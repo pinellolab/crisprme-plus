@@ -367,9 +367,28 @@ class TheTestsThatSkipInTheLightJobRunInCI(unittest.TestCase):
         # not in a comment, which runs nothing: a module whose run line went, and which the
         # paths comment of unit-tests.yml names, passed (R6B cigate F2)
         text = "\n".join(uncommented(read(p)) for p in WORKFLOWS.glob("*.yml"))
-        unnamed = [p.stem for p in sorted((REPO / "PostProcess").glob("test_*.py"))
+        # EVERY DIRECTORY THAT HOLDS TESTS, not just PostProcess. Globbing one of them
+        # made this guard structurally blind to the others: scripts/test_validation_panel
+        # -- 46 tests over the file this project calls "the deliverable", including the
+        # ones pinning a data-fabrication fix -- was named in no workflow at all, and
+        # this test passed the whole time.
+        modules = []
+        for folder in ("PostProcess", "scripts", "test/web"):
+            modules += sorted((REPO / folder).glob("test_*.py"))
+        unnamed = [p.stem for p in modules
                    if not re.search(rf"\b{p.stem}\b", text)]
         self.assertEqual(unnamed, [])
+
+    def test_the_guard_looks_beyond_PostProcess(self):
+        """The hole above, pinned: a reader (or a mutation) that narrows the search
+        back to one folder must fail here rather than silently stop protecting the
+        others."""
+        import inspect
+        src = inspect.getsource(self.test_every_test_module_is_named_in_a_workflow)
+        for folder in ("PostProcess", "scripts"):
+            self.assertIn('"%s"' % folder, src)
+        self.assertTrue((REPO / "scripts").glob("test_*.py"),
+                        "scripts/ holds no test module -- has it moved?")
 
     def test_a_module_a_comment_names_is_not_taken_for_one_a_job_runs(self):
         text = uncommented("    paths:\n"
