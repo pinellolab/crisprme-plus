@@ -4703,6 +4703,49 @@ def build_observed_haplotypes_modals_html(oh_modals):
     )
 
 
+
+SCOPED_SCORES_NAME = "haplotype_scores_top1000.tsv"
+
+
+def _bundle_scoped_haplotype_scores(staging, result_dir, targets_path):
+    """Write the per-haplotype companion restricted to the report's top-1000 sites.
+
+    Returns its path, or "" when it could not be written -- which must never abort a
+    report, exactly as the bundled TSVs beside it do not. A report without this file is
+    the report we shipped before it existed; a report that failed to build because a
+    supplementary companion raised would be a regression.
+
+    Scoped on purpose. ``--targets`` takes the report's own curated top-N download, so
+    the companion covers the sites the report SHOWS and stays small. The unscoped file
+    for the same run is 627 MB against a 4.4 MB report, and is written to the result
+    directory by the pipeline instead.
+    """
+    if not result_dir or not targets_path or not os.path.isfile(targets_path):
+        return ""
+    here = os.path.dirname(os.path.abspath(__file__))
+    scripts = os.path.normpath(os.path.join(here, os.pardir, "scripts"))
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    try:
+        import haplotype_scores
+    except ImportError as exc:  # noqa: BLE001 - a partial install, named not guessed
+        sys.stderr.write("generate-report: %s unavailable (haplotype_scores not "
+                         "importable: %s)\n" % (SCOPED_SCORES_NAME, exc))
+        return ""
+    out_path = os.path.join(staging, SCOPED_SCORES_NAME)
+    try:
+        haplotype_scores.build(result_dir, out_path, targets=targets_path,
+                               log=lambda _m: None)
+    except Exception as exc:  # noqa: BLE001 - supplementary: warn and carry on
+        sys.stderr.write("generate-report: %s unavailable: %s\n"
+                         % (SCOPED_SCORES_NAME, exc))
+        try:
+            os.remove(out_path)        # never bundle a partial file
+        except OSError:
+            pass
+        return ""
+    return out_path if os.path.isfile(out_path) else ""
+
 def build_table_html(top_df, cols, has_crispr_bulge, datasets="", site_map=None,
                      oh_modals=None, oh_download_name=None, oh_omitted_note="",
                      reference_only=False, untiered=None, several=False):
@@ -5649,8 +5692,29 @@ def render_html(
             f"variant haplotypes</strong> &mdash; separate genotype combinations, each "
             f"a distinct experimental liability &mdash; this sidecar lists them ALL, "
             f"with BOTH the CFD and {scorer_label()} score, the variant set, rsIDs, "
-            f"carriers, and allele frequency. Bundled as "
-            f"<code>{_esc(observed_haplotypes_bundle_name)}</code>.</p>"
+            f"carriers, allele frequency, and each haplotype&rsquo;s "
+            f"<strong>phase</strong> (<code>CONFIRMED</code> seen in cis on one real "
+            f"phased haplotype, <code>PUTATIVE</code> not resolvable). Bundled as "
+            f"<code>{_esc(observed_haplotypes_bundle_name)}</code>. "
+            # WHAT IT IS NOT. Phrased positively ("every site reached by >=2...") this
+            # reads as coverage; it is a GATE. A site with a single observed ALT
+            # haplotype has no row here at all, and a reader treating this as the list
+            # of variant off-targets would silently be reading a subset of the sites.
+            f"It covers multi-haplotype sites only: a site reached by a single observed "
+            f"haplotype has no row here, so this is the deep view of a few sites rather "
+            f"than the full list of variant off-targets. "
+            # THE OTHER HALF, NAMED, AND NOW BUNDLED. A reader who has only ever seen
+            # this companion has no way to learn the broad view exists. The scoped copy
+            # beside it covers every haplotype of the sites this report shows -- 824 of
+            # them on a real 4/1/1 run, against the 200 this companion reaches -- and
+            # the WHOLE run's version is written beside the results, not bundled,
+            # because it is 627 MB against a 4.4 MB report.
+            f"For <strong>every</strong> ALT haplotype of the sites in this report "
+            f"&mdash; including the sites reached by a single one, each with a score "
+            f"and a never-blank reason where it has none &mdash; see "
+            f"<code>{_esc(SCOPED_SCORES_NAME)}</code> bundled here. The same file for "
+            f"the <em>whole</em> run is written beside the results. The two companions "
+            f"are complementary: neither is a subset of the other.</p>"
         )
     # Prominent download + explainer shown right by the top-1000 table, where the
     # per-site "N other haplotypes" links live, so the full set is always one click
@@ -7371,6 +7435,18 @@ def build_report(
         _crispr_bulge_path = os.path.join(staging, "top1000_crispr_bulge.tsv")
         if os.path.isfile(_crispr_bulge_path):
             bundle.append(_crispr_bulge_path)
+        # THE PER-HAPLOTYPE VIEW OF THE SITES THIS REPORT SHOWS. observed_haplotypes
+        # expands a site into its real haplotypes but is gated to those carrying >=2 of
+        # them -- 200 sites of 130,034 on a real 4/1/1 run -- so a reader of the report
+        # has no way to see the other haplotypes of a top-1000 site, nor whether any of
+        # them is above the operating point. haplotype_scores answers exactly that, and
+        # SCOPED TO top1000.tsv it is small; unscoped the same run gives 627 MB against
+        # a 4.4 MB report, which is why the scoped file is bundled and the full one is
+        # written beside the results instead.
+        _scoped_scores = _bundle_scoped_haplotype_scores(staging, result_dir,
+                                                         top1000_path)
+        if _scoped_scores:
+            bundle.append(_scoped_scores)
         bundle += staged_tier_paths
         if hvdr_bundle_name:
             bundle.append(os.path.join(staging, hvdr_bundle_name))

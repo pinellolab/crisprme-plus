@@ -4536,6 +4536,75 @@ class TestGenerateReport(unittest.TestCase):
         self.assertEqual(vc["databases"], {"1000G_HGDP": 3477})
 
 
+
+class TheScopedHaplotypeScoresCompanion(unittest.TestCase):
+    """The report bundles the per-haplotype view OF THE SITES IT SHOWS.
+
+    integrated_results keeps one representative per site per axis, and
+    observed_haplotypes expands a site only where it carries >=2 haplotypes AND it is
+    among the top-1000 -- 200 sites of 130,034 on a real 4/1/1 run. So a reader of the
+    report could not see a top-1000 site's other haplotypes, nor whether any of them is
+    above the operating point.
+
+    SCOPED, not whole: --targets takes the report's own top1000.tsv. The unscoped file
+    for that run is 627 MB against a 4.4 MB report, which is why the full one is written
+    beside the results by the pipeline and only the scoped copy is bundled.
+    """
+
+    def test_it_is_named_and_scoped_to_the_top1000(self):
+        self.assertEqual(gr.SCOPED_SCORES_NAME, "haplotype_scores_top1000.tsv")
+
+    def test_a_failure_never_aborts_the_report(self):
+        """A supplementary companion that raises must not cost the whole report --
+        the same posture as the bundled TSVs beside it."""
+        d = tempfile.mkdtemp()
+        targets = os.path.join(d, "top1000.tsv")
+        with io.open(targets, "w", encoding="utf-8") as fh:
+            fh.write("rank\tChromosome\tPosition\n1\tchr1\t100\n")
+        with mock.patch.dict(sys.modules, {"haplotype_scores": mock.MagicMock()}):
+            sys.modules["haplotype_scores"].build.side_effect = RuntimeError("boom")
+            got = gr._bundle_scoped_haplotype_scores(d, d, targets)
+        self.assertEqual(got, "")
+
+    def test_a_partial_file_is_never_bundled(self):
+        """On failure the half-written file is removed, so the bundle cannot carry a
+        truncated companion that reads as a complete one."""
+        d = tempfile.mkdtemp()
+        targets = os.path.join(d, "top1000.tsv")
+        with io.open(targets, "w", encoding="utf-8") as fh:
+            fh.write("rank\tChromosome\tPosition\n1\tchr1\t100\n")
+        out = os.path.join(d, gr.SCOPED_SCORES_NAME)
+
+        def _half(*_a, **_k):
+            with io.open(out, "w", encoding="utf-8") as fh:
+                fh.write("partial")
+            raise RuntimeError("boom")
+
+        with mock.patch.dict(sys.modules, {"haplotype_scores": mock.MagicMock()}):
+            sys.modules["haplotype_scores"].build.side_effect = _half
+            got = gr._bundle_scoped_haplotype_scores(d, d, targets)
+        self.assertEqual(got, "")
+        self.assertFalse(os.path.exists(out), "a partial companion was left behind")
+
+    def test_no_result_dir_means_no_companion_not_a_crash(self):
+        d = tempfile.mkdtemp()
+        self.assertEqual(gr._bundle_scoped_haplotype_scores(d, "", ""), "")
+
+    def test_it_passes_the_top1000_as_targets(self):
+        d = tempfile.mkdtemp()
+        targets = os.path.join(d, "top1000.tsv")
+        with io.open(targets, "w", encoding="utf-8") as fh:
+            fh.write("rank\tChromosome\tPosition\n1\tchr1\t100\n")
+        out = os.path.join(d, gr.SCOPED_SCORES_NAME)
+        with mock.patch.dict(sys.modules, {"haplotype_scores": mock.MagicMock()}):
+            m = sys.modules["haplotype_scores"]
+            m.build.side_effect = lambda *a, **k: io.open(out, "w").write("x")
+            gr._bundle_scoped_haplotype_scores(d, d, targets)
+            _args, kwargs = m.build.call_args
+        self.assertEqual(kwargs.get("targets"), targets,
+                         "the companion was not scoped to the report's top-1000")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
