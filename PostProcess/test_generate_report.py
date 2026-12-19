@@ -4627,6 +4627,86 @@ class TheScopedHaplotypeScoresCompanion(unittest.TestCase):
                          "the companion was not scoped to the report's top-1000")
 
 
+
+class TheCompanionCarriesTheScorersVerdict(unittest.TestCase):
+    """One file, not two: the scored companion is folded in rather than bundled beside.
+
+    Both were one row per site x haplotype over the same top-ranked sites. Two files of
+    the same rows under different names is how a reader ends up comparing a number with
+    itself.
+    """
+
+    def _scores(self, d, rows):
+        p = os.path.join(d, "scores.tsv")
+        hdr = ("site_key\tchrom\tsite_start\tstrand\tspacer\thaplotype_id\t"
+               "variant_set\tcrispr_bulge\tabove_threshold\tscore_status\t"
+               "rank_in_site_by_score\trank_score_axis")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("# a comment line the parser must skip\n")
+            fh.write(hdr + "\n")
+            for r in rows:
+                fh.write("\t".join(r) + "\n")
+        return p
+
+    def test_the_verdict_and_ranks_are_carried_onto_the_haplotype(self):
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [["k", "chr1", "99", "+", "G", "h1",
+                              "chr1_100_A_C", "0.9", "yes", "scored", "2",
+                              "crispr_bulge"]])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        self.assertEqual(gr._enrich_with_scores(rows, p), 1)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["score_status"], "scored")
+        self.assertEqual(rows[0]["rank_in_site_by_score"], "2")
+
+    def test_blocks_collapse_to_the_highest_crispr_bulge(self):
+        """The scored file is one row per site x haplotype x alignment BLOCK -- 575
+        haplotypes have three rows on a real report. above_threshold is a CRISPR-Bulge
+        operating point, so the best-CB row is the one the verdict turns on and the
+        collapse cannot change an answer."""
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [
+            ["k", "chr1", "99", "+", "G", "h1", "chr1_100_A_C", "0.1", "no",
+             "scored", "9", "cfd"],
+            ["k", "chr1", "99", "+", "G", "h1", "chr1_100_A_C", "0.9", "yes",
+             "scored", "1", "crispr_bulge"],
+        ])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        gr._enrich_with_scores(rows, p)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["rank_score_axis"], "crispr_bulge")
+
+    def test_an_empty_variant_set_is_not_a_key(self):
+        """The same hole the validation panel had: ("chr1", "") is a truthy tuple, and
+        a haplotype whose variants are all in the padding would collect whatever sat
+        in that bucket."""
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [["k", "chr1", "99", "+", "G", "h1", "-", "0.9",
+                              "yes", "scored", "1", "crispr_bulge"]])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "NA"}]
+        self.assertEqual(gr._enrich_with_scores(rows, p), 0)
+        self.assertNotIn("above_threshold", rows[0])
+
+    def test_no_scores_file_leaves_the_rows_alone(self):
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        self.assertEqual(gr._enrich_with_scores(rows, ""), 0)
+        self.assertEqual(gr._enrich_with_scores(rows, "/nope/missing.tsv"), 0)
+        self.assertNotIn("above_threshold", rows[0])
+
+    def test_a_row_the_scorer_cannot_speak_for_says_so_never_blank(self):
+        """The writer supplies the stated reason, so the column is never empty."""
+        import observed_haplotypes_companion as ohc
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "oh.tsv")
+        ohc.write_companion(out, [{"Chromosome": "chr1", "Site_start": "1",
+                                   "Variant_info_genome": "chr1_1_A_G"}])
+        data = [l for l in io.open(out, encoding="utf-8") if not l.startswith("#")]
+        self.assertEqual(len(data), 1)
+        cells = data[0].rstrip("\n").split("\t")
+        self.assertEqual(cells[-4:], [ohc.NOT_SCORED] * 4)
+        self.assertNotIn("", cells)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

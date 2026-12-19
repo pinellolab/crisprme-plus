@@ -35,11 +35,18 @@ STDLIB ONLY.
 
 from __future__ import annotations
 
+# the stated reason a row carries no verdict, rank or status: the scored
+# companion was not built for this run, or it holds no row for this haplotype
+NOT_SCORED = "not-scored"
+
 COMPANION_HEADER = (
     "#Chromosome\tSite_start\tStrand\tSpacer+PAM\tVariant_info_genome\t"
     "Aligned_protospacer+PAM\trsIDs\t"
     "Mismatches\tBulges\tBulge_type\tCFD\tCRISPR_Bulge\tOrigin\tAF\tPhase\t"
-    "N_carriers\tCarriers"
+    "N_carriers\tCarriers\t"
+    # carried from scripts/haplotype_scores.py, never recomputed here: the verdict,
+    # its never-blank reason, and the haplotype's rank within its own site
+    "above_threshold\tscore_status\trank_in_site_by_score\trank_score_axis"
 )
 
 
@@ -50,14 +57,17 @@ def write_companion(out_path, rows):
       out_path: destination path (``observed_haplotypes.tsv``).
       rows: list of dicts with keys Chromosome, Site_start, Strand, Spacer+PAM,
         Variant_info_genome, Aligned_protospacer+PAM, rsIDs, Mismatches, Bulges,
-        Bulge_type, CFD, CRISPR_Bulge, Origin, AF, Phase, N_carriers, Carriers.
+        Bulge_type, CFD, CRISPR_Bulge, Origin, AF, Phase, N_carriers, Carriers,
+        above_threshold, score_status, rank_in_site_by_score, rank_score_axis.
+        A row missing any of the last four gets a stated reason, never a blank.
 
     Returns the number of data rows written.
     """
     with open(out_path, "w") as fh:
         fh.write(
             "# CRISPRme+ observed-haplotypes companion. One row per DISTINCT observed\n"
-            "# variant haplotype at an off-target SITE that carries >=2 such haplotypes.\n"
+            "# variant haplotype at an off-target SITE -- including a site that has\n"
+            "# only one: a lone haplotype is less interesting to COMPARE, not less real.\n"
             "# These are the per-sample haplotypes the per-cluster representative in\n"
             "# integrated_results collapses; each row carries BOTH scores so it serves\n"
             "# the CFD-ranked AND the CRISPR-Bulge-ranked report views.\n"
@@ -98,6 +108,13 @@ def write_companion(out_path, rows):
                     str(rec.get("Phase", "NA")),
                     str(rec.get("N_carriers", "0")),
                     str(rec.get("Carriers", "NA")),
+                    # NEVER A BLANK. A row the scored companion could not speak for
+                    # says so; an empty cell would read as "no" to a spreadsheet and
+                    # as "zero" to a filter.
+                    str(rec.get("above_threshold") or NOT_SCORED),
+                    str(rec.get("score_status") or NOT_SCORED),
+                    str(rec.get("rank_in_site_by_score") or NOT_SCORED),
+                    str(rec.get("rank_score_axis") or NOT_SCORED),
                 )) + "\n"
             )
             n += 1

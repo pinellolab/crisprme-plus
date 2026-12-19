@@ -17,6 +17,14 @@ and the `release-crisprme` skill.
 
 ### Added
 
+- **`observed_haplotypes.tsv` is now the single per-haplotype file the report
+  carries**, and it gained the scorer's `above_threshold`, a never-blank
+  `score_status`, and the haplotype's rank within its own site — joined from
+  `haplotype_scores.py`, never recomputed, so the risk and the people who carry it
+  are on one row. The separately bundled `haplotype_scores_top1000.tsv` is gone: it
+  was the same rows over the same sites under another name. The whole-run scored
+  companion still goes beside the results, where it covers the genome (130,034 sites)
+  rather than what the report shows.
 - **`observed_haplotypes.tsv` now holds every observed haplotype**, including the
   sites that have only one. It used to skip any site with a single observed
   haplotype — on the shipped example report that was **471 of its 646 sites**, each a
