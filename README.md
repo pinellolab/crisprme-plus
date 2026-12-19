@@ -3276,9 +3276,11 @@ carry the *sequence*, not the *risk*.
 > [!NOTE]
 > **Zygosity is reported, never ranked or filtered.** A heterozygous carrier is as usable
 > as a homozygous one — allele-specific quantification handles it — so nothing here sorts
-> or warns on it. Every count is quoted against the **panel size**, which is not
-> `extract-flanks`'s per-window `samples_with_a_record_here`; both are written, in their
-> own columns, so neither can be mistaken for the other.
+> or warns on it. Every count is quoted against the **panel size**, which is not the
+> per-window count beside it — the panel samples carrying any record in that window,
+> written as `n_samples` by `extract-flanks` and carried into the roster as
+> `samples_with_a_record_here`. Both are written, in their own columns, so neither can
+> be mistaken for the other.
 
 ##### Everything a site needs, in one file: `scripts/validation_panel.py`
 ---

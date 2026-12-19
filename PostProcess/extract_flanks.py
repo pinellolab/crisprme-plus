@@ -2310,10 +2310,11 @@ def run(targets=None, results=None, reference=None, vcfs=(), vcf_dirs=(), sample
             out_lines.extend(_lines_for(row_id, row, chrom, entries, unresolved, facts,
                                         orientation))
     if uncovered:
-        say("extract-flanks: %d of the %d contig(s) the table names are in none of the "
-            "%d VCF(s) read (%s): no sample was checked on them, so their rows are the "
+        source = _uncovered_source(vcf_paths)
+        say("extract-flanks: %d of the %d contig(s) the table names are in none of %s "
+            "(%s): no sample was checked on them, so their rows are the "
             "reference sequence alone, noted %s"
-            % (len(uncovered), len(by_chrom), len(vcf_paths), ", ".join(uncovered),
+            % (len(uncovered), len(by_chrom), source, ", ".join(uncovered),
                REF_NOTE_NO_CONTIG))
     out_lines.sort(key=lambda d: (d["row_id"], d["_order"]))
     for d in out_lines:
@@ -2356,6 +2357,20 @@ def run(targets=None, results=None, reference=None, vcfs=(), vcf_dirs=(), sample
             "fasta": out + ".fa", "tsv": out + ".tsv",
             "table": table, "shape": shape, "reference": ref_path,
             "vcfs": vcf_paths, "samples": sample_paths}
+
+
+def _uncovered_source(vcf_paths):
+    """Name the source actually read, for the uncovered-contig line.
+
+    Reading a genotype store leaves ``vcf_paths`` empty, so this line used to read
+    "in none of the 0 VCF(s) read" -- which states a failure to open anything, on a
+    run that read the store correctly and whose every other line says so. Measured on
+    a cold 2.10.2 install against HPRC: 21 of 45 contigs, every one an _alt scaffold
+    the panel genuinely does not cover, reported as though no file had been opened.
+    """
+    if not vcf_paths:
+        return "the genotype store"
+    return "the %d VCF(s) read" % len(vcf_paths)
 
 
 def _unreadable_line(row_id, row):
