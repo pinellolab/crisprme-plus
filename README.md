@@ -734,7 +734,7 @@ you opt into CFD-only scoring with `CRISPRME_SKIP_SCORER_ENV=1`.
 > 2.10.0 runs no `pr`, and its other calls give the same bytes with either. Run CRISPRme with
 > the environment activated, as above.
 
-Verify the installation; it prints the installed version, `v2.10.1`:
+Verify the installation; it prints the installed version, `v2.10.2`:
 
 ```bash
 crisprme.py --version
@@ -948,7 +948,7 @@ Use this to run the CRISPRme+ line (Python 3.11 + Dash 2.x) from a checkout, for
 
 ```bash
 # 1. clone the release (omit --branch for the development line on main)
-git clone --branch v2.10.1 https://github.com/pinellolab/crisprme-plus.git
+git clone --branch v2.10.2 https://github.com/pinellolab/crisprme-plus.git
 cd crisprme-plus
 
 # 2. create + activate the runtime environment (pinned deps from environment.yml)
@@ -1058,7 +1058,7 @@ The directory organization required by CRISPRme is illustrated below:
 > To run it in **Docker**, prefix it with
 > `docker run --rm -v "${PWD}:/DATA" -w /DATA -i pinellolab/crisprme:latest`
 > (add `-p 8080:8080` for `web-interface`; on an NVIDIA host add `--gpus all` to run the
-> CRISPR-Bulge scorer on the GPU). Pin `:v2.10.1` instead of `:latest` for reproducibility.
+> CRISPR-Bulge scorer on the GPU). Pin `:v2.10.2` instead of `:latest` for reproducibility.
 > From a **source / Conda** install, run it as-is inside the activated `crisprme`
 > environment.
 
@@ -3366,7 +3366,7 @@ Open a terminal and execute the following command to check the software version:
   crisprme.py --version
   ```
 
-If the output displays the correct software version (e.g., `v2.10.1`), CRISPRme 
+If the output displays the correct software version (e.g., `v2.10.2`), CRISPRme 
 is successfully installed and ready for use.
 
 **Step 2: Access CRISPRme Help Menu**
