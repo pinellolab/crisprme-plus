@@ -5760,19 +5760,20 @@ def render_html(
 
     # observed-haplotypes companion: download link + callout. The per-cluster
     # representative in integrated_results keeps only the highest-scoring haplotype
-    # per axis; this lists EVERY distinct observed variant haplotype for a site that
-    # carries >=2 of them, with both scores + carriers + AF.
+    # per axis; this lists EVERY distinct observed variant haplotype of every site the
+    # report shows -- the >=2 gate was dropped in 2.10.2 -- with both scores, carriers,
+    # AF, phase, and the scorer's verdict joined in by _enrich_with_scores.
     observed_haplotypes_download = ""
     observed_haplotypes_callout = ""
     if observed_haplotypes_bundle_name:
         observed_haplotypes_download = (
             f'\n  <a class="download" href="{_dl_href(observed_haplotypes_bundle_name)}" '
-            f'download>Observed haplotypes at multi-haplotype sites &mdash; TSV</a>'
+            f'download>Observed haplotypes &mdash; every one, TSV</a>'
         )
         observed_haplotypes_callout = (
             f'<p class="caption" style="border-left:4px solid #059669;'
             f'padding-left:0.7em;background:#ecfdf5">'
-            f"<strong>Observed haplotypes at multi-haplotype sites:</strong> "
+            f"<strong>Every observed haplotype of these sites:</strong> "
             f"each off-target site is reported in the table above by a single "
             f"per-cluster representative (the highest-scoring haplotype on each "
             f"score axis). This sidecar lists <strong>every</strong> observed variant "
@@ -5783,22 +5784,23 @@ def render_html(
             f"<strong>phase</strong> (<code>CONFIRMED</code> seen in cis on one real "
             f"phased haplotype, <code>PUTATIVE</code> not resolvable). Bundled as "
             f"<code>{_esc(observed_haplotypes_bundle_name)}</code>. "
-            # WHAT IT IS NOT. Phrased positively ("every site reached by >=2...") this
-            # reads as coverage; it is a GATE. A site with a single observed ALT
-            # haplotype has no row here at all, and a reader treating this as the list
-            # of variant off-targets would silently be reading a subset of the sites.
+            # WHAT IT IS NOT. The gate that used to live here is gone, so the honest
+            # limit is now the only one: this is scoped to the sites the report SHOWS.
+            # A reader treating it as the list of every variant off-target in the run
+            # would still be reading a subset -- of sites, no longer of haplotypes --
+            # so the whole-run file is named below.
             f"Each row also carries the scorer's verdict &mdash; "
             f"<code>above_threshold</code>, a never-blank <code>score_status</code> "
             f"and the haplotype's rank within its own site &mdash; so the risk and the "
             f"people who carry it are in one place. It covers the sites this report "
             f"shows; for the whole run, see the per-haplotype companion written beside "
             f"the results. "
-            # THE OTHER HALF, NAMED, AND NOW BUNDLED. A reader who has only ever seen
-            # this companion has no way to learn the broad view exists. The scoped copy
-            # beside it covers every haplotype of the sites this report shows -- 824 of
-            # them on a real 4/1/1 run, against the 200 this companion reaches -- and
-            # the WHOLE run's version is written beside the results, not bundled,
-            # because it is 627 MB against a 4.4 MB report.
+            # THE OTHER HALF, NAMED. A reader who has only ever seen this companion
+            # has no way to learn the broad view exists. Since 2.10.2 the scoped copy
+            # is no longer shipped as a second file -- its columns are folded into this
+            # one -- so this sentence is the ONLY pointer to the whole run's version,
+            # which stays beside the results because it is 627 MB against a 4.4 MB
+            # report.
             f"</p>"
         )
     # Prominent download + explainer shown right by the top-1000 table, where the
@@ -6241,7 +6243,7 @@ def _oh_count_carriers(samples):
 def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                                         merge_window, top_df=None, report_full=False):
     """Bundle ``observed_haplotypes.tsv``: one row per DISTINCT observed variant
-    haplotype at any off-target SITE carrying >=2 such haplotypes.
+    haplotype at every off-target SITE the report shows, however few it carries.
 
     Combines the per-cluster REPRESENTATIVE rows from ``df`` (the finalized
     integrated_results frame) with the sibling ``*all_results_with_alternative_
@@ -6250,8 +6252,9 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
     highest-CFD and the highest-CRISPR_BULGE axis), keeping only ``alt`` ones with
     a real variant set. Observations are grouped into SITES (same chrom/strand/
     spacer, single-linkage clustered by ``start`` within ``merge_window`` bp),
-    merged by normalized variant set into one record carrying both scores, and a
-    site is emitted only when it has >=2 distinct variant sets.
+    merged by normalized variant set into one record carrying both scores. Every
+    site is emitted; until 2.10.2 a site needed >=2 distinct variant sets, which
+    dropped 471 of 646 sites on a real 4/1/1 run.
 
     Returns a 3-tuple ``(name, rows, site_map)``: the bundled filename
     ("observed_haplotypes.tsv") / emitted row dicts / a ``(chrom, start) -> list of
@@ -6575,8 +6578,8 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
             # EVERY observed haplotype, including a site that has exactly one. The
             # file used to skip those ("need >=2 ... to be interesting"), which made
             # the report's "Download all observed haplotypes" button a false promise:
-            # on the shipped example it served 175 of the 1,000 sites the table shows,
-            # and 73 further sites each had one real haplotype, carried by real
+            # on the shipped example it served 175 of 646 sites,
+            # and 471 further sites each had one real haplotype, carried by real
             # people, that appeared in no download at all. A site with one haplotype
             # is less INTERESTING to compare; it is not less real, and a reader
             # filtering for carriers or phase needs it.
@@ -6971,8 +6974,9 @@ def build_report(
     # The best-merge keeps ONE per-cluster representative per off-target site on
     # each score axis; a site reached by several distinct observed genotype
     # combinations (haplotypes) collapses to that single row. This companion lists
-    # EVERY distinct observed variant haplotype for any site carrying >=2 of them,
-    # with BOTH scores, carriers, AF, and phase -- the key per-sample deliverable, so
+    # EVERY distinct observed variant haplotype of EVERY site the report shows, with
+    # BOTH scores, carriers, AF, phase, and the scorer's verdict joined in by
+    # _enrich_with_scores -- the key per-sample deliverable, so
     # it is bundled in the SLIM report when small (size-gated below: an extreme dense
     # per-sample GW run can emit a ~GB companion, which moves to --report-full so the
     # slim report stays shareable; the full file always stays in the result dir). The
@@ -7561,14 +7565,13 @@ def build_report(
         _crispr_bulge_path = os.path.join(staging, "top1000_crispr_bulge.tsv")
         if os.path.isfile(_crispr_bulge_path):
             bundle.append(_crispr_bulge_path)
-        # THE PER-HAPLOTYPE VIEW OF THE SITES THIS REPORT SHOWS. observed_haplotypes
-        # expands a site into its real haplotypes but is gated to those carrying >=2 of
-        # them -- 200 sites of 130,034 on a real 4/1/1 run -- so a reader of the report
-        # has no way to see the other haplotypes of a top-1000 site, nor whether any of
-        # them is above the operating point. haplotype_scores answers exactly that, and
-        # SCOPED TO top1000.tsv it is small; unscoped the same run gives 627 MB against
-        # a 4.4 MB report, which is why the scoped file is bundled and the full one is
-        # written beside the results instead.
+        # THE SCORER'S VERDICT, WITHOUT A SECOND FILE. A reader of the report needs to
+        # know whether any haplotype of a top-1000 site is above the operating point.
+        # Until 2.10.2 that meant bundling a top1000-scoped copy of haplotype_scores
+        # beside this one; since 2.10.2 the scoped copy is built, JOINED into
+        # observed_haplotypes (_enrich_with_scores) and then removed, so the report
+        # carries one file instead of two. The unscoped run-wide file -- 627 MB against
+        # a 4.4 MB report -- stays beside the results, never bundled.
 
         bundle += staged_tier_paths
         if hvdr_bundle_name:

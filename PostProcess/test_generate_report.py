@@ -4185,7 +4185,12 @@ class TestGenerateReport(unittest.TestCase):
         self.assertIn("data/observed_haplotypes.tsv", names)      # bundled
         self._assert_both_axis_modals_intact(html)
         # top-level link + callout + modal download button all present
-        self.assertIn("Observed haplotypes at multi-haplotype sites", html)
+        # THE HEADING MUST AGREE WITH ITS OWN BODY. It read "Observed haplotypes at
+        # multi-haplotype sites" while the paragraph under it said "including a site
+        # that has only one" -- and the heading is what a reader trusts.
+        self.assertIn("Every observed haplotype of these sites", html)
+        self.assertNotIn("multi-haplotype sites", html)
+        self.assertIn("including a site that has only one", html)
         self.assertIn("Download all variant combinations", html)
         # no "omitted" degradation note when the companion is bundled
         self.assertNotIn("omitted from this slim report", html)

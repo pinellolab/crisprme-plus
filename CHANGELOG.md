@@ -13,7 +13,7 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
-## [2.10.2] - 2026-12-18
+## [2.10.2] - 2026-12-19
 
 ### Added
 
@@ -33,14 +33,14 @@ and the `release-crisprme` skill.
   its "N other observed haplotypes" link still require two, because a lone haplotype
   has no *others* to compare; the file does not.
 - **The per-haplotype scored companion is written for every run**, and the shareable
-  report bundles a top-1000-scoped copy of it. Neither existing product answered "every
+  report folds a top-1000-scoped copy of it into `observed_haplotypes.tsv` rather than
+  bundling it separately. Neither existing product answered "every
   ALT haplotype, with a score and a reason where there is none": `integrated_results`
   keeps one representative per site per axis, and the observed-haplotypes companion
-  expands a site only where it carries ≥ 2 haplotypes **and** it is among the report's
-  top-1000 — 980 haplotypes over 200 sites on a real 4/1/1 run, where the scored
-  companion covers 130,034. The bundled copy is scoped because the whole-run file is
-  627 MB against a 4.4 MB report; measured after, the report grows 4.39 → 5.11 MB and
-  carries 3,498 rows over 824 of its top-1000 sites. Best-effort like every
+  expanded a site only where it carried ≥ 2 haplotypes **and** it was among the report's
+  top-1000 (both limits are gone, see below), where the scored companion covers 130,034
+  sites. The copy folded into the report is scoped because the
+  whole-run file is 627 MB against a ~5 MB report. Best-effort like every
   supplementary artifact here (a finished search is never failed by a companion, and a
   partial file is removed rather than left to read as complete);
   `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` turns the whole-run file off, which costs about
@@ -51,8 +51,8 @@ and the `release-crisprme` skill.
   representative per site": each of the existing per-site products collapses the
   observed haplotypes by a different key (score per axis, variant set, carrier
   count); the observed-haplotypes companion does carry both scores per haplotype
-  but only at sites with two or more distinct haplotypes, and none of them
-  carries a never-blank status, a roll-up computed before a cap, or a
+  but (before 2.10.2) only at sites with two or more distinct haplotypes, and none of
+  them carries a never-blank status, a roll-up computed before a cap, or a
   reconciliation against the site's own reported alignment. Written as a companion
   file rather than extra columns because both scorers address the results row by
   negative index, so a trailing column silently corrupts every variant row's score.
