@@ -9170,7 +9170,13 @@ def build_combined_report(
     )
 
     try:
-        combined_df = pd.read_csv(combined_tsv, sep="\t")
+        # low_memory=False: infer each column's dtype over the WHOLE file rather than
+        # per chunk. Without it a real assembly-search run (HG01255, 272,008 rows)
+        # printed a DtypeWarning naming seven columns onto the user's console at the
+        # end of a three-hour job -- alarming, and about nothing: the columns hold
+        # mixed types because some sites have no hg38 equivalent, which is the file's
+        # whole point. Whole-file inference is also the more correct of the two.
+        combined_df = pd.read_csv(combined_tsv, sep="\t", low_memory=False)
     except (OSError, pd.errors.ParserError):
         combined_df = pd.DataFrame()
 
