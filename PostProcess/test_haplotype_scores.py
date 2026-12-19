@@ -2282,3 +2282,45 @@ class TestTheBestAlignmentsAreReadToo(HaplotypeScoresMixin, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestAVariantListOverTheCsvDefaultCap(HaplotypeScoresMixin, unittest.TestCase):
+    """A field past Python's 131,072-char csv default must not lose the whole file.
+
+    Found on a cold 2.10.2 install, searching the HPRC pangenome panel with the README's
+    own guide at the default 4/1/1 budget: Variant_info_genome reached 190,645 characters
+    and csv.reader raised ``field larger than field limit (131072)``. csv raises rather
+    than truncating, so ONE long row cost every row -- the report bundled 607 haplotypes
+    all reading not-scored, and the whole-run companion was never written at all. Exit
+    code 0, one line on stderr.
+
+    HGDP's 4,091 samples stay under the cap, which is why a year of HGDP runs never saw
+    it: the trigger is dense pangenome VARIATION, not panel size. Every sibling that
+    reads these same tables already raises the limit (carrier_roster, validation_panel,
+    extract_flanks); haplotype_scores was the one that did not.
+    """
+
+    def test_a_long_variant_field_still_scores_every_row(self):
+        # comfortably past the 131,072 default, as HPRC's real 190,645 is
+        huge = ",".join("chr1_%d_A_C" % i for i in range(1, 12000))
+        self.assertGreater(len(huge), 131072, "the fixture must actually exceed the cap")
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, huge),
+                _row("chr1", 200, HAP_TWO, 0.4, 0.003, "chr1_200_A_G")]
+        (n, _s, _u), text, _msgs = self._run(rows)
+        self.assertTrue(n, "a field over the cap must not empty the file")
+        body = self._parse(text)
+        # BOTH sites, not just the short one: csv raises on the long field rather than
+        # truncating it, so before the fix neither survived.
+        self.assertEqual({r["site_start"] for r in body}, {"100", "200"},
+                         "the long row must not take the short one with it: %r"
+                         % sorted({r["site_start"] for r in body}))
+        self.assertTrue(all(r["score_status"] != "not-scored" for r in body),
+                        "a readable row must not be reported as never scored: %r"
+                        % sorted({r["score_status"] for r in body}))
+        self.assertTrue(any(len(r["variant_set"]) > 131072 for r in body),
+                        "the oversized field must be CARRIED, not quietly shortened")
+
+    def test_the_limit_is_raised_at_import(self):
+        """Pin the mechanism: a later import must not silently drop it back."""
+        import csv as _csv
+        self.assertGreater(_csv.field_size_limit(), 131072)
