@@ -94,6 +94,44 @@ and the `release-crisprme` skill.
 
 ### Fixed
 
+- **`scripts/haplotype_scores.py` lost the WHOLE file to one over-long variant
+  list.** `csv.reader` raises past Python's 131,072-character default rather than
+  returning a short row, so a single long field cost every row. On the HPRC
+  pangenome panel, with the README's own guide at the default 4/1/1 budget,
+  `Variant_info_genome` reaches **190,645 characters**: the report bundled 607
+  haplotypes every one of which read `not-scored`, the whole-run companion was
+  never written at all, and the job exited 0 with one line on stderr — a report
+  whose every risk verdict was blank, and no reason to doubt it. This is not panel
+  size: HGDP's 4,091 samples stay under the cap and scored normally on the same
+  guide, which is why no HGDP run ever surfaced it. `haplotype_scores.py` was the
+  only script reading these tables that never raised the limit; `carrier_roster`,
+  `validation_panel` and `extract_flanks` all did. Found by installing 2.10.2 from
+  source on a clean machine and running the three documented search paths.
+- `extract-flanks` reading a genotype store — because the install ships no VCFs,
+  which it announces correctly on three separate lines — then reported the contigs
+  no panel covers as being "in none of the **0 VCF(s) read**". On HPRC that was 21
+  of 45 contigs, every one an `_alt` scaffold the panel genuinely does not cover:
+  the ordinary case the line exists to explain, stated as though no file had been
+  opened. It now names the source it actually read.
+- `assembly-search` printed a pandas `DtypeWarning` naming seven columns to the
+  console at the end of a three-hour job, with the report already written. The
+  columns hold mixed types because some sites have no hg38 equivalent — the
+  combined table's whole purpose — and the warning was really about per-chunk dtype
+  inference. The reader now infers over the whole file: quieter, and the more
+  correct of the two readings.
+- Docs: the README described `samples_with_a_record_here` as `extract-flanks`'s
+  per-window column, in the very sentence meant to stop two numbers being confused.
+  `extract-flanks` writes `n_samples`; `samples_with_a_record_here` is
+  `carrier_roster`'s name for it. Both names are now given, with which tool writes
+  which.
+- Docs: `list_vcf.txt` and `list_samplesID.txt` gain a line per index downloaded,
+  so the README's copy-paste CLI search — described in its own comment as an HGDP +
+  1000 Genomes search — quietly became a **two-panel** search for anyone who
+  followed more than one of the Quickstart's four download commands. Supported
+  (`--vcf` takes a list), but not what the prose said, as slow as the extra panel
+  costs, and its report mixes the panels. Said now at the CLI example, the Docker
+  quickstart and the `download` reference, each with the one-line per-panel file
+  that searches a single panel.
 - `scripts/haplotype_scores.py` enumerated only the NON-best alignments. Both of
   its sources were the altMerge dump and a row filter over it, so a site whose
   only alignment is its best one was in neither, by construction — 83% of the
