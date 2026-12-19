@@ -2857,10 +2857,11 @@ report — and it is what lets a report reader see every haplotype of a top-rank
 
 **Why not the observed-haplotypes companion.** `observed_haplotypes.tsv` (§ 4) already
 carries both scores per haplotype with carriers, allele frequency and phase, and the
-report links it from the `Observed` column of every top-1000 row. But it is **gated to
-sites carrying ≥ 2 distinct observed haplotypes**: a site reached by a single observed
-haplotype has no row in it at all. On the 4/1/1 run above it held 980 haplotypes over
-**200** sites, where the scored companion covered **130,034**. The two are complementary
+report links it from the `Observed` column of every top-1000 row. Since 2.10.2 it holds
+**every** observed haplotype of the sites the report shows, including the sites that
+have only one — that gate used to drop 471 of 646 sites on a real run. It remains scoped
+to the report's top-1000, where the scored companion covers the whole run: **130,034**
+sites on the same search. The two are complementary
 and should be read that way — the companion is the *deep* view of a few multi-haplotype
 sites, the scored file the *broad* view of every ALT haplotype, each with a never-blank
 reason where it carries no number. Neither is a substitute for the other, and "give me

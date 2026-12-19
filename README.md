@@ -2577,8 +2577,8 @@ is under `data/`). Reading top to bottom:
   (lowest: CFD 0.2–0.5) and is not a guarantee for a clinically novel guide. A "How to read this" pop-up explains
   the two scorers and shows the precision-recall curves. Full method, the four benchmark studies, and
   provenance (Zenodo 10.5281/zenodo.10902445) in `docs/offtarget_risk_summary_METHODS.md`.
-- **`data/observed_haplotypes.tsv`** — for every site reached by **two or more distinct observed
-  variant haplotypes**, this companion lists **each** haplotype with its variants, rsIDs, mm/bulges,
+- **`data/observed_haplotypes.tsv`** — **every** observed variant haplotype of the sites the
+  report shows, one row each with its variants, rsIDs, mm/bulges,
   **both** scores, origin, allele frequency, **named carriers** and each haplotype's **phase**
   (`CONFIRMED` seen in cis on one real phased haplotype, `PUTATIVE` not resolvable; before 2.10.2
   this column read `NA` on every row). The main table shows one
@@ -2587,24 +2587,12 @@ is under `data/`). Reading top to bottom:
   CRISPR-Bulge-ranked views alike). The report links it from the `Observed` column of each top-1000
   row, and bundles it with a download button beside that table.
 
-  > [!IMPORTANT]
-  > **The `≥2` is a gate, not a coverage claim.** A site reached by a *single* observed haplotype
-  > has **no row here at all** — on a real 4/1/1 run this file held 980 haplotypes over **200**
-  > sites, while the per-haplotype companion covered 130,034. Read this as the *deep* view of a few
-  > multi-haplotype sites; for the *broad* view — every ALT haplotype with a score and a never-blank
-  > reason where there is none — use `scripts/haplotype_scores.py`.
-- **`--per-sample` reports only off-targets a real individual carries, on an index with the dict-less
-  tiers.** In a high-variant-density
-  window CRISPRme does **not** fabricate a synthetic cross-sample "worst-case" haplotype under
-  `--per-sample`; it reports the real observed haplotypes (exact carriers) and flags the dense region in
-  `high_variant_density_regions.bed` (one line a dense window since 2.10.0, with the samples carrying
-  an ALT there). A population-level run (`--population-level`, or the default on a
-  sites-only/unphased index) still reports the conservative worst-case representative, as it should for a screen,
-  and its carrier gate ranks one no haplotype carries after the others (`--no-prioritize-observed`).
-  Since 2.10.0 the same holds on an index without the tiers (one built without `--samplesID`, such as
-  the one the benchmark `complete-test` builds): up to 2.8.1 a dense window there could still be
-  reported by its greedy worst-case alignment, whose listed carriers need not carry every variant in
-  it.
+  > [!NOTE]
+  > **Every observed haplotype, including the sites that have only one.** Until 2.10.2 this
+  > file skipped any site with a single observed haplotype — on the shipped example that was
+  > **471 of its 646 sites**, each a real haplotype carried by real people and present in no
+  > download at all. The per-site modal and its "N other observed haplotypes" link still need
+  > two, because a lone haplotype has no *others* to compare; the file does not.
 
 ##### Input Arguments
 ---
@@ -3171,8 +3159,7 @@ haplotype before a lower-scoring one. Every other per-site product has the same 
 the same reason: `integrated_results` keeps one representative per axis, the
 observed-haplotypes companion keys on the variant set, `extract-flanks` on carrier count.
 The observed-haplotypes companion comes closest — it carries **both** scores per
-haplotype — but it is **gated to sites with two or more distinct haplotypes**, so a site
-with a single observed ALT haplotype gets no row there at all, and it carries no
+haplotype, for every site including those with a single one — but it carries no
 never-blank status, no per-site roll-up computed before a cap, and no reconciliation
 against the site's own reported alignment. "Give me every ALT above a threshold, with a
 reason wherever there is no number" could not be asked of any of them.

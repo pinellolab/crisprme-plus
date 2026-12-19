@@ -303,6 +303,10 @@ class TestGenerateReport(unittest.TestCase):
             sorted(names),
             sorted([
                 "report.html",
+                # the fixture's sites each carry ONE observed haplotype, which the
+                # companion used to skip -- so this bundle gained a file when the
+                # ">=2 to be interesting" gate went
+                "data/observed_haplotypes.tsv",
                 "data/run_manifest.json",  # IND traceability manifest
                 "data/top1000.tsv",
                 "data/top1000_crispr_bulge.tsv",  # CRISPR-Bulge-ranked companion
@@ -1612,7 +1616,12 @@ class TestGenerateReport(unittest.TestCase):
         with open(os.path.join(rd, ".variant_datasets"), "w") as h:
             h.write("hg38_1000G_HGDP\n")
         untiered = report("untiered")
-        tsvs = [n for n in tiered if n.endswith(".tsv")]
+        # THE CURATED TABLES ONLY. This compared every bundled .tsv, which worked
+        # while they all shared the curated schema; the observed-haplotypes companion
+        # is bundled too now (it has its own #Chromosome header and no Observed
+        # column), and it is not a rendering of the table this test is about.
+        tsvs = [n for n in tiered
+                if n.endswith(".tsv") and "observed_haplotypes" not in n]
         self.assertIn("data/top1000.tsv", tsvs)
         self.assertIn("data/top1000_crispr_bulge.tsv", tsvs)
         self.assertEqual(sorted(untiered), sorted(tiered))
@@ -3631,8 +3640,9 @@ class TestGenerateReport(unittest.TestCase):
              "alt", "chrX_402_C_G", "rs2", "0.02", "NA18525", "3", "0", "NA",
              "0.55", "ACGTACGTACGTACGTGGGGG",
              "ref", "NA", "NA", "NA", "0.50", "NA"],
-            # a FAR-AWAY single-haplotype site (same identity, start 9000): only one
-            # variant set -> contributes NO companion rows
+            # a FAR-AWAY single-haplotype site (same identity, start 9000): one
+            # variant set -> ONE companion row. It used to contribute none, which
+            # made "Download all observed haplotypes" a false promise.
             ["chrX", _GUIDE, "9000", "+",
              "alt", "chrX_9000_A_T", "rs9", "0.03", "HGDP00001", "1", "0", "NA",
              "0.40", "ACGTACGTACGTACGTTTTTT",
@@ -3655,17 +3665,22 @@ class TestGenerateReport(unittest.TestCase):
         self.assertEqual(len(header_line), 1)
         self.assertEqual(header_line[0], oh.COMPANION_HEADER)
         data = [ln for ln in all_lines if not ln.startswith("#")]
-        # (b) exactly 2 data rows (the 2 distinct haplotypes of the multi-hap site;
-        #     the single-haplotype far site emits none)
-        self.assertEqual(len(data), 2)
+        # (b) 3 data rows: the 2 distinct haplotypes of the multi-hap site AND the
+        #     lone haplotype of the far site. A site with one haplotype is less
+        #     INTERESTING to compare; it is not less real, and a reader filtering for
+        #     carriers or phase needs it. On the shipped example the old gate served
+        #     175 of the 1,000 sites the table shows.
+        self.assertEqual(len(data), 3)
         cols = oh.COMPANION_HEADER.lstrip("#").split("\t")
         recs = [dict(zip(cols, ln.split("\t"))) for ln in data]
         varsets = {r["Variant_info_genome"] for r in recs}
-        self.assertEqual(varsets, {"chrX_400_T_A", "chrX_402_C_G"})
-        # the far single-haplotype site never appears
-        self.assertNotIn("chrX_9000_A_T", {r["Variant_info_genome"] for r in recs})
-        # site-clustered start is the cluster min (400), for BOTH rows
-        self.assertEqual({r["Site_start"] for r in recs}, {"400"})
+        self.assertEqual(varsets,
+                         {"chrX_400_T_A", "chrX_402_C_G", "chrX_9000_A_T"})
+        # the far single-haplotype site IS there now
+        self.assertIn("chrX_9000_A_T", varsets)
+        # site-clustered start is the cluster min (400) for the two clustered rows
+        self.assertEqual({r["Site_start"] for r in recs}, {"400", "9000"})
+        recs = [r for r in recs if r["Site_start"] == "400"]   # the clustered site
         by_vs = {r["Variant_info_genome"]: r for r in recs}
         # (c) every row carries a real CFD; the A-haplotype ALSO carries a real
         #     CRISPR_Bulge (it was a CB rep), the B-haplotype's CRISPR_Bulge is NA
@@ -3693,25 +3708,32 @@ class TestGenerateReport(unittest.TestCase):
             by_vs["chrX_402_C_G"]["Aligned_protospacer+PAM"], "ACGTACGTACGTACGTGGGGG")
         # (c3) site_map keys every constituent observation's (chrom, start) to the SAME
         #      list of this site's 2 haplotype dicts (so a table row at start 400 OR 402
-        #      can reach the modal), and the far single-haplotype site is absent
+        #      can reach the modal). The far single-haplotype site is in the map too
+        #      now, with its one row -- the MODAL is what needs two, and the row
+        #      builder gates on len(haps) >= 2, so a lone haplotype still gets no
+        #      "N other observed haplotypes" link.
         self.assertIsInstance(_oh_site_map, dict)
         self.assertEqual(len(_oh_site_map[("chrX", "400")]), 2)
         self.assertEqual(len(_oh_site_map[("chrX", "402")]), 2)
-        self.assertNotIn(("chrX", "9000"), _oh_site_map)
+        self.assertEqual(len(_oh_site_map[("chrX", "9000")]), 1)
         self.assertEqual(
             {h["Variant_info_genome"] for h in _oh_site_map[("chrX", "400")]},
             {"chrX_400_T_A", "chrX_402_C_G"})
 
-        # (d) a 1-haplotype-only input yields None (file removed, no bundle)
+        # (d) a 1-haplotype-only input now yields that haplotype. It used to yield
+        #     None -- no file, no bundle -- so a run whose every site carried one
+        #     observed haplotype produced NO companion at all, and the report offered
+        #     nothing to download for haplotypes it had found in real people.
         staging2 = os.path.join(self.tmp, "oh_staging_single")
         os.makedirs(staging2)
         df_single = pd.DataFrame([rows[2]], columns=header)
         name2, _oh_rows2, _oh_site_map2 = build_observed_haplotypes_companion(
             df_single, itsv, self.tmp, staging2, merge_window=3
         )
-        self.assertIsNone(name2)
-        self.assertEqual(_oh_site_map2, {})  # empty 3-tuple on a single-haplotype run
-        self.assertFalse(
+        self.assertEqual(name2, "observed_haplotypes.tsv")
+        self.assertEqual(len(_oh_rows2), 1)
+        self.assertEqual(_oh_rows2[0]["Variant_info_genome"], "chrX_9000_A_T")
+        self.assertTrue(
             os.path.isfile(os.path.join(staging2, "observed_haplotypes.tsv"))
         )
 
@@ -4603,6 +4625,86 @@ class TheScopedHaplotypeScoresCompanion(unittest.TestCase):
             _args, kwargs = m.build.call_args
         self.assertEqual(kwargs.get("targets"), targets,
                          "the companion was not scoped to the report's top-1000")
+
+
+
+class TheCompanionCarriesTheScorersVerdict(unittest.TestCase):
+    """One file, not two: the scored companion is folded in rather than bundled beside.
+
+    Both were one row per site x haplotype over the same top-ranked sites. Two files of
+    the same rows under different names is how a reader ends up comparing a number with
+    itself.
+    """
+
+    def _scores(self, d, rows):
+        p = os.path.join(d, "scores.tsv")
+        hdr = ("site_key\tchrom\tsite_start\tstrand\tspacer\thaplotype_id\t"
+               "variant_set\tcrispr_bulge\tabove_threshold\tscore_status\t"
+               "rank_in_site_by_score\trank_score_axis")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("# a comment line the parser must skip\n")
+            fh.write(hdr + "\n")
+            for r in rows:
+                fh.write("\t".join(r) + "\n")
+        return p
+
+    def test_the_verdict_and_ranks_are_carried_onto_the_haplotype(self):
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [["k", "chr1", "99", "+", "G", "h1",
+                              "chr1_100_A_C", "0.9", "yes", "scored", "2",
+                              "crispr_bulge"]])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        self.assertEqual(gr._enrich_with_scores(rows, p), 1)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["score_status"], "scored")
+        self.assertEqual(rows[0]["rank_in_site_by_score"], "2")
+
+    def test_blocks_collapse_to_the_highest_crispr_bulge(self):
+        """The scored file is one row per site x haplotype x alignment BLOCK -- 575
+        haplotypes have three rows on a real report. above_threshold is a CRISPR-Bulge
+        operating point, so the best-CB row is the one the verdict turns on and the
+        collapse cannot change an answer."""
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [
+            ["k", "chr1", "99", "+", "G", "h1", "chr1_100_A_C", "0.1", "no",
+             "scored", "9", "cfd"],
+            ["k", "chr1", "99", "+", "G", "h1", "chr1_100_A_C", "0.9", "yes",
+             "scored", "1", "crispr_bulge"],
+        ])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        gr._enrich_with_scores(rows, p)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["rank_score_axis"], "crispr_bulge")
+
+    def test_an_empty_variant_set_is_not_a_key(self):
+        """The same hole the validation panel had: ("chr1", "") is a truthy tuple, and
+        a haplotype whose variants are all in the padding would collect whatever sat
+        in that bucket."""
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [["k", "chr1", "99", "+", "G", "h1", "-", "0.9",
+                              "yes", "scored", "1", "crispr_bulge"]])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "NA"}]
+        self.assertEqual(gr._enrich_with_scores(rows, p), 0)
+        self.assertNotIn("above_threshold", rows[0])
+
+    def test_no_scores_file_leaves_the_rows_alone(self):
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        self.assertEqual(gr._enrich_with_scores(rows, ""), 0)
+        self.assertEqual(gr._enrich_with_scores(rows, "/nope/missing.tsv"), 0)
+        self.assertNotIn("above_threshold", rows[0])
+
+    def test_a_row_the_scorer_cannot_speak_for_says_so_never_blank(self):
+        """The writer supplies the stated reason, so the column is never empty."""
+        import observed_haplotypes_companion as ohc
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "oh.tsv")
+        ohc.write_companion(out, [{"Chromosome": "chr1", "Site_start": "1",
+                                   "Variant_info_genome": "chr1_1_A_G"}])
+        data = [l for l in io.open(out, encoding="utf-8") if not l.startswith("#")]
+        self.assertEqual(len(data), 1)
+        cells = data[0].rstrip("\n").split("\t")
+        self.assertEqual(cells[-4:], [ohc.NOT_SCORED] * 4)
+        self.assertNotIn("", cells)
 
 
 if __name__ == "__main__":
