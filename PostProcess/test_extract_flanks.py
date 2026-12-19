@@ -2826,3 +2826,25 @@ class WhatTheDocsPromiseAboutTheHaplotypeCap(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TheUncoveredContigLineNamesWhatWasRead(unittest.TestCase):
+    """"in none of the 0 VCF(s) read" is a false alarm on a store-backed run.
+
+    Found on a cold 2.10.2 install: searching HPRC with no VCFs on disk, extract-flanks
+    correctly read the index's own genotype store -- every other line it printed says
+    so -- and then reported 21 of 45 contigs as covered by "0 VCF(s) read". Each was an
+    _alt scaffold the panel genuinely does not cover, which is the ordinary case the
+    line exists to explain; but "0 VCF(s) read" states that nothing was opened, which
+    on a store-backed run is both wrong and alarming.
+    """
+
+    def test_a_store_backed_run_does_not_claim_zero_vcfs(self):
+        got = F._uncovered_source([])
+        self.assertNotIn("0 VCF", got)
+        self.assertIn("store", got)
+
+    def test_a_vcf_backed_run_still_counts_its_vcfs(self):
+        self.assertEqual(F._uncovered_source(["a.vcf.gz", "b.vcf.gz"]),
+                         "the 2 VCF(s) read")
+        self.assertEqual(F._uncovered_source(["only.vcf.gz"]), "the 1 VCF(s) read")
