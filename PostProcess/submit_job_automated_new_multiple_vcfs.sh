@@ -3115,13 +3115,16 @@ fi
 
 # STEP 8a2 - per-haplotype scored companion, written beside the results BY DEFAULT.
 # integrated_results keeps ONE representative per site per axis, and the
-# observed-haplotypes companion expands a site only where it carries >=2 haplotypes AND
-# it is among the report's top-1000 (200 sites of 130,034 on a real 4/1/1 run). Neither
-# answers "every ALT haplotype, with a score and a reason where there is none", so this
-# file is produced for every run rather than left as a thing a user must know to run.
+# observed-haplotypes companion covers only the report's top-1000 sites (646 of 130,034
+# on a real 4/1/1 run -- every haplotype of each, since 2.10.2, but of THOSE sites).
+# Neither answers "every ALT haplotype, with a score and a reason where there is none",
+# so this file is produced for every run rather than left as a thing a user must know
+# to run.
 #
 # NOT bundled in the report: 627 MB for one guide on that run, against a 4.4 MB report.
-# The report bundles a top-1000-SCOPED copy instead (generate_report).
+# Its scored columns are instead JOINED into the bundled observed-haplotypes companion
+# (generate_report._enrich_with_scores), so the report carries the verdict without the
+# bulk.
 #
 # Best-effort, exactly like the sidecar above: a failure must NEVER fail a completed
 # job. Set CRISPRME_SKIP_HAPLOTYPE_SCORES=1 to skip it (a small machine, or a run whose
