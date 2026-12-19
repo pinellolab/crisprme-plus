@@ -104,7 +104,7 @@ that matter most:
 ### Upgrading from 2.8.1
 
 An update (the one-click app's **Update**, `docker pull`, or `conda install -n crisprme
-crisprme=2.10.1`) changes CRISPRme, not your data folder: its indexes stay 2.8.1's (index format
+crisprme=2.10.2`) changes CRISPRme, not your data folder: its indexes stay 2.8.1's (index format
 1; 2.8.1's install downloads `NRG_3_hg38+hg38_HGDP1kGP`), which 2.10.1 still searches, with their
 limits (the last ALT of a split site alone, fake-indel windows of 25/27, no site within 2 nt of a
 contig end or an `N` run, and HPRC's v2.0). 2.8.1 cannot read 2.10.0's indexes.
@@ -149,7 +149,7 @@ contig end or an `N` run, and HPRC's v2.0). 2.8.1 cannot read 2.10.0's indexes.
 
 ### Known limitations and roadmap
 
-CRISPRme+ 2.10.1 ships with limits we measured and state plainly.
+CRISPRme+ 2.10.2 ships with limits we measured and state plainly.
 The main ones:
 
 - **Above 1 DNA + 1 RNA bulge**, a search of the dense immunoglobulin loci can run for hours or
@@ -288,11 +288,11 @@ docker run --rm -v "${PWD}:/DATA" -w /DATA -p 8080:8080 -it pinellolab/crisprme:
 
 > **`:latest` vs a pinned tag.** These commands use `pinellolab/crisprme:latest` — the
 > auto-updating, GPU-capable default image. For a fully reproducible run, pin the exact
-> release instead, e.g. `pinellolab/crisprme:v2.10.1`.
+> release instead, e.g. `pinellolab/crisprme:v2.10.2`.
 
 > **On HPC with Apptainer/Singularity.** Use **`apptainer run`**, which invokes the image
 > entrypoint so `crisprme.py` is on `PATH`, binding your data dir to `/DATA` — e.g.
-> `apptainer run --bind "${PWD}:/DATA" --pwd /DATA docker://pinellolab/crisprme:v2.10.1 crisprme.py --version`
+> `apptainer run --bind "${PWD}:/DATA" --pwd /DATA docker://pinellolab/crisprme:v2.10.2 crisprme.py --version`
 > (add `crisprme.py web-interface` / `complete-search …` the same way). Note that
 > `apptainer exec … crisprme.py …` **bypasses** the entrypoint, so `crisprme.py` is not found on
 > `PATH` — prefer `apptainer run` (or prefix `bash -lc`). A home it cannot write in (`--no-home`,
@@ -560,7 +560,7 @@ so the search above works out of the box on a fresh install.
 <br>6 [License](#6-license)
 <br>• [Methods &amp; validation](METHODS.md) — the self-contained technical reference (variant-aware data model, haplotype scanning, worst-case scoring, annotation, report, scoring assumptions &amp; limitations)
 <br>• [What CRISPRme+ adds over classic CRISPRme](#what-crisprme-adds-over-classic-crisprme) and [Upgrading from 2.8.1](#upgrading-from-281) — everything the "+" line brought over CRISPRme 2.1.x in one list (release by release: the [CHANGELOG](CHANGELOG.md)), and how to move a 2.8.1 install to the current indexes
-<br>• [Known limitations and roadmap](#known-limitations-and-roadmap) — what 2.10.1 does not do yet, with its measured size, and what is to come after it
+<br>• [Known limitations and roadmap](#known-limitations-and-roadmap) — what 2.10.2 does not do yet, with its measured size, and what is to come after it
 
 ## 0 System Requirements
 
@@ -707,7 +707,7 @@ By completing these steps, your system will be fully prepared for installing CRI
 Create a dedicated environment, naming the CRISPRme version and Python 3.11 explicitly, then
 set up the CRISPR-Bulge scorer, which runs in its own conda env (`cbulge`):
 ```bash
-conda create -n crisprme crisprme=2.10.1 python=3.11
+conda create -n crisprme crisprme=2.10.2 python=3.11
 conda activate crisprme
 # CPU build; add --gpu for CUDA
 crisprme.py scorer-env create
@@ -718,7 +718,7 @@ crisprme.py scorer-env doctor
 > **Always name the version.** Given a bare `crisprme`, the solver silently falls back to the
 > newest release it can satisfy, which can be years old: in testing, an unsolvable 2.8.0 resolved
 > to `crisprme 2.0.0` on Python 3.6. With an explicit version the install fails loudly instead. If
-> conda reports that nothing provides `crisprme=2.10.1`, the release has not reached Bioconda yet:
+> conda reports that nothing provides `crisprme=2.10.2`, the release has not reached Bioconda yet:
 > use [Docker](#12-install-crisprme-via-docker) or the
 > [source build](#13-install-crisprme-from-source-without-bioconda) until it does.
 
@@ -734,7 +734,7 @@ you opt into CFD-only scoring with `CRISPRME_SKIP_SCORER_ENV=1`.
 > 2.10.0 runs no `pr`, and its other calls give the same bytes with either. Run CRISPRme with
 > the environment activated, as above.
 
-Verify the installation; it prints the installed version, `v2.10.1`:
+Verify the installation; it prints the installed version, `v2.10.2`:
 
 ```bash
 crisprme.py --version
@@ -890,7 +890,7 @@ included. `:latest` is the auto-updating default image; it runs on **CPU** out o
 box (fully supported — this is the default scoring path), and a **GPU can optionally
 accelerate the CRISPR-Bulge scorer** on an NVIDIA host (add `--gpus all` + `--compute-backend
 cuda`). For a fully reproducible setup pin the exact release instead, e.g.
-`docker pull pinellolab/crisprme:v2.10.1`.
+`docker pull pinellolab/crisprme:v2.10.2`.
 
 Once the download is complete, the CRISPRme Docker image will be ready for use. 
 To confirm the image is successfully installed, you can list all available Docker 
@@ -948,7 +948,7 @@ Use this to run the CRISPRme+ line (Python 3.11 + Dash 2.x) from a checkout, for
 
 ```bash
 # 1. clone the release (omit --branch for the development line on main)
-git clone --branch v2.10.1 https://github.com/pinellolab/crisprme-plus.git
+git clone --branch v2.10.2 https://github.com/pinellolab/crisprme-plus.git
 cd crisprme-plus
 
 # 2. create + activate the runtime environment (pinned deps from environment.yml)
@@ -1058,7 +1058,7 @@ The directory organization required by CRISPRme is illustrated below:
 > To run it in **Docker**, prefix it with
 > `docker run --rm -v "${PWD}:/DATA" -w /DATA -i pinellolab/crisprme:latest`
 > (add `-p 8080:8080` for `web-interface`; on an NVIDIA host add `--gpus all` to run the
-> CRISPR-Bulge scorer on the GPU). Pin `:v2.10.1` instead of `:latest` for reproducibility.
+> CRISPR-Bulge scorer on the GPU). Pin `:v2.10.2` instead of `:latest` for reproducibility.
 > From a **source / Conda** install, run it as-is inside the activated `crisprme`
 > environment.
 
@@ -2579,11 +2579,19 @@ is under `data/`). Reading top to bottom:
   provenance (Zenodo 10.5281/zenodo.10902445) in `docs/offtarget_risk_summary_METHODS.md`.
 - **`data/observed_haplotypes.tsv`** — **every** observed variant haplotype of the sites the
   report shows, one row each with its variants, rsIDs, mm/bulges,
-  **both** scores, origin, allele frequency, **named carriers** and each haplotype's **phase**
-  (`CONFIRMED` seen in cis on one real phased haplotype, `PUTATIVE` not resolvable; before 2.10.2
-  this column read `NA` on every row). The main table shows one
+  **both** scores, origin, allele frequency, **named carriers**, each haplotype's **phase**, and —
+  joined from `haplotype_scores.py`, never recomputed — `above_threshold`, a never-blank
+  `score_status`, and the haplotype's rank within its own site (`rank_in_site_by_score`,
+  `rank_score_axis`). A row the scorer has no entry for reads `not-scored`, never a blank.
+
+  `Phase` takes one of four values, not two: `CONFIRMED` (seen in cis on one real phased
+  haplotype), `PUTATIVE` (the data could not resolve it), `not-recorded` (the run wrote a phase
+  companion and it does not name this row) and `not-computed-on-this-path` (the run wrote no
+  phase companion at all — an older build, a reference-only search, or a path where the
+  dict-less branch never ran). The last is **not** a statement that the haplotype is unphased.
+  Before 2.10.2 this column read `NA` on every row. The main table shows one
   representative per site (highest score, ties → most carriers); this companion is where you see the
-  *full* set of real haplotypes a dense/multi-haplotype site contributes (it serves the CFD- and the
+  *full* set of real haplotypes each of those sites contributes (it serves the CFD- and the
   CRISPR-Bulge-ranked views alike). The report links it from the `Observed` column of each top-1000
   row, and bundles it with a download button beside that table.
 
@@ -2861,7 +2869,11 @@ line per sequence, joining back to the input by `row_id`, the table's line numbe
 `rank` where the table has one). With `--results` the reference genome, the VCF datasets,
 the samples list and the PAM come from the run's own records (`.command_line.txt`,
 `.Params.txt`, `.sampleID.txt`). A run made with `--index-path` does not need its VCFs at
-search time, so they are often gone by then; point at them with `--vcf-dir`:
+search time, so they are often gone by then. **Since 2.10.2 you usually need do nothing:**
+`extract-flanks` falls back to the genotypes the index itself carries — the Tier-1 phased
+store and the phased indel store under `Dictionaries/` — which the documented index download
+ships, and the log says which source it read. Where that is absent too (a sites-only index, or
+one built before 2.10.0), point at the VCFs with `--vcf-dir`:
 
   ```bash
   crisprme.py extract-flanks \
@@ -3132,6 +3144,13 @@ so a fixed total fixes the reference interval, not every carrier's base count.
   written as before, with no suffix.
 - `--max-rows` — stop after N rows of the table. A genome-wide integrated table has
   millions of rows; this command is meant for a shortlist.
+- `--genotype-store` — the `Dictionaries` folder of the index the run used, to read the
+  genotypes from the run's **own** stores rather than from raw VCFs. It is found on its own
+  under the run's working directory, so the flag is only needed when that folder lives
+  elsewhere. The stores hold the same records the search read, verified against the VCFs they
+  were built from, so a standard install — which ships the index and not the VCFs — needs no
+  second download. `--include-filtered` is **refused** against a store: the stores keep no
+  `FILTER` column, so a non-`PASS` record there can be neither written nor listed.
 - `--reference-only` — read no VCF: the reference flank alone.
 
 > **Note:** on a large panel the TSV's `carriers` column can be long (a common haplotype
@@ -3169,13 +3188,13 @@ alignment frame**, each with its score and a never-blank `score_status`.
 
 > [!IMPORTANT]
 > **Since 2.10.2 you do not have to run it: every search writes it.** The pipeline
-> produces `<job>_haplotype_scores.tsv` beside the results, and the shareable report
-> bundles a copy scoped to its top-1000 sites as `data/haplotype_scores_top1000.tsv`
-> (the whole-run file is ~627 MB on a genome-wide 4/1/1 run, against a ~5 MB report, so
-> only the scoped copy is bundled). It is best-effort — a search is never failed by a
-> companion, and a partial file is removed rather than left to read as complete. Set
-> `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` to skip it; it costs about 1.9 GB peak memory and
-> two minutes for one guide genome-wide.
+> produces `<job>_haplotype_scores.tsv` beside the results. The shareable report does
+> not bundle this file — it builds a top-1000-scoped copy and folds it INTO
+> `data/observed_haplotypes.tsv`, so the report carries one per-haplotype file, not
+> two (the whole-run file is ~627 MB against a ~5 MB report). It is best-effort — a
+> search is never failed by a companion, and a partial file is removed rather than
+> left to read as complete. Set `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` to skip it; it
+> costs about 1.9 GB peak memory and two minutes for one guide genome-wide.
 >
 > Run it yourself to re-make the file, or to scope it with `--targets`:
 
@@ -3347,7 +3366,7 @@ Open a terminal and execute the following command to check the software version:
   crisprme.py --version
   ```
 
-If the output displays the correct software version (e.g., `v2.10.1`), CRISPRme 
+If the output displays the correct software version (e.g., `v2.10.2`), CRISPRme 
 is successfully installed and ready for use.
 
 **Step 2: Access CRISPRme Help Menu**

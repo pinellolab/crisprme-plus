@@ -769,9 +769,10 @@ def main(argv=None):
                    help="scripts/carrier_roster.py output -- the buyable accession "
                         "per carrier, joined on row_id")
     p.add_argument("--haplotypes", default=None,
-                   help="observed_haplotypes.tsv from the run -- AF and the carrier "
-                        "list. Its own Phase column is NA on the manuscript runs; use "
-                        "--phase for the verdict.")
+                   help="observed_haplotypes.tsv from the run -- AF, the carrier list "
+                        "and, since 2.10.2, a populated Phase column. On a run written "
+                        "before that its Phase reads NA throughout; --phase reads the "
+                        "scan's own companions instead and wins where both are given.")
     p.add_argument("--phase", nargs="+", default=None, metavar="TSV",
                    help="the run's *.phase_confirmation.tsv files -- CONFIRMED vs "
                         "PUTATIVE. There is ONE PER CHROMOSOME: pass them all, e.g. "

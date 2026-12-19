@@ -1,7 +1,7 @@
 # CRISPRme+ — Methods
 
 This document describes the methods introduced in **CRISPRme+** (the 2.3 through 2.10
-line: the current release is 2.10.1, whose changes are marked "since 2.10.1" or
+line: the current release is 2.10.2, whose changes are marked "since 2.10.1" or
 "2.10.1"), intended as a self-contained technical reference and as
 source material for the Methods section of the manuscript. It focuses on what is **new or
 changed** relative to the original CRISPRme (Cancellieri, Zeng, Lin et al.,
@@ -2849,11 +2849,11 @@ would mean that assumption had broken.
 `scripts/check_haplotype_scores.py --tsv <file>` re-asserts the companion's invariants on
 a written file, as a standing gate rather than a one-time test.
 
-Both are written without being asked for: the whole-run file beside the results, and a
-copy **scoped to the report's top-1000 sites** inside the shareable report. The scoping
-is a size decision — the whole-run file is 627 MB on the run above, against a 4.4 MB
-report — and it is what lets a report reader see every haplotype of a top-ranked site,
-824 of them there against the 200 the observed-haplotypes companion reaches.
+It is written without being asked for: the whole-run file goes beside the results. The
+report does **not** bundle it — it builds a copy scoped to its top-1000 sites and folds
+that INTO `observed_haplotypes.tsv`, so the report carries ONE per-haplotype file rather
+than two of the same rows under different names. The scoping is a size decision: the
+whole-run file is 627 MB on the run above, against a ~5 MB report.
 
 **Why not the observed-haplotypes companion.** `observed_haplotypes.tsv` (§ 4) already
 carries both scores per haplotype with carriers, allele frequency and phase, and the
@@ -2862,8 +2862,9 @@ report links it from the `Observed` column of every top-1000 row. Since 2.10.2 i
 have only one — that gate used to drop 471 of 646 sites on a real run. It remains scoped
 to the report's top-1000, where the scored companion covers the whole run: **130,034**
 sites on the same search. The two are complementary
-and should be read that way — the companion is the *deep* view of a few multi-haplotype
-sites, the scored file the *broad* view of every ALT haplotype, each with a never-blank
+and should be read that way — the companion is the *deep* view of the report's own
+sites, every observed haplotype of each; the scored file the *broad* view of every ALT
+haplotype run-wide, each with a never-blank
 reason where it carries no number. Neither is a substitute for the other, and "give me
 every ALT above a threshold" can only be asked of the second.
 
@@ -2917,7 +2918,6 @@ that promises the opposite.
 | --- | --- | --- |
 | `<prefix>.tsv`, `<prefix>.fa` | `extract-flanks` | on request |
 | `<job>_haplotype_scores.tsv` | the pipeline (`scripts/haplotype_scores.py`) | **every run**; `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` to skip |
-| `data/haplotype_scores_top1000.tsv` | the report | every report, scoped to its top-1000 sites |
 | carrier roster `.tsv` | `scripts/carrier_roster.py` | on request |
 | validation panel `.tsv` | `scripts/validation_panel.py` | on request |
 | `<out>.phase_confirmation.tsv` | the scan | per chromosome, on a genotype-tier run |
@@ -4545,7 +4545,7 @@ checklist, E, step 5; `docs/INDEX_PROVENANCE.md`).
 ---
 
 *Software: CRISPRme+ (`pinellolab/crisprme-plus`). This document tracks the
-methods as of CRISPRme+ 2.10.1, the current release, on
+methods as of CRISPRme+ 2.10.2, the current release, on
 CRISPRitz 2.10.0 (default SNP+indel co-occurrence, context-aware
 analysis mode — per-sample on genotyped+PHASED indexes / population-level otherwise, with opt-out
 `--population-level` / forced `--per-sample`, and the CRISPR-Bulge ML off-target
