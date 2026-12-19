@@ -70,6 +70,15 @@ import sys
 import zipfile
 import zlib
 
+# A variant list can be longer than Python's 131,072-char default csv field cap, and the
+# reader raises _csv.Error rather than returning a short row -- so hitting it loses the
+# WHOLE file, not one cell. HPRC, a pangenome panel, reaches 190,645 characters in
+# Variant_info_genome on the README's own guide at the default 4/1/1 budget; HGDP's
+# 4,091 samples stay under it, which is why this went unseen. Raised here as every
+# sibling that reads these same tables already does (carrier_roster, validation_panel,
+# extract_flanks). 2**31-1 because the limit is a C long on some builds.
+csv.field_size_limit(min(sys.maxsize, 2 ** 31 - 1))
+
 # --------------------------------------------------------------------------- #
 # score_status -- the vocabulary. A cell is NEVER blank and NEVER -1.0.
 
