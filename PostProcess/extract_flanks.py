@@ -2369,7 +2369,10 @@ def _uncovered_source(vcf_paths):
     the panel genuinely does not cover, reported as though no file had been opened.
     """
     if not vcf_paths:
-        return "the genotype store"
+        # a NOUN PHRASE that reads as a plural set, like the VCF branch: this slot is
+        # followed by "(chr..., chr...)", so "none of the genotype store (...)" was
+        # ungrammatical in exactly the run the wording was written to clarify.
+        return "the genotype store's contigs"
     return "the %d VCF(s) read" % len(vcf_paths)
 
 

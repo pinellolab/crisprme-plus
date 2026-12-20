@@ -2280,10 +2280,6 @@ class TestTheBestAlignmentsAreReadToo(HaplotypeScoresMixin, unittest.TestCase):
             hs.probe_sources(self.dir)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class TestAVariantListOverTheCsvDefaultCap(HaplotypeScoresMixin, unittest.TestCase):
     """A field past Python's 131,072-char csv default must not lose the whole file.
 
@@ -2324,3 +2320,7 @@ class TestAVariantListOverTheCsvDefaultCap(HaplotypeScoresMixin, unittest.TestCa
         """Pin the mechanism: a later import must not silently drop it back."""
         import csv as _csv
         self.assertGreater(_csv.field_size_limit(), 131072)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

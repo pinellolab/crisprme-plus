@@ -52,7 +52,8 @@ TWO INVARIANTS.
      any cap, so a cap may hide a sequence but never a number.
 
 Stdlib only. Importable: the eventual home is ``extract-flanks --score``, so the logic
-lives in functions and nothing runs at import.
+lives in functions; the only import-time work is raising csv's field-size
+limit (see below), which the sibling scripts reading these tables do too.
 """
 
 from __future__ import print_function
