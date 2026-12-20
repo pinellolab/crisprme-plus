@@ -1,8 +1,8 @@
 # CRISPRme+ — Methods
 
 This document describes the methods introduced in **CRISPRme+** (the 2.3 through 2.10
-line: the current release is 2.10.2, whose changes are marked "since 2.10.1" or
-"2.10.1"), intended as a self-contained technical reference and as
+line: the current release is 2.10.2, whose changes are marked "since 2.10.2" or
+"2.10.2"; 2.10.1's carry its own number, and so on back), intended as a self-contained technical reference and as
 source material for the Methods section of the manuscript. It focuses on what is **new or
 changed** relative to the original CRISPRme (Cancellieri, Zeng, Lin et al.,
 *Nature Genetics* 2023); the core enumeration of candidate off-targets by
@@ -4160,7 +4160,9 @@ one of them, in a per-sample search: the searches above 1 DNA + 1 RNA bulge in d
 writes there the lines the search would write, one indel per fake-indel window, so it leaves the
 two-indel limit as it is; where a later release plans a fix for another limit, its item says so.
 Of the limits below, 2.10.1 lifts the MNV one where the panel's store holds the MNVs; the rest
-it keeps.
+it keeps. **2.10.2 keeps them all unchanged** -- it alters no search behaviour -- so every
+"2.10.1 does not" below reads as "2.10.2 does not" too; each names the release that last
+moved the limit, not the one shipping.
 
 - **Two indels on one haplotype.** A fake-indel window holds one indel, and a carrier is listed on
   an indel row when its own bases read the row's target through the indel, from the target's first
@@ -4229,9 +4231,10 @@ it keeps.
   so does every carrier of HPRC's 24 targets (223 listings), with only one of the indels and MNVs
   that meet the target, or none. No fix is planned yet: the haplotype scan planned for a later
   release writes the lines the search writes, one indel per window.
-- **An MNV beside an indel on one haplotype.** No store the search reads holds an MNV (the phased
+- **An MNV beside an indel on one haplotype.** No store of 2.10.0 holds an MNV (its phased
   indel store keeps records whose REF and ALT differ in length, the SNP tiers SNVs, and the indel
-  log lists an MNV's carriers with no phase), so a carrier whose haplotype holding a row's indel
+  log lists an MNV's carriers with no phase); since 2.10.1 a store that carries its MNV file does
+  (§4), and this limit is the remaining case of one that does not. Where no MNV is held, a carrier whose haplotype holding a row's indel
   also holds an MNV that changes the target is listed on the indel row for the target that haplotype
   would hold without the MNV, a sequence it does not have (§4); a SNP row keeps such a carrier too
   (§8, residuals): on HPRC's search of the README guide below, per sample, the real-data check's

@@ -88,7 +88,7 @@ that matter most:
 |---|---|---|---|
 | Off-target ML score | CFD + **CRISTA** | CFD + **CRISPR-Bulge** (OrensteinLab, *NAR* 2024; MIT — more accurate, esp. on bulges), run in a dedicated `cbulge` env | Nothing: `install_from_source.sh` / the Docker image build the env **and compute-self-test it** (a failure stops the install), and fetch the model from the same HuggingFace repo as the indexes; or create it later with `crisprme.py scorer-env create` |
 | Analysis mode | single search, **always** per-sample genotype-resolved (named carriers; no mode flag) | **context-aware default** — per-sample on genotyped+phased panels (CONFIRMED cis + named carriers + exact joint AF), population-level on sites-only/unphased; **`--population-level`** opts out of per-sample, **`--per-sample`** forces it | Add `--per-sample` to reproduce the old per-sample output ([methods](METHODS.md#context-aware-analysis-mode-per-sample-genotype-resolution-or-population-level-analysis)) |
-| SNP+SNP / SNP+indel co-occurrence | not detected | **detected + reported** — **CONFIRMED** (phasing proves cis) / **PUTATIVE**, with joint AF; on by default | Opt out with `CRISPRME_INDEL_SNP=0` ([methods](METHODS.md#4-haplotype-scanning-observed-haplotype-enumeration)) |
+| SNP+SNP / SNP+indel co-occurrence | not detected | **detected + reported** — **CONFIRMED** (phasing proves cis) / **PUTATIVE**, with joint AF; on by default | Opt out of the **SNP+indel** half with `CRISPRME_INDEL_SNP=0` (SNP+SNP has no opt-out) ([methods](METHODS.md#4-haplotype-scanning-observed-haplotype-enumeration)) |
 | Alternative-alignments TSV | always written | **off in population-level runs, on in per-sample runs** (per the context-aware default; both CLI and web) | Force either way on the CLI with `--alt-alignments` / `--no-alt-alignments` ([methods](METHODS.md#7-shareable-off-target-assessment-report)) |
 | Variant datasets / default index | build-your-own from `--vcf` configs (e.g. 1000G + HGDP) | **precomputed, downloadable** indexes on HuggingFace; recommended default **`20-NRR_3_hg38+hg38_HGDP1kGP`** (SpCas9 NRR, the default PAM since 2.10.0; phased HGDP + 1000 Genomes, 4,091 samples → CONFIRMED cis + named carriers), with `HPRC` / sites-only `mega` alternatives | `crisprme.py download --what index --index-name …` (Quickstart step 2) ([details](docs/PRECOMPUTED_INDEXES.md)) |
 | License | AGPL-3.0 for academic/non-commercial use **plus a separate commercial license required for commercial use** (dual-licensed — AGPL never covered commercial use) | **MGB Open Access License 1.0** — free for non-commercial, non-revenue-generating, academic use; commercial use **likewise requires a separate commercial license** | See [§6 License](#6-license) |
@@ -105,7 +105,7 @@ that matter most:
 
 An update (the one-click app's **Update**, `docker pull`, or `conda install -n crisprme
 crisprme=2.10.2`) changes CRISPRme, not your data folder: its indexes stay 2.8.1's (index format
-1; 2.8.1's install downloads `NRG_3_hg38+hg38_HGDP1kGP`), which 2.10.1 still searches, with their
+1; 2.8.1's install downloads `NRG_3_hg38+hg38_HGDP1kGP`), which 2.10.2 still searches, with their
 limits (the last ALT of a split site alone, fake-indel windows of 25/27, no site within 2 nt of a
 contig end or an `N` run, and HPRC's v2.0). 2.8.1 cannot read 2.10.0's indexes.
 
@@ -161,8 +161,8 @@ The main ones:
   does not have. In the README guide's genome-wide search per sample, this happens 1,163 times at
   94 sites on indel rows (each at a CFD of 0.085 or less) and 3,334 times at 219 sites on SNP rows.
   A target held only through an MNV and another indel or MNV is not reported for its carriers (16
-  sites on chr22, each at a CFD of 0.0164 or less). CRISPRme+ 2.10.1 reads the MNVs' phase where
-  the dataset's phased store holds them: HPRC's Dictionaries of 2.10.1 do, and an install of
+  sites on chr22, each at a CFD of 0.0164 or less). Since 2.10.1 CRISPRme+ reads the MNVs' phase where
+  the dataset's phased store holds them: HPRC's Dictionaries from 2.10.1 on do, and an install of
   2.10.0 gets them with a 0.61 GB download step,
   `crisprme.py download --what indel-genotypes --dataset hg38_HPRC`
   ([Troubleshooting](docs/TROUBLESHOOTING.md) §15); so does a store that `build-index-only` of
@@ -1563,10 +1563,12 @@ its purpose and usage:
 - `--alt-alignments` / `--no-alt-alignments` (*Optional*)
   <br>Emit (or skip) the exhaustive alternative-alignments file
   (`..._all_results_with_alternative_alignments.tsv` — the non-best alignments at each
-  locus). The default follows the analysis mode: **off** for the default
-  population-level run (the report is built from the best alignment per locus, so this
-  is a large, slow-to-build companion that nothing in the report reads), **on** under
-  `--per-sample`. (`assembly-search` reconciles haplotypes from `integrated_results.tsv`
+  locus). The default follows the analysis mode: **off** for a
+  population-level run (`--population-level`, or the default on a sites-only / unphased
+  index) — the report is built from the best alignment per locus, so this is a large,
+  slow-to-build companion that nothing in the report reads — and **on** for a per-sample
+  one, which is the default on a genotyped + phased index such as the recommended
+  `20-NRR_3_hg38+hg38_HGDP1kGP`, or forced with `--per-sample`. (`assembly-search` reconciles haplotypes from `integrated_results.tsv`
   only, so it does not need this file either.) Suppressing it does not change the report
   or any reported number.
 
@@ -2626,7 +2628,9 @@ is under `data/`). Reading top to bottom:
   representative per site (highest score, ties → most carriers); this companion is where you see the
   *full* set of real haplotypes each of those sites contributes (it serves the CFD- and the
   CRISPR-Bulge-ranked views alike). The report links it from the `Observed` column of each top-1000
-  row, and bundles it with a download button beside that table.
+  row, and bundles it with a download button beside that table — except on a run whose
+  companion exceeds the slim report's size gate, where it ships only under
+  `--report-full` and the report says where to find it instead.
 
   > [!NOTE]
   > **Every observed haplotype, including the sites that have only one.** Until 2.10.2 this
@@ -2734,7 +2738,9 @@ calculations when building a dedicated index is not warranted. Bulge-containing
 sites are scored with CFD's position-aware bulge penalty (as of v2.8.0; a
 PAM-proximal bulge is penalized, not ignored) — supply the aligned pair in the
 in-place convention (crRNA and off-target the same length, each bulge a `-` at its
-position). CFD still cannot *rank* bulges; use the CRISPR-Bulge column for those
+position). CFD still cannot *rank* bulges; use the CRISPR-Bulge column for a
+single-bulge site (a row with two or more is outside the model's domain and reads
+`-1`, not a score)
 (see `docs/offtarget_risk_summary_METHODS.md` §3).
 
 With `--index-path` pointing at an installed variant index, each site also gets a
