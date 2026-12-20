@@ -74,7 +74,9 @@ Every user-facing surface must agree on **version · default index · scorer · 
   holds exactly the set (`list_repo_files`): under `indexes/`, the 16 indexes' and the 7 companions'
   `.tar.gz` and the companions' 7 `.json` records, and `SHA256SUMS`; under `build-inputs/`, the 3
   kits, each with its `.SHA256SUMS` and `.members.md5`, and HPRC's normalised VCFs with their list
-  (T-35); `README.md` and `.gitattributes`. The repos of 2.8.1 (format 1), unchanged: each variant
+  (T-35); under `scorer/`, the CRISPR-Bulge mirror's `.tar.gz`, its `.json` record and its
+  `LICENSE.txt` (2.10.2, `INDEX_PROVENANCE.md` -> "The CRISPR-Bulge model mirror");
+  `README.md` and `.gitattributes`. The repos of 2.8.1 (format 1), unchanged: each variant
   archive bundles the `Dictionaries/` and `samplesIDs/` the published NRG archive of its panel
   installs, **by content, member by member** (SHA-256 of every member; an install REPLACES each
   directory, so a mismatch means whichever archive was installed last wins). Names and sizes are

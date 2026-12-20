@@ -46,7 +46,8 @@ inconsistency (`RELEASE_CHECKLIST.md` → "nothing on HF that is undocumented").
 archive of it (a companion with its record, `indexes/<name>.json`), what the publish puts beside
 them (`indexes/SHA256SUMS`, each kit's `.SHA256SUMS` and member list,
 `build-inputs/<dataset>.members.md5`, and HPRC's normalised VCFs, `build-inputs/hg38_HPRC/`), and
-nothing else (`seq_script/rebuild/check_index_set.py` checks the set against the code;
+the CRISPR-Bulge model mirror under `scorer/` (2.10.2), and nothing else
+(`seq_script/rebuild/check_index_set.py` checks the set against the code;
 `seq_script/rebuild/README.md` says how the rebuild follows it). `publish-index` routes an index
 of format 2, or one named for its guide length and side, there by itself, and refuses
 to publish an index of format 2 in the two repos of 2.8.1, which 2.8.1 reads; the rebuild's

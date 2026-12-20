@@ -2,15 +2,15 @@
 
 > 📌 **Historical design log (2.2.0 lineage).** This document captures how CRISPRme+
 > first diverged from 2.1.x. It is **not** the current release state: CRISPRme+ has
-> since shipped as **v2.4.0**, with the **dict-less variant index as the default**
+> since shipped as **v2.10.2**, with the **dict-less variant index as the default**
 > (compact allele-frequency registry + optional per-genotype store, no per-sample
 > dictionaries), the **shareable off-target report**, **perfect-match multiplicity
 > flagging**, **COSMIC** annotation, and the **v3 compacted registry**. For the
-> current shipped state see **[CHANGELOG.md](../CHANGELOG.md)** (the `[2.4.0]`
+> current shipped state see **[CHANGELOG.md](../CHANGELOG.md)** (the `[2.10.2]`
 > section) and **[METHODS.md](../METHODS.md)**; several items below marked "🚧 pending"
-> or "Version stays 2.2.0" are now **done and shipped in v2.4.0**.
+> or "Version stays 2.2.0" are now **done and shipped**.
 
-> ⚠️ **Alpha.** CRISPRme+ is a preview of the next major version (things may change build-to-build); for critical work use the frozen stable **[CRISPRme 2.1.14](https://github.com/pinellolab/CRISPRme/releases/tag/v2.1.14)**.
+> ⚠️ **Superseded page.** This is a design log of the 2.2.0 lineage, kept for history. The shipping release is 2.10.2; 2.1.x is retired (see the end of this file).
 
 This document tracks everything that diverges from the last stable **2.1.x** release
 as the **2.2.0 / CRISPRme+** lineage takes shape. It is the single place to see
@@ -97,7 +97,7 @@ as a backstop for the `-r`/brute-force path and older binaries.
 
 **Verdict:** `5` is the sweet spot — tractable and biologically ample; `6` is
 already ~7× heavier on one chromosome and does not scale genome-wide; `4` is very
-fast if a run needs to be lighter. Hence the default of **5**.
+fast if a run needs to be lighter. (The shipped default is **6**, not the 5 this log proposed.)
 
 The in-search prune is **exact**: output equals the unbounded search filtered to
 `Total ≤ cap` (verified byte-for-byte, zero false adds/drops).
@@ -187,7 +187,7 @@ white navbar, favicons, vendored font, README + website typography.
 > The 2.2.0 lineage intentionally diverges and **may not be retro-compatible**. 2.1.x
 > remains the last stable release. Breaking changes are listed here explicitly.
 
-1. **`--max-total-edits` now defaults to `5`** (was effectively unlimited =
+1. **`--max-total-edits` now has a default** — `5` as proposed here, **`6` as shipped** (was effectively unlimited =
    `mm+bDNA+bRNA`). A run of `--mm 6 --bDNA 2 --bRNA 2` that previously reported
    alignments with up to 10 total edits will now **omit** alignments with >5 total
    edits. These are biologically implausible off-targets (many mismatches *and*
