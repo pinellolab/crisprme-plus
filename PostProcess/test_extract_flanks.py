@@ -2824,10 +2824,6 @@ class WhatTheDocsPromiseAboutTheHaplotypeCap(unittest.TestCase):
         self.assertIn("alts = alts[:max_haplotypes]", src)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class TheUncoveredContigLineNamesWhatWasRead(unittest.TestCase):
     """"in none of the 0 VCF(s) read" is a false alarm on a store-backed run.
 
@@ -2848,3 +2844,7 @@ class TheUncoveredContigLineNamesWhatWasRead(unittest.TestCase):
         self.assertEqual(F._uncovered_source(["a.vcf.gz", "b.vcf.gz"]),
                          "the 2 VCF(s) read")
         self.assertEqual(F._uncovered_source(["only.vcf.gz"]), "the 1 VCF(s) read")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

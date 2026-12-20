@@ -88,7 +88,9 @@ DEFAULT_ENV = os.environ.get("CRISPRME_SCORER_ENV", "cbulge")
 # The 5-model ensemble weights (~53 MB) are committed inside the CRISPR-Bulge repo
 # (regular .h5 files; only the 524 MB datasets.zip is Git-LFS). So we provision the
 # model by cloning the repo at a PINNED commit with LFS smudge disabled — the same
-# pinned-source pattern crispritz uses. Overridable via env for air-gapped installs.
+# pinned-source pattern crispritz uses. Overridable via env for air-gapped installs;
+# setting CRISPRME_CBULGE_URL also turns the HF mirror OFF (mirror_enabled), so the
+# override is honoured rather than quietly losing to the upstream mirror.
 CBULGE_URL = os.environ.get("CRISPRME_CBULGE_URL", "https://github.com/OrensteinLab/CRISPR-Bulge.git")
 CBULGE_PIN = os.environ.get("CRISPRME_CBULGE_PIN", "3eddcd5bfcaff00b2bdf29425116ec9756ace870")
 
@@ -103,14 +105,44 @@ CBULGE_PIN = os.environ.get("CRISPRME_CBULGE_PIN", "3eddcd5bfcaff00b2bdf29425116
 # sits beside it in the repo.
 CBULGE_MIRROR_REPO = os.environ.get("CRISPRME_CBULGE_MIRROR_REPO",
                                     "lucapinello/crisprme_plus_indices")
-CBULGE_MIRROR_FILE = "scorer/CRISPR-Bulge_%s.tar.gz" % CBULGE_PIN[:10]
 # Pinned here, not read from the archive: a checksum a download supplies verifies
-# nothing. Empty for a pin this build has no mirror checksum for, which skips the
-# mirror rather than trusting it.
-CBULGE_MIRROR_SHA256 = {
+# nothing. A pin absent from this table has no mirror, which SKIPS the mirror rather
+# than trusting it -- so overriding CRISPRME_CBULGE_PIN gets the clone, not some other
+# commit's tree.
+CBULGE_MIRROR_SHA256_BY_PIN = {
     "3eddcd5bfcaff00b2bdf29425116ec9756ace870":
         "e30def990a94ebefba8f8fb41d6db57cbcb15a4a091d7472534a041bdf93f813",
-}.get(CBULGE_PIN, "")
+}
+
+
+def mirror_file_for(pin: str) -> str:
+    """The mirror's archive name for ``pin`` -- keyed on the pin ASKED FOR, never on
+    the module default, or a caller passing a pin would silently get another tree."""
+    return "scorer/CRISPR-Bulge_%s.tar.gz" % pin[:10]
+
+
+def mirror_sha256_for(pin: str) -> str:
+    """The pinned checksum for ``pin``; "" where this build mirrors no such commit."""
+    return CBULGE_MIRROR_SHA256_BY_PIN.get(pin, "")
+
+
+# Back-compat module constants, for the default pin.
+CBULGE_MIRROR_FILE = mirror_file_for(CBULGE_PIN)
+CBULGE_MIRROR_SHA256 = mirror_sha256_for(CBULGE_PIN)
+
+# A site that points CRISPRME_CBULGE_URL at its own fork/copy means it: the mirror is
+# then NOT tried, or the override would be silently ignored in favour of the upstream
+# tree. Same for an explicit opt-out.
+CBULGE_URL_IS_DEFAULT = (
+    CBULGE_URL == "https://github.com/OrensteinLab/CRISPR-Bulge.git")
+
+
+def mirror_enabled() -> bool:
+    """Whether to try the mirror at all. Read at CALL time, not import, so a test or a
+    caller can set the variable after import."""
+    if os.environ.get("CRISPRME_CBULGE_NO_MIRROR", "").strip() not in ("", "0"):
+        return False
+    return os.environ.get("CRISPRME_CBULGE_URL", "") == ""
 
 
 def default_cbulge_repo() -> str:
@@ -142,42 +174,60 @@ def _provision_from_mirror(dest: str, pin: str) -> Tuple[bool, str]:
     the caller falls back to the upstream clone. A mirror must never be the reason an
     install fails: it exists to make one MORE likely to succeed.
     """
-    if not CBULGE_MIRROR_SHA256:
+    if not mirror_enabled():
+        return False, ("mirror disabled (CRISPRME_CBULGE_URL or "
+                       "CRISPRME_CBULGE_NO_MIRROR is set)")
+    want = mirror_sha256_for(pin)
+    if not want:
         return False, f"no mirror checksum pinned for {pin[:10]}"
+    # EVERYTHING below is inside the try: the contract is that a mirror miss is never
+    # why an install fails, and an unguarded open/mkdir/rename breaks exactly that --
+    # a non-writable prefix would raise out through create_env and print a traceback
+    # where install_from_source.sh means to print its own diagnosis.
+    tmp = dest + ".mirror.tmp"
+    old = dest + ".mirror.old"
     try:
         hf = __import__("huggingface_hub")
-    except ImportError:
-        return False, "huggingface_hub not installed"
+    except Exception as exc:  # noqa: BLE001 - a half-installed hub is still a miss
+        return False, f"huggingface_hub unusable: {str(exc)[:160]}"
     try:
         local = hf.hf_hub_download(repo_id=CBULGE_MIRROR_REPO,
-                                   filename=CBULGE_MIRROR_FILE,
+                                   filename=mirror_file_for(pin),
                                    repo_type="dataset")
-    except Exception as exc:  # noqa: BLE001 - any miss falls back to git
-        return False, f"mirror not fetched: {str(exc)[:200]}"
-    got = hashlib.sha256()
-    with open(local, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            got.update(chunk)
-    if got.hexdigest() != CBULGE_MIRROR_SHA256:
-        # REFUSE, never unpack. A tree that is not the pinned one would score with
-        # weights nobody validated, and silently: the scores would simply be different.
-        return False, (f"mirror checksum mismatch (expected {CBULGE_MIRROR_SHA256[:12]}, "
-                       f"got {got.hexdigest()[:12]}) -- not unpacked")
-    tmp = dest + ".mirror.tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp, exist_ok=True)
-    try:
+        got = hashlib.sha256()
+        with open(local, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                got.update(chunk)
+        if got.hexdigest() != want:
+            # REFUSE, never unpack. A tree that is not the pinned one would score with
+            # weights nobody validated, and silently: the scores would just differ.
+            return False, (f"mirror checksum mismatch (expected {want[:12]}, "
+                           f"got {got.hexdigest()[:12]}) -- not unpacked")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp, exist_ok=True)
         with tarfile.open(local, "r:gz") as tf:
             _safe_extract(tf, tmp)
-    except Exception as exc:  # noqa: BLE001
+        if not source_present(tmp):
+            shutil.rmtree(tmp, ignore_errors=True)
+            return False, "mirror unpacked but OT_deep_score_src missing"
+        # SWAP, never delete-then-write: move any existing tree aside first, so a
+        # rename that fails leaves the one the user already had, not nothing. The old
+        # tree is dropped only once the new one is in place.
+        shutil.rmtree(old, ignore_errors=True)
+        had_old = os.path.exists(dest)
+        if had_old:
+            os.rename(dest, old)
+        try:
+            os.rename(tmp, dest)             # publish only a COMPLETE tree
+        except Exception:
+            if had_old and not os.path.exists(dest):
+                os.rename(old, dest)         # put back what was working
+            raise
+        shutil.rmtree(old, ignore_errors=True)
+        return True, f"provisioned from the Hugging Face mirror at {dest}"
+    except Exception as exc:  # noqa: BLE001 - every miss falls back to the clone
         shutil.rmtree(tmp, ignore_errors=True)
-        return False, f"mirror unpack failed: {str(exc)[:200]}"
-    if not source_present(tmp):
-        shutil.rmtree(tmp, ignore_errors=True)
-        return False, "mirror unpacked but OT_deep_score_src missing"
-    shutil.rmtree(dest, ignore_errors=True)
-    os.rename(tmp, dest)                     # publish only a COMPLETE tree
-    return True, f"provisioned from the Hugging Face mirror at {dest}"
+        return False, f"mirror unusable: {type(exc).__name__}: {str(exc)[:160]}"
 
 
 def _safe_extract(tf, path):
@@ -192,7 +242,16 @@ def _safe_extract(tf, path):
         target = os.path.realpath(os.path.join(path, member.name))
         if target != base and not target.startswith(base + os.sep):
             raise ValueError("archive member escapes the destination: %s" % member.name)
-    tf.extractall(path)
+        # A name check alone is NOT enough: `evil -> /tmp` followed by `evil/x` passes
+        # it, because at check time `evil` does not exist yet and the path resolves
+        # inside base; extractall then creates the link and writes THROUGH it. Our
+        # archive holds neither, so refuse both rather than reason about them.
+        if member.issym() or member.islnk():
+            raise ValueError("archive member is a link: %s" % member.name)
+    try:
+        tf.extractall(path, filter="data")   # 3.12+: refuses links/devices/abs paths
+    except TypeError:
+        tf.extractall(path)                  # older Python: the checks above stand
 
 
 def provision_source(dest: Optional[str] = None, pin: Optional[str] = None,
