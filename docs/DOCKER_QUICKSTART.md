@@ -406,7 +406,7 @@ add `--gpus all` to `docker run` and pass `--compute-backend cuda` to run the
 **CRISPR-Bulge** machine-learning scorer on the GPU; it **falls back to CPU
 automatically** when no GPU is present, so the same command is safe everywhere. The
 amd64 image bundles CUDA; arm64 (Apple Silicon) and Docker-on-Mac are always CPU.
-The clickable installers auto-add `--gpus all` when Docker exposes a GPU.
+The Windows installer auto-adds `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` when Docker exposes a GPU; the macOS/Linux script does not.
 
 GPU pays off on **large / dense searches**; a tiny single-guide run is often faster
 on CPU because of GPU initialization overhead.

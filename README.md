@@ -201,9 +201,12 @@ deploying the web interface locally.
 
 ### Easiest: one-line install → a clickable app (no terminal after this)
 
-Not comfortable with the command line? Run **one** command once, and it installs a
-clickable **CRISPRme** app (into Applications / Start Menu) that manages everything
-— you never touch the terminal again. Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+Not comfortable with the command line? On **macOS and Windows**, run **one** command
+once, and it installs a clickable **CRISPRme** app (into Applications / Start Menu) that
+manages everything — you never touch the terminal again. Requires
+[Docker Desktop](https://www.docker.com/products/docker-desktop/).
+**On Linux the same script installs no app**: it prints the `docker run` to use (see
+[§1.2](#12-install-crisprme-via-docker)).
 
 **macOS / Linux** (Terminal):
 ```bash
@@ -282,7 +285,8 @@ docker run --rm -v "${PWD}:/DATA" -w /DATA pinellolab/crisprme:latest crisprme.p
 #    searchable indels, SNP+SNP & SNP+indel PUTATIVE co-occurrence):
 docker run --rm -v "${PWD}:/DATA" -w /DATA pinellolab/crisprme:latest crisprme.py download --what index --index-name 20-NRR_3_hg38+hg38_mega --path /DATA
 # 3) launch the web interface, then open http://127.0.0.1:8080
-#    (on an NVIDIA host add `--gpus all` here to run the CRISPR-Bulge scorer on the GPU)
+#    (on an NVIDIA host add `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` here to run
+#     the CRISPR-Bulge scorer on the GPU; --gpus all alone leaves it on the CPU)
 docker run --rm -v "${PWD}:/DATA" -w /DATA -p 8080:8080 -it pinellolab/crisprme:latest crisprme.py web-interface
 ```
 
@@ -661,7 +665,7 @@ operating systems. Select the method that best matches your setup:
 
 - [Install CRISPRme via Docker (compatible with all operating systems — recommended)](#12-install-crisprme-via-docker)
 
-- [Install CRISPRme from source (§1.3; Linux)](#13-install-crisprme-from-source-without-bioconda) — the CRISPRme+ (2.10.0) line on Python 3.11
+- [Install CRISPRme from source (§1.3; Linux)](#13-install-crisprme-from-source-without-bioconda) — the CRISPRme+ 2.10 line on Python 3.11
 
 - [Install CRISPRme via Conda/Mamba (Bioconda; Linux)](#11-install-crisprme-via-condamamba)
 
@@ -2629,8 +2633,9 @@ is under `data/`). Reading top to bottom:
   *full* set of real haplotypes each of those sites contributes (it serves the CFD- and the
   CRISPR-Bulge-ranked views alike). The report links it from the `Observed` column of each top-1000
   row, and bundles it with a download button beside that table — except on a run whose
-  companion exceeds the slim report's size gate, where it ships only under
-  `--report-full` and the report says where to find it instead.
+  companion exceeds the slim report's size gate (`CRISPRME_OH_SLIM_MAX_MB`, ~25 MB by
+  default), where it ships only under `--report-full` and the report says where to find
+  it instead.
 
   > [!NOTE]
   > **Every observed haplotype, including the sites that have only one.** Until 2.10.2 this
@@ -2720,7 +2725,7 @@ crisprme.py scorer-env create
 crisprme.py scorer-env doctor
 ```
 
-The ML off-target scorer is **CRISPR-Bulge** (Yaish & Orenstein, *NAR* 2024) — a TensorFlow 2.13.x GRU ensemble — running isolated in the `cbulge` env so its heavy pins never touch the main environment. **CFD remains the primary score**. If the `cbulge` env or its weights are missing or broken, `complete-search` stops before it searches, naming the fix (`crisprme.py scorer-env create`), unless `CRISPRME_SKIP_SCORER_ENV=1` is set, which runs it **CFD-only**; `targets-scoring` and searches started from the web interface do not check first, and complete **CFD-only**. A CFD-only run has the CRISPR-Bulge column at `-1` and says so (a search in its `log_verbose.txt`, `targets-scoring` on stdout). **GPU acceleration:** the default image `pinellolab/crisprme:latest` is GPU-capable — on an NVIDIA host add `--gpus all` to `docker run` and pass [`--compute-backend cuda`](#input-arguments) to run the CRISPR-Bulge scorer on the GPU; it falls back to CPU automatically when no GPU is present. The amd64 image bundles CUDA; arm64 (Apple Silicon) and Docker-on-Mac are always CPU. The clickable installers auto-add `--gpus all` when Docker exposes a GPU. GPU pays off on large/dense searches; a tiny single-guide run is often faster on CPU due to init overhead. The env is **architecture-aware**: it installs the same TensorFlow 2.13.1 per-arch — conda `tensorflow-cpu`/CUDA on x86-64, `tensorflow-macos` on Apple Silicon, and the PyPI `tensorflow==2.13.1` aarch64 wheel on Linux ARM (validated x86-64 vs aarch64 agreement to max |Δ| = 3.6e-7, zero threshold-band changes). The amd64 and arm64 images give the same CFD columns, and CRISPR-Bulge scores that can differ in about the sixth significant digit (on 2.10.0's self-test, by less than 2 × 10⁻⁵ relative; one tie of 632 rows showed its other alignment): compare them across machines with a tolerance ([Troubleshooting](docs/TROUBLESHOOTING.md) §5). On networks that block `conda.anaconda.org`, point the env solve at a mirror with `CONDA_CHANNEL_BASE=https://prefix.dev` (or `CRISPRME_CONDA_CHANNEL_BASE`; the Docker build accepts `--build-arg CONDA_CHANNEL_BASE=…`).
+The ML off-target scorer is **CRISPR-Bulge** (Yaish & Orenstein, *NAR* 2024) — a TensorFlow 2.13.x GRU ensemble — running isolated in the `cbulge` env so its heavy pins never touch the main environment. **CFD remains the primary score**. If the `cbulge` env or its weights are missing or broken, `complete-search` stops before it searches, naming the fix (`crisprme.py scorer-env create`), unless `CRISPRME_SKIP_SCORER_ENV=1` is set, which runs it **CFD-only**; `targets-scoring` and searches started from the web interface do not check first, and complete **CFD-only**. A CFD-only run has the CRISPR-Bulge column at `-1` and says so (a search in its `log_verbose.txt`, `targets-scoring` on stdout). **GPU acceleration:** the default image `pinellolab/crisprme:latest` is GPU-capable — on an NVIDIA host add `--gpus all` to `docker run` and pass [`--compute-backend cuda`](#input-arguments) to run the CRISPR-Bulge scorer on the GPU; it falls back to CPU automatically when no GPU is present. The amd64 image bundles CUDA; arm64 (Apple Silicon) and Docker-on-Mac are always CPU. The Windows installer auto-adds `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` when Docker exposes a GPU; the macOS/Linux script does not (Docker-on-Mac is always CPU, and on Linux it prints the flags to add). GPU pays off on large/dense searches; a tiny single-guide run is often faster on CPU due to init overhead. The env is **architecture-aware**: it installs the same TensorFlow 2.13.1 per-arch — conda `tensorflow-cpu`/CUDA on x86-64, `tensorflow-macos` on Apple Silicon, and the PyPI `tensorflow==2.13.1` aarch64 wheel on Linux ARM (validated x86-64 vs aarch64 agreement to max |Δ| = 3.6e-7, zero threshold-band changes). The amd64 and arm64 images give the same CFD columns, and CRISPR-Bulge scores that can differ in about the sixth significant digit (on 2.10.0's self-test, by less than 2 × 10⁻⁵ relative; one tie of 632 rows showed its other alignment): compare them across machines with a tolerance ([Troubleshooting](docs/TROUBLESHOOTING.md) §5). On networks that block `conda.anaconda.org`, point the env solve at a mirror with `CONDA_CHANNEL_BASE=https://prefix.dev` (or `CRISPRME_CONDA_CHANNEL_BASE`; the Docker build accepts `--build-arg CONDA_CHANNEL_BASE=…`).
 
 See the companion data-setup guide (`docs/crisprme_data_setup_051826.md`, Sections 2d and 3.5) for the end-to-end workflow.
 
@@ -2812,7 +2817,8 @@ writes:
 - the **reference** flank, and
 - one flank per **distinct observed haplotype**, deduplicated by sequence, each with the
   samples (and the haplotype side, where the VCF is phased) that carry it — the
-  `--max-haplotypes` most carried of them, **10 by default**, every one at
+  `--max-haplotypes` most useful of them (those that hold the off-target
+  first, then by carrier count), **10 by default**, every one at
   `--max-haplotypes 0`, with `n_haplotypes` always the row's true total.
 
 A site with no variant in its window gives one entry. A site whose haplotypes all read
@@ -3217,9 +3223,9 @@ haplotype before a lower-scoring one. Every other per-site product has the same 
 the same reason: `integrated_results` keeps one representative per axis, the
 observed-haplotypes companion keys on the variant set, `extract-flanks` on carrier count.
 The observed-haplotypes companion comes closest — it carries **both** scores per
-haplotype, for every site including those with a single one — but it carries no
-never-blank status, no per-site roll-up computed before a cap, and no reconciliation
-against the site's own reported alignment. "Give me every ALT above a threshold, with a
+haplotype, for every site including those with a single one, and since 2.10.2 a
+never-blank `score_status` too — but it has no per-site roll-up computed before a cap,
+and no reconciliation against the site's own reported alignment. "Give me every ALT above a threshold, with a
 reason wherever there is no number" could not be asked of any of them.
 
 `scripts/haplotype_scores.py` writes that file — one row per **site × haplotype ×
@@ -3227,7 +3233,8 @@ alignment frame**, each with its score and a never-blank `score_status`.
 
 > [!IMPORTANT]
 > **Since 2.10.2 you do not have to run it: every search writes it.** The pipeline
-> produces `<job>_haplotype_scores.tsv` beside the results. The shareable report does
+> produces `..._haplotype_scores.tsv` beside the results, sharing the prefix of that
+> run's `..._integrated_results.tsv` rather than the job name. The shareable report does
 > not bundle this file — it builds a top-1000-scoped copy and folds it INTO
 > `data/observed_haplotypes.tsv`, so the report carries one per-haplotype file, not
 > two (the whole-run file is ~627 MB against a ~5 MB report). It is best-effort — a
@@ -3266,9 +3273,10 @@ the candidate's alignment shape). Useful flags:
   haplotypes (default: warn, exit 0).
 
 Carriers are reported, **never ranked on**: a heterozygous carrier is as orderable as a
-homozygous one. `carriers_homozygous`/`heterozygous` read `unknown` when the source does
-not record which allele — which these sidecars do not, so for zygosity use
-`extract-flanks`, whose `SAMPLE:slot` form carries it.
+homozygous one. `carriers_homozygous`/`heterozygous` are measured from the
+run's own `*.carrier_zygosity.tsv` companion, which a phased search writes; they read
+`unknown` — never `0` — on a run that has none, and `extract-flanks`'s `SAMPLE:slot`
+form carries the same fact per sequence.
 
 ##### Who can actually be ordered: `scripts/carrier_roster.py`
 ---
@@ -3350,7 +3358,9 @@ Rows are ordered by risk (target-bearing first, then score, then the input's own
 because a panel is cut from the top. `above_threshold` is an **operating point, not a
 safe/unsafe line** — its interval spans three orders of magnitude — so do not cut on it
 alone. The tool logs its join rates in three buckets (joined, not-joinable-and-why,
-missed) and warns below ~90% of what *could* match; the usual cause is two files from
+missed) and prints a note for any input that missed a row it could have matched. Most
+misses are EXPECTED — `extract-flanks` enumerates every observed haplotype, while the
+scored and haplotype files hold only what the search scored — so suspect two files from
 different runs.
 
 > [!NOTE]
