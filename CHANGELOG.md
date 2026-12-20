@@ -17,6 +17,19 @@ and the `release-crisprme` skill.
 
 ### Added
 
+- **The CRISPR-Bulge model is served from HuggingFace**, the same repo the indexes
+  come from, instead of only from the third-party GitHub repo it is published in.
+  It was the one artifact of an install not fetched from HF — and it is the model the
+  whole report ranks on, so a new install's ML score depended on someone else's
+  repository staying up, reachable and un-force-pushed. The mirror is the tree at the
+  pinned commit, verified file-by-file against a clone (310 files, 21 `.h5` weights,
+  every checksum equal), MIT, © 2024 Orenstein Lab, its LICENSE beside it. The SHA-256
+  is pinned in `scorer_env.py`, not read from the download: a tree that does not match
+  is refused and nothing is unpacked, because wrong weights would score *silently* —
+  the numbers would merely be different. Any miss falls back to the upstream clone, so
+  the mirror can only make an install more likely to succeed. Verified in CI's clean
+  container: the mirrored model computes scores bit-identical to the clone's.
+
 - **`observed_haplotypes.tsv` is now the single per-haplotype file the report
   carries**, and it gained the scorer's `above_threshold`, a never-blank
   `score_status`, and the haplotype's rank within its own site — joined from
