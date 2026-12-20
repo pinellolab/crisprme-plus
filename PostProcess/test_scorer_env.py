@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import venv
@@ -165,11 +166,87 @@ class TestProvision(unittest.TestCase):
             self.assertIn("present", msg)
 
     def test_provision_fails_without_git(self):
+        # the mirror is mocked OFF, not left to chance: unmocked, this reaches the
+        # network on any machine that HAS huggingface_hub (CI does), which would make
+        # a unit test download 60 MB and fail when offline.
         with mock.patch.object(se, "source_present", return_value=False), \
+             mock.patch.object(se, "_provision_from_mirror",
+                               return_value=(False, "mirror off for this test")), \
              mock.patch("shutil.which", return_value=None):
             ok, msg = se.provision_source("/some/repo")
             self.assertFalse(ok)
             self.assertIn("git", msg)
+
+
+class TestTheHuggingFaceMirror(unittest.TestCase):
+    """The scorer's weights are mirrored on the HF repo the indexes come from.
+
+    Before the mirror, the one artifact of an install not served from HF was the model
+    the whole report ranks on: it was cloned from a third-party GitHub repo at a pinned
+    commit. The mirror makes the install self-contained; these pin the rules that make
+    it safe to prefer.
+    """
+
+    def test_the_mirror_is_named_for_the_pin(self):
+        """A mirror that is not keyed to the pin could serve a different tree."""
+        self.assertIn(se.CBULGE_PIN[:10], se.CBULGE_MIRROR_FILE)
+        self.assertTrue(se.CBULGE_MIRROR_FILE.endswith(".tar.gz"))
+
+    def test_the_checksum_is_pinned_in_code_for_the_default_pin(self):
+        """Pinned HERE, not read from the download: a checksum the archive supplies
+        verifies nothing at all."""
+        self.assertEqual(len(se.CBULGE_MIRROR_SHA256), 64)
+
+    def test_a_checksum_mismatch_refuses_rather_than_unpacking(self):
+        """The failure that matters. A tree that is not the pinned one would score with
+        weights nobody validated, and say nothing: the numbers would just be different."""
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, "bad.tar.gz")
+            with open(bad, "wb") as fh:
+                fh.write(b"not the pinned archive")
+            fake = mock.MagicMock()
+            fake.hf_hub_download.return_value = bad
+            dest = os.path.join(d, "dest")
+            with mock.patch.dict(sys.modules, {"huggingface_hub": fake}):
+                ok, msg = se._provision_from_mirror(dest, se.CBULGE_PIN)
+            self.assertFalse(ok)
+            self.assertIn("checksum mismatch", msg)
+            self.assertFalse(os.path.exists(dest), "nothing may be published on mismatch")
+
+    def test_a_mirror_miss_is_never_fatal(self):
+        """A mirror exists to make an install MORE likely to work. Every miss -- no
+        huggingface_hub, no such file, a dead repo -- must fall through to the clone."""
+        for exc in (ImportError("no huggingface_hub"), OSError("404"), Exception("boom")):
+            with self.subTest(exc=type(exc).__name__):
+                fake = mock.MagicMock()
+                fake.hf_hub_download.side_effect = exc
+                with mock.patch.dict(sys.modules, {"huggingface_hub": fake}):
+                    ok, msg = se._provision_from_mirror("/nowhere", se.CBULGE_PIN)
+                self.assertFalse(ok)
+                self.assertTrue(msg, "a miss must say why")
+
+    def test_an_unpinned_pin_skips_the_mirror_rather_than_trusting_it(self):
+        """Override the pin and there is no checksum for it: prefer the clone."""
+        with mock.patch.object(se, "CBULGE_MIRROR_SHA256", ""):
+            ok, msg = se._provision_from_mirror("/nowhere", "0" * 40)
+        self.assertFalse(ok)
+        self.assertIn("no mirror checksum", msg)
+
+    def test_an_archive_member_escaping_the_destination_is_refused(self):
+        """Belt and braces on an archive we build ourselves: an extract that trusts
+        member names is the one that writes outside the directory."""
+        with tempfile.TemporaryDirectory() as d:
+            evil = os.path.join(d, "evil.tar.gz")
+            victim = os.path.join(d, "payload")
+            with open(victim, "w") as fh:
+                fh.write("x")
+            with tarfile.open(evil, "w:gz") as tf:
+                tf.add(victim, arcname="../escaped.txt")
+            out = os.path.join(d, "out")
+            os.makedirs(out)
+            with tarfile.open(evil, "r:gz") as tf:
+                with self.assertRaises(ValueError):
+                    se._safe_extract(tf, out)
 
 
 class TestState(unittest.TestCase):

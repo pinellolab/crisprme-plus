@@ -22,12 +22,14 @@ Dependency-free (stdlib only) so both the CLI and the Dash web layer can import 
 Actual scoring happens in ``crispr_bulge_score`` / ``scorer_worker`` inside the env.
 """
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
 import platform
+import tarfile
 import tempfile
 from typing import Dict, List, Optional, Tuple
 
@@ -90,6 +92,26 @@ DEFAULT_ENV = os.environ.get("CRISPRME_SCORER_ENV", "cbulge")
 CBULGE_URL = os.environ.get("CRISPRME_CBULGE_URL", "https://github.com/OrensteinLab/CRISPR-Bulge.git")
 CBULGE_PIN = os.environ.get("CRISPRME_CBULGE_PIN", "3eddcd5bfcaff00b2bdf29425116ec9756ace870")
 
+# A MIRROR of that pinned tree on the Hugging Face repo the indexes come from, so an
+# install does not depend on a third-party GitHub repo staying up, un-force-pushed and
+# reachable. The model is the one thing the whole report ranks on and it was the only
+# artifact of the install not served from HF.
+#
+# The archive is the clone's tree with .git removed and LFS smudge off -- byte for byte
+# what provision_source()'s git path produces -- so the two routes are interchangeable.
+# MIT (Copyright (c) 2024 Orenstein Lab); its LICENSE travels inside the archive and
+# sits beside it in the repo.
+CBULGE_MIRROR_REPO = os.environ.get("CRISPRME_CBULGE_MIRROR_REPO",
+                                    "lucapinello/crisprme_plus_indices")
+CBULGE_MIRROR_FILE = "scorer/CRISPR-Bulge_%s.tar.gz" % CBULGE_PIN[:10]
+# Pinned here, not read from the archive: a checksum a download supplies verifies
+# nothing. Empty for a pin this build has no mirror checksum for, which skips the
+# mirror rather than trusting it.
+CBULGE_MIRROR_SHA256 = {
+    "3eddcd5bfcaff00b2bdf29425116ec9756ace870":
+        "e30def990a94ebefba8f8fb41d6db57cbcb15a4a091d7472534a041bdf93f813",
+}.get(CBULGE_PIN, "")
+
 
 def default_cbulge_repo() -> str:
     """Resolve where the CRISPR-Bulge source+weights live (no I/O).
@@ -112,19 +134,91 @@ def source_present(repo: Optional[str] = None) -> bool:
     return os.path.isdir(os.path.join(repo, "OT_deep_score_src"))
 
 
+def _provision_from_mirror(dest: str, pin: str) -> Tuple[bool, str]:
+    """Fetch the pinned tree from the HF mirror and unpack it into ``dest``.
+
+    Returns (ok, message); (False, reason) for every miss -- no mirror for this pin, no
+    huggingface_hub, the repo does not serve it, a checksum that does not match -- so
+    the caller falls back to the upstream clone. A mirror must never be the reason an
+    install fails: it exists to make one MORE likely to succeed.
+    """
+    if not CBULGE_MIRROR_SHA256:
+        return False, f"no mirror checksum pinned for {pin[:10]}"
+    try:
+        hf = __import__("huggingface_hub")
+    except ImportError:
+        return False, "huggingface_hub not installed"
+    try:
+        local = hf.hf_hub_download(repo_id=CBULGE_MIRROR_REPO,
+                                   filename=CBULGE_MIRROR_FILE,
+                                   repo_type="dataset")
+    except Exception as exc:  # noqa: BLE001 - any miss falls back to git
+        return False, f"mirror not fetched: {str(exc)[:200]}"
+    got = hashlib.sha256()
+    with open(local, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            got.update(chunk)
+    if got.hexdigest() != CBULGE_MIRROR_SHA256:
+        # REFUSE, never unpack. A tree that is not the pinned one would score with
+        # weights nobody validated, and silently: the scores would simply be different.
+        return False, (f"mirror checksum mismatch (expected {CBULGE_MIRROR_SHA256[:12]}, "
+                       f"got {got.hexdigest()[:12]}) -- not unpacked")
+    tmp = dest + ".mirror.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    try:
+        with tarfile.open(local, "r:gz") as tf:
+            _safe_extract(tf, tmp)
+    except Exception as exc:  # noqa: BLE001
+        shutil.rmtree(tmp, ignore_errors=True)
+        return False, f"mirror unpack failed: {str(exc)[:200]}"
+    if not source_present(tmp):
+        shutil.rmtree(tmp, ignore_errors=True)
+        return False, "mirror unpacked but OT_deep_score_src missing"
+    shutil.rmtree(dest, ignore_errors=True)
+    os.rename(tmp, dest)                     # publish only a COMPLETE tree
+    return True, f"provisioned from the Hugging Face mirror at {dest}"
+
+
+def _safe_extract(tf, path):
+    """Extract refusing any member that would land outside ``path``.
+
+    The archive is ours and checksummed, so this is belt and braces -- but an extract
+    that trusts member names is the one that writes outside the directory when the
+    archive is ever not what we think.
+    """
+    base = os.path.realpath(path)
+    for member in tf.getmembers():
+        target = os.path.realpath(os.path.join(path, member.name))
+        if target != base and not target.startswith(base + os.sep):
+            raise ValueError("archive member escapes the destination: %s" % member.name)
+    tf.extractall(path)
+
+
 def provision_source(dest: Optional[str] = None, pin: Optional[str] = None,
                      force: bool = False) -> Tuple[bool, str]:
-    """Clone the CRISPR-Bulge repo at the pinned commit (LFS smudge OFF) if absent.
+    """Put the CRISPR-Bulge source+weights at ``dest``: the HF mirror, else a clone.
+
+    The mirror is tried first -- it is checksummed, it is the repo every other artifact
+    of the install comes from, and it does not need `git`. Any miss falls through to
+    cloning the upstream repo at the pinned commit (LFS smudge OFF), which is what this
+    did before the mirror existed.
 
     Idempotent: a no-op success if the source is already present (unless force).
-    Returns (ok, message). Requires `git` on PATH.
+    Returns (ok, message).
     """
     dest = dest or default_cbulge_repo()
     pin = pin or CBULGE_PIN
     if source_present(dest) and not force:
         return True, f"source present at {dest}"
+    ok, why = _provision_from_mirror(dest, pin)
+    if ok:
+        sys.stderr.write(f"[scorer-env] {why}\n")
+        return True, why
+    sys.stderr.write(f"[scorer-env] mirror unavailable ({why}); cloning upstream\n")
     if not shutil.which("git"):
-        return False, "git not found on PATH (cannot fetch CRISPR-Bulge source)"
+        return False, (f"git not found on PATH and the mirror was unavailable ({why}) "
+                       "-- cannot fetch CRISPR-Bulge source")
     if force and os.path.isdir(dest):
         shutil.rmtree(dest, ignore_errors=True)
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
