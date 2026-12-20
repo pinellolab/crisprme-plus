@@ -434,7 +434,7 @@ interchangeable).
 
 ```bash
 # 1. pick a working folder, then build the image into it
-#    Needs room for the ~150 GB of data, the ~4-5 GB .sif and your results -- so ~200 GB
+#    Needs room for the ~150 GB of data, the ~3.7 GB .sif and your results -- so ~200 GB
 #    free. Any location works as long as it has that much space; check
 #    before you start, since home directories are often quota-limited. (On filesystems
 #    that bill allocated blocks rather than file sizes, expect the reported usage to be
@@ -442,7 +442,7 @@ interchangeable).
 #    Pull from inside this folder: `crisprme.sif` below is a relative path, so every
 #    later command must run from the same place.
 mkdir -p /path/to/crisprme && cd /path/to/crisprme
-# a ~4-5 GB .sif file (amd64; ~1.7 GB on Apple Silicon); no admin rights needed
+# a ~3.7 GB .sif file (amd64; ~1.7 GB on Apple Silicon); no admin rights needed
 apptainer pull crisprme.sif docker://pinellolab/crisprme:latest
 
 # 2. download data + a prebuilt index (still in that same folder)
