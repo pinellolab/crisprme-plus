@@ -33,7 +33,7 @@ available from the CLI.
 
 **What the interface provides:**
 
-- A guided three-step job-submission form for configuring and launching Complete
+- A guided five-step job-submission form for configuring and launching Complete
   Search analyses.
 - A dedicated Job Status page that tracks pipeline progress and links to results
   upon completion.
@@ -217,13 +217,14 @@ in Section 5 of this guide:
 
 ## Section 4. Running an Analysis via the Web Form
 
-This section walks through the three-step submission form on the Homepage. For full
+This section walks through the five-step submission form on the Homepage. For full
 parameter definitions — including accepted value ranges and biological rationale —
 refer to *Section 3 of the CRISPRme CLI Setup and Usage Guide*.
 
-### Step 1: Spacer and PAM selection
+### Steps 1 and 3: Select gRNA, Select PAM
 
-This step defines the CRISPR reagents to search with.
+These two steps define the CRISPR reagents to search with. The form asks for the
+spacer first (Step 1) and the PAM after the genome (Step 3).
 
 **Spacer(s)**
 
@@ -281,9 +282,10 @@ Personal assembly tab.
 Any installed index serves the PAMs its own holds: with the NRR index installed, an NGG, NAG, NGA
 or NRG search uses it, pruned (its `log_verbose.txt` says so), and builds nothing.
 
-### Step 2: Genome selection and threshold configuration
+### Steps 2 and 4: Select genome, Select thresholds
 
-This step defines the search space and the alignment stringency.
+Step 2 defines the search space; Step 4 the alignment stringency (and the
+base-editing options).
 
 **Genome build**
 
@@ -438,9 +440,10 @@ CRISPRme will annotate every candidate off-target site with whether the target
 nucleotide falls within the specified window, generating a comprehensive output
 file indicating per-site base editing susceptibility.
 
-### Step 3: Email notification and job name
+### Step 5: Annotations, email and job name
 
-This step attaches optional metadata to the search.
+The last step attaches optional metadata to the search, and carries the Submit
+button.
 
 **Functional annotation (now automatic)**
 
@@ -973,7 +976,7 @@ enough RAM.
 3. Or reduce the cost of the search: select **Reference only** or lower
    **Maximum edits**. A search of a variant index of 2.10.0 with 2 DNA or 2 RNA bulges in
    **Advanced options** can need more memory than any laptop has, in the immunoglobulin loci
-   (see Step 2, Search thresholds): set the bulges back to 1 and raise the mismatches instead.
+   (see Step 4, Select thresholds): set the bulges back to 1 and raise the mismatches instead.
 
 ---
 

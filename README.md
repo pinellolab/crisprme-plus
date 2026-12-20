@@ -242,8 +242,9 @@ engine only: your data folder keeps 2.8.1's indexes, and an app of 2.8.1's insta
 > **GPU-capable**: on an NVIDIA host, add `--gpus all` to `docker run` and pass
 > `--compute-backend cuda` to run the CRISPR-Bulge scorer on the GPU; it **falls back to
 > CPU automatically** when no GPU is present. The **amd64** image bundles CUDA; **arm64**
-> (Apple Silicon) and Docker-on-Mac are always CPU. The clickable installers auto-add
-> `--gpus all` when Docker exposes a GPU. GPU pays off on large/dense searches; a tiny
+> (Apple Silicon) and Docker-on-Mac are always CPU. The **Windows** installer auto-adds
+> `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` when Docker exposes a GPU; the
+> macOS/Linux script does not. GPU pays off on large/dense searches; a tiny
 > single-guide run is often faster on CPU due to init overhead. (See the
 > [`--compute-backend {cpu,cuda,metal}`](#input-arguments) flag.)
 
@@ -2743,8 +2744,7 @@ PAM-proximal bulge is penalized, not ignored) — supply the aligned pair in the
 in-place convention (crRNA and off-target the same length, each bulge a `-` at its
 position). CFD still cannot *rank* bulges; use the CRISPR-Bulge column for a
 single-bulge site (a row with two or more is outside the model's domain and reads
-`-1`, not a score)
-(see `docs/offtarget_risk_summary_METHODS.md` §3).
+`-1`, not a score; see `docs/offtarget_risk_summary_METHODS.md` §3).
 
 With `--index-path` pointing at an installed variant index, each site also gets a
 **variant carrier overlay**: the variants overlapping its protospacer+PAM window, each
@@ -2815,8 +2815,8 @@ writes:
 - the **reference** flank, and
 - one flank per **distinct observed haplotype**, deduplicated by sequence, each with the
   samples (and the haplotype side, where the VCF is phased) that carry it — the
-  `--max-haplotypes` most useful of them (those that hold the off-target
-  first, then by carrier count), **10 by default**, every one at
+  `--max-haplotypes` most useful of them (target-bearing first, then by
+  carrier count), **10 by default**, every one at
   `--max-haplotypes 0`, with `n_haplotypes` always the row's true total.
 
 A site with no variant in its window gives one entry. A site whose haplotypes all read
@@ -3357,8 +3357,8 @@ safe/unsafe line** — its interval spans three orders of magnitude — so do no
 alone. The tool logs its join rates in three buckets (joined, not-joinable-and-why,
 missed) and prints a note for any input that missed a row it could have matched. Most
 misses are EXPECTED — `extract-flanks` enumerates every observed haplotype, while the
-scored and haplotype files hold only what the search scored — so suspect two files from
-different runs.
+scored and haplotype files hold only what the search scored. Suspect two files from
+different runs only when rows the search *does* report are missing.
 
 > [!NOTE]
 > Coordinates here are **1-based inclusive**, as `extract-flanks` writes them and a
