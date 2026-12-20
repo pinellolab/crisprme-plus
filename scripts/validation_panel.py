@@ -24,13 +24,14 @@ owns it, so this file cannot disagree with them:
     --phase       *.phase_confirmation.tsv (one    Phase: CONFIRMED vs PUTATIVE.
                   per chromosome; pass them all)   On the manuscript runs this is
                                                    909,147 CONFIRMED / 3,181
-                                                   PUTATIVE -- and observed_
-                                                   haplotypes.tsv's own Phase
-                                                   column is NA on every row,
-                                                   because it is rebuilt from
-                                                   integrated_results, which
-                                                   carries no phase. So phase
-                                                   comes from HERE, not there.
+                                                   PUTATIVE. Before 2.10.2
+                                                   observed_haplotypes.tsv's
+                                                   own Phase column was NA on
+                                                   every row; since 2.10.2 the
+                                                   report joins the scan's
+                                                   label into it. --phase
+                                                   still wins where both are
+                                                   given.
     --haplotypes  observed_haplotypes.tsv          AF and the carrier list
     --annotation  extract-flanks --annotate-table  gene, COSMIC, regulatory context
     --library     a stand-in oligo library TSV      the synthesised molecule's

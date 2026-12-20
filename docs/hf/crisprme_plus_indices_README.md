@@ -188,8 +188,21 @@ crisprme_plus_indices/
 │       ├── hprc.chr1.norm.vcf.gz (+ .tbi)             # one a chromosome: chr1-22, X and Y
 │       ├── ...
 │       └── SHA256SUMS                                 # one SHA-256 per VCF and .tbi
+├── scorer/                                            # (2.10.2) the CRISPR-Bulge model mirror
+│   ├── CRISPR-Bulge_3eddcd5bfc.tar.gz                 # the upstream tree at its pinned commit
+│   ├── CRISPR-Bulge_3eddcd5bfc.json                   # upstream, commit, licence, sha256
+│   └── CRISPR-Bulge_LICENSE.txt                       # MIT, (c) 2024 Orenstein Lab
 └── README.md
 ```
+
+**The scorer mirror (2.10.2).** `scorer/CRISPR-Bulge_<pin>.tar.gz` is the
+[CRISPR-Bulge](https://github.com/OrensteinLab/CRISPR-Bulge) repository tree at the commit
+`PostProcess/scorer_env.py` pins, with `.git` removed and Git-LFS smudge off -- byte for byte
+what a clone of that commit produces (310 files, 21 `.h5` weights). It is mirrored here so an
+install does not depend on a third-party GitHub repo staying reachable: `provision_source()`
+fetches it, checks its SHA-256 against the value pinned in code, and falls back to cloning
+upstream on any miss. MIT, (c) 2024 Orenstein Lab; the licence travels inside the archive and
+sits beside it.
 
 **The kits and their inputs.** A kit (`build-inputs/<dataset>.tar.gz`) holds the enriched
 genome and the fake-indel genome of its panel, `Genomes/hg38+<dataset>/` and

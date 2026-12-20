@@ -151,22 +151,24 @@ access to the manual and allows navigation between active jobs and completed res
 ### 3a. Homepage
 
 The homepage is the starting point for every new analysis. It presents a single
-scrollable form divided into three clearly labelled steps. Completing these steps
+scrollable form divided into five numbered steps. Completing these steps
 and clicking **Submit** is all that is required to launch a genome-wide off-target
 search.
 
 The form is designed to be self-guiding: each input field is accompanied by a
 short description of the expected format, and required fields are visually
-distinguished from optional ones. The three steps cover:
+distinguished from optional ones. The five steps cover:
 
-- **Step 1 — Spacer and PAM selection:** Define what to search for.
-- **Step 2 — Genome selection and threshold configuration:** Define where to search
-  and how permissively. By default a single **Maximum edits** slider (total
-  mismatches + bulges, default 6, resolving to 4 mismatches + 1 DNA + 1 RNA bulge)
-  controls stringency; **Advanced options** exposes
-  the per-type caps (mismatches up to 6, DNA bulges up to 2, RNA bulges up to 2),
-  and a candidate must satisfy each per-type cap **and** the overall budget.
-- **Step 3 — Email notification and job name:** Label the job (functional
+- **Step 1 — Select gRNA:** the spacer(s) to search for.
+- **Step 2 — Select genome:** the reference and variant dataset to search in.
+- **Step 3 — Select PAM:** the PAM the nuclease requires.
+- **Step 4 — Select thresholds:** how permissively to search. By default a single
+  **Maximum edits** slider (total mismatches + bulges, default 6, resolving to 4
+  mismatches + 1 DNA + 1 RNA bulge) controls stringency; **Advanced options** exposes
+  the per-type caps (mismatches up to 6, DNA bulges up to 2, RNA bulges up to 2), and a
+  candidate must satisfy each per-type cap **and** the overall budget. Base-editing
+  options sit here too.
+- **Step 5 — Annotations, email and job name:** label the job and submit it (functional
   annotations are applied automatically from the enabled set — see
   [Managing annotations](#managing-annotations-settings)).
 
@@ -194,8 +196,9 @@ main areas:
 immediate overview of the search outcome. For each input guide RNA, the table
 reports the CFD specificity score, the number of on-targets, and the number of
 off-targets found in both the reference genome and the variant genome, broken out
-across mismatch and bulge categories. A **Download General Table** button in the
-top-left corner exports this summary as a plain text file.
+across mismatch and bulge categories. A single centred **Off-target report** action,
+**⬇ Download Report (.zip)**, exports the whole report; the general table ships
+inside that ZIP.
 
 **Six interactive report tabs.** Below the summary table, six tabs provide
 different analytical views of the full result set. Each tab is described in detail
@@ -676,8 +679,8 @@ the entire search. For each guide RNA submitted, the table shows:
   off-target sites identified in the variant genome, tabulated per mismatch and
   bulge count combination.
 
-Use the **Download General Table** button in the top-left corner to export this
-summary as a plain text file.
+Use the centred **Off-target report** action, **⬇ Download Report (.zip)**, to export
+the report; the general table is one of the files inside it.
 
 ### 5b. Tab 1 — Custom Ranking
 

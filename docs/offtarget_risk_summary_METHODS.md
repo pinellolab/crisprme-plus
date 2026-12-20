@@ -788,7 +788,7 @@ estimates are different views of the same sites and are **not additive**.
    assumption-driven more than data-estimated (§5).
 3. **Generalization**: single-guide coverage is validated per-held-out-**benchmark**-guide
    (§5; 89.1% in the CFD 0.2–0.5 band, 95.7–100% in the others, against a nominal 90%, so
-   one band sits at nominal and the rest are conservative); a chemically/structurally novel
+   one band sits just below nominal and the rest are conservative); a chemically/structurally novel
    clinical guide at a
    different locus nonetheless remains an extrapolation, addressed by the prevalence axis (§6).
 4. **Prevalence transfer** (§6) dominates the absolute count — across guides the plausible

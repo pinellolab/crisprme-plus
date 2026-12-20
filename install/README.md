@@ -1,8 +1,10 @@
 # CRISPRme+ one-line install (clickable app)
 
-For a scientist who does **not** want to use the terminal: one command installs a
-clickable **CRISPRme** app that manages Docker, downloads the reference data, and opens
-the web interface. After the install command, no terminal is ever needed again.
+For a scientist who does **not** want to use the terminal: on **macOS and Windows**, one
+command installs a clickable **CRISPRme** app that manages Docker, downloads the reference
+data, and opens the web interface. After the install command, no terminal is ever needed
+again. **On Linux the script installs no app** — it checks Docker, pulls the image and
+prints the `docker run` to start the web interface, which stays a terminal command.
 
 ## For users
 

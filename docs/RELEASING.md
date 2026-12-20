@@ -46,7 +46,7 @@ a Claude Code session opened at the repo root:
      Bioconda recipe, plus the CRISPRitz pin and the header comment in the `Dockerfile`,
      the CRISPRitz tag it names, and the files of `test/` a released package reads from
      `main`;
-   - once CRISPRitz's tag exists, remove the engine pin of a pull request's CI, the two lines
+   - once CRISPRitz's tag exists, remove the engine pin of a pull request's CI, the three lines
      marked `(remove at release)`;
    - move `CHANGELOG.md` `[Unreleased]` into the new version;
    - bump the version (`scripts/prepare_release.py X.Y.Z` edits `crisprme.py`; the release
@@ -209,12 +209,16 @@ change the version in each by hand, and commit them with the bump (step 4).
 (The `--no-download` flag skips the sha256 fetch, which cannot succeed until the
 tag exists. You will re-run the script without it in step 5.)
 
-Two lines of the CI go before the release commit. Until CRISPRitz's tag exists, a pull request's
-image builds take the CRISPRitz commit the release is tested with, each under a comment
-`(remove at release)`: the PR build job of `.github/workflows/docker-multiarch.yml`
-(`build-args: crispritz_ref=<commit>`) and the image build of `.github/workflows/web-e2e.yml`
-(`docker build --build-arg crispritz_ref=<commit> -t crisprme:web .`). Once the tag is pushed,
-delete both lines and their comments (web-e2e's step back to `docker build -t crisprme:web .`), so
+**Three** lines of the CI go before the release commit. Until CRISPRitz's tag exists, a pull
+request's image builds take the CRISPRitz commit the release is tested with, each under a comment
+`(remove at release)`. The PR build job of `.github/workflows/docker-multiarch.yml` has **two**
+`docker/build-push-action` steps that each need the pin -- *Build linux/amd64 and load it (for the
+smoke test)* and *Build linux/amd64 + linux/arm64 (validation, no push)* -- and
+`.github/workflows/web-e2e.yml` has the third
+(`docker build --build-arg crispritz_ref=<commit> -t crisprme:web .`). Pinning only one of the
+two multi-arch steps leaves the other fetching a tag that does not exist yet
+(`RELEASE_CHECKLIST.md`, Gate A). Once the tag is pushed, delete all three lines and their
+comments (web-e2e's step back to `docker build -t crisprme:web .`), so
 that every build reads the Dockerfile's `ARG crispritz_ref`, and reword the CHANGELOG's pin entry,
 which names the commit, to say the release builds the tag:
 

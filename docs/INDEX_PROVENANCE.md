@@ -69,6 +69,9 @@ silent: given a fingerprint that is not the manifest's, 2.10.0's own `_install_c
 
 ## The indexes of CRISPRme 2.10.0 (index format 2)
 
+The repo also holds the CRISPR-Bulge model mirror added in 2.10.2 (`scorer/`, below), which is
+not part of the index set and is not rebuilt with it.
+
 The rebuild for 2.10.0 built the 26 archives of the index set: 16 indexes, the 7 companions of
 the variant panels (each panel's Dictionaries bundle, and the genotype store and phased indel
 genotypes of HGDP + 1000 Genomes and of HPRC) and the 3 enriched-genome kits. It ran on two
@@ -831,3 +834,29 @@ the container only if it is the working directory or is bound with
 `-B /srv/local`. Guard every comparison against an empty result: two empty hash
 listings compare equal, so a failed build reads as "bit-identical" unless the
 script counts the files it hashed.
+
+## The CRISPR-Bulge model mirror (2.10.2)
+
+Not an index, and not produced by any rebuild: a mirror of the off-target scorer's own
+source and weights, so an install fetches the model from the same place as its indexes
+rather than from a third-party GitHub repository that has to stay up.
+
+| file | what it is |
+| --- | --- |
+| `scorer/CRISPR-Bulge_3eddcd5bfc.tar.gz` | the upstream tree at the pinned commit, `.git` removed, Git-LFS smudge off: 310 files, 21 `.h5` weights, 63,233,981 bytes |
+| `scorer/CRISPR-Bulge_3eddcd5bfc.json` | upstream URL, commit, licence, SHA-256, how it was built |
+| `scorer/CRISPR-Bulge_LICENSE.txt` | MIT, (c) 2024 Orenstein Lab |
+
+- **Upstream:** <https://github.com/OrensteinLab/CRISPR-Bulge> at commit
+  `3eddcd5bfcaff00b2bdf29425116ec9756ace870`.
+- **SHA-256:** `e30def990a94ebefba8f8fb41d6db57cbcb15a4a091d7472534a041bdf93f813`, pinned in
+  `PostProcess/scorer_env.py` (`CBULGE_MIRROR_SHA256_BY_PIN`) rather than read from the
+  download, and refused rather than unpacked on a mismatch.
+- **Built on Linux** with GNU tar (sorted names, fixed mtime/owner). A macOS tar embeds
+  AppleDouble `._` sidecars and does not match a clone.
+- **Equivalence:** verified file-by-file against a fresh clone of the same commit -- same
+  310 files, same SHA-256 for every one. A build from either route scores identically
+  (`[1.0, 0.001933604129590094]` on the self-test, on amd64).
+- **Replacing it:** the archive name and the pinned checksum are both keyed to the commit
+  (`mirror_file_for()` / `mirror_sha256_for()`), so a new pin needs a new upload AND a new
+  entry in the table in code. A pin with no entry falls back to cloning upstream.

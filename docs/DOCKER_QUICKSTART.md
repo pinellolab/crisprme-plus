@@ -406,7 +406,7 @@ add `--gpus all` to `docker run` and pass `--compute-backend cuda` to run the
 **CRISPR-Bulge** machine-learning scorer on the GPU; it **falls back to CPU
 automatically** when no GPU is present, so the same command is safe everywhere. The
 amd64 image bundles CUDA; arm64 (Apple Silicon) and Docker-on-Mac are always CPU.
-The clickable installers auto-add `--gpus all` when Docker exposes a GPU.
+The Windows installer auto-adds `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` when Docker exposes a GPU; the macOS/Linux script does not.
 
 GPU pays off on **large / dense searches**; a tiny single-guide run is often faster
 on CPU because of GPU initialization overhead.
@@ -481,7 +481,20 @@ the interface. A VPN does not change these commands; it only affects whether you
 reach the cluster at all. If it will not connect, see
 [Troubleshooting](#troubleshooting).
 
-Two Singularity-specific notes:
+Three Singularity-specific notes:
+- **On a GPU node, pass `--nv`.** Apptainer does **not** expose the host's GPUs by
+  default, so without it the scorer runs on the CPU and says nothing. The amd64 image
+  bundles CUDA TensorFlow, so `--nv` plus the `cuda` backend is all it needs:
+
+  ```bash
+  apptainer run --nv --env CRISPRME_COMPUTE_BACKEND=cuda \
+    --bind "${PWD}:/DATA" --pwd /DATA crisprme.sif \
+    crisprme.py complete-search ... --compute-backend cuda
+  ```
+
+  Verify with `apptainer run --nv ... crisprme.py scorer-env check`, which runs a real
+  compute self-test. (Measured on two A100s: without `--nv` TensorFlow sees 0 GPUs,
+  with it, 2.)
 - **Use `apptainer run`, not `apptainer exec`.** `run` executes the image's
   entrypoint, which activates the conda environment so `crisprme.py` is on the
   PATH; `exec` skips it and you get `crisprme.py: not found`.
