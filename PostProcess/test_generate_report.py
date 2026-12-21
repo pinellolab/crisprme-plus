@@ -5452,3 +5452,45 @@ class TestPhaseEndToEnd(unittest.TestCase):
             fh.write(b"#Chromosome\tPosition\n\xff\xfe not a table \x00\x00\n")
         rows = self._build(d)
         self.assertTrue(rows, "the companion bundle still builds")
+
+
+class TheModalAgreesWithTheRowThatOpensIt(unittest.TestCase):
+    """A reader clicks a row to ask "is this real in a person, and who?".
+
+    Found by an FDA-lens review of the shipped report: the modal was headed with the
+    CLUSTER's leftmost coordinate (`min(start)` over the merge window) while the link
+    is keyed on the row's own `Start_coordinate_(highest_CFD)`. On the real report
+    chr8:25178138 opened a modal headed chr8:25178136 -- 55 of its modals were titled
+    at a coordinate no row showed, which reads as a different site.
+    """
+
+    @staticmethod
+    def _haps():
+        base = {"Chromosome": "chr8", "Site_start": "25178136", "Strand": "+",
+                "Variant_info_genome": "chr8_25178153_G_C",
+                "Aligned_protospacer+PAM": "ACGTACGTACGTACGTAAAGG",
+                "Mismatches": "4", "Bulges": "1", "Bulge_type": "RNA",
+                "CFD": "0.005", "CRISPR_Bulge": "3.39e-14", "Origin": "alt",
+                "AF": "0.0049", "Phase": "CONFIRMED", "rsIDs": "rs111245518",
+                "N_carriers": "39", "Carriers": "HG02334"}
+        return [base, {**base, "Variant_info_genome": "chr8_25178154_A_G",
+                       "CFD": "0.052", "Phase": "PUTATIVE"}]
+
+    def test_the_heading_is_the_rows_coordinate_not_the_clusters(self):
+        modal = gr._oh_modal_html("ohm-chr8-25178138", self._haps(),
+                                  "observed_haplotypes.tsv", row_start="25178138")
+        self.assertIn("chr8:25178138 (+)", modal)
+        self.assertNotIn("chr8:25178136 (+)", modal)
+
+    def test_without_a_row_coordinate_it_still_renders(self):
+        """The helper is called directly in tests and must not require the new arg."""
+        modal = gr._oh_modal_html("ohm-x", self._haps(), "observed_haplotypes.tsv")
+        self.assertIn("chr8:25178136 (+)", modal)
+
+    def test_the_modal_shows_each_haplotypes_phase(self):
+        """The inputs card points the reader at the Phase column; a phase asserted in
+        prose and shown nowhere is a claim with no evidence on screen."""
+        modal = gr._oh_modal_html("ohm-x", self._haps(), "observed_haplotypes.tsv")
+        self.assertIn("<th>Phase</th>", modal)
+        self.assertIn("CONFIRMED", modal)
+        self.assertIn("PUTATIVE", modal)

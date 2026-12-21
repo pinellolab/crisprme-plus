@@ -4633,8 +4633,11 @@ def maf_footnote(datasets=None, reference_only=False, untiered=None, several=Fal
 # each haplotype row dict by NAME; the Aligned_protospacer+PAM cell is wrapped in
 # <code>. These are the companion-row keys build_observed_haplotypes_companion emits.
 _OH_MODAL_COLS = (
+    # Phase is here because the inputs card points a reader at it: a per-haplotype cis
+    # phase asserted in prose and shown nowhere is a claim with no evidence on screen.
     "Variant_info_genome", "Aligned_protospacer+PAM", "CFD", "CRISPR_Bulge",
-    "Mismatches", "Bulges", "Bulge_type", "rsIDs", "AF", "N_carriers", "Carriers",
+    "Mismatches", "Bulges", "Bulge_type", "Phase", "rsIDs", "AF", "N_carriers",
+    "Carriers",
 )
 
 
@@ -4646,7 +4649,8 @@ def _oh_modal_cfd(hap):
         return float("-inf")
 
 
-def _oh_modal_html(mid, haps, download_name, omitted_note="", greedy=False):
+def _oh_modal_html(mid, haps, download_name, omitted_note="", greedy=False,
+                   row_start=None):
     """Build the hidden per-site observed-haplotypes modal HTML.
 
     ``mid`` is the stable modal element id (also the ``data-oh`` target of the link
@@ -4668,7 +4672,10 @@ def _oh_modal_html(mid, haps, download_name, omitted_note="", greedy=False):
     ordered = sorted(haps, key=_oh_modal_cfd, reverse=True)
     first = ordered[0]
     chrom = str(first.get("Chromosome", "NA"))
-    start = str(first.get("Site_start", "NA"))
+    # the coordinate the READER clicked, not the cluster's leftmost member: these differ
+    # whenever a site's alignments span the merge window (chr8:25178138 opened a modal
+    # headed 25178136), and a heading that disagrees with its row reads as another site
+    start = str(row_start if row_start is not None else first.get("Site_start", "NA"))
     strand = str(first.get("Strand", "NA"))
     th = "".join(
         f"<th>{_esc(c.replace('_', ' '))}</th>" for c in _OH_MODAL_COLS
@@ -4962,7 +4969,8 @@ def build_table_html(top_df, cols, has_crispr_bulge, datasets="", site_map=None,
                         )
                         if oh_modals is not None and mid not in oh_modals:
                             oh_modals[mid] = _oh_modal_html(
-                                mid, haps, oh_download_name, oh_omitted_note, greedy)
+                                mid, haps, oh_download_name, oh_omitted_note, greedy,
+                                row_start=_key[1])
                 cells.append(cell)
             else:
                 cells.append(_esc(val))
