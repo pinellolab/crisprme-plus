@@ -182,7 +182,7 @@ crisprme.py complete-search \
   --guide "$GUIDE_FILE" \
   --vcf vcf.config.txt \
   --samplesID samplesIDs.config.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -226,7 +226,7 @@ crisprme.py complete-search \
   --guide "$GUIDE_FILE" \
   --vcf vcf.config.txt \
   --samplesID samplesIDs.config.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -403,7 +403,7 @@ crisprme.py complete-search \
   --guide sg1617_guide.txt \
   --vcf vcf.config.MyCohort.txt \
   --samplesID samplesIDs.config.MyCohort.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -505,7 +505,7 @@ crisprme.py complete-search \
   --guide "$GUIDE_FILE" \
   --vcf vcf.config.1KG2021.txt \
   --samplesID samplesIDs.config.1KG2021.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -576,7 +576,7 @@ crisprme.py complete-search \
   --guide "$GUIDE_FILE" \
   --vcf vcf.config.txt \
   --samplesID samplesIDs.config.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
