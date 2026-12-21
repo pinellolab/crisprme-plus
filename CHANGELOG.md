@@ -104,9 +104,90 @@ and the `release-crisprme` skill.
 - `carrier_zygosity` companion: the per-haplotype carrier zygosity the enumerator
   already computed, which was collapsed before it could be written — two
   identical slots of a homozygous carrier became one.
+- **`observed_haplotypes.tsv` carries BOTH alignments, one per scorer** —
+  `Aligned_protospacer+PAM_CRISPR_Bulge` joins the existing
+  `Aligned_protospacer+PAM`, inserted beside it rather than appended, so the
+  schema goes **21 to 22 columns**. The file held two scores and one alignment,
+  the CFD one, so the CRISPR-Bulge number sat next to an alignment that did not
+  produce it whenever the two aligners placed the haplotype differently —
+  measured on a real genome-wide run, 624 of 992 rows carry both scores and the
+  two alignments genuinely differ on **256 of them (41%)**, and the best
+  CRISPR-Bulge observation's alignment was discarded outright whenever a CFD
+  axis existed. The existing column keeps its name and its meaning, so anything
+  reading by name is unaffected; nothing in the tree reads the alignment by
+  position (`validation_panel` and `carrier_roster` were both checked). The
+  per-site modal shows both the same way, each beside its own score and both in
+  monospace.
+- **A "Limitations of this analysis" block in the inputs card**, generated from
+  the run's own `.Params.txt` budget rather than hardcoded: the enumeration
+  bound actually searched, the variant classes out of scope (SV/CNV/somatic),
+  that panel allele frequencies are not the patient population's, and that this
+  is not a patient-specific analysis. A reference-only run gets the statement
+  that applies to it instead — it read no variant data, so a variant-only
+  off-target is not represented — rather than being told about a panel it never
+  had.
 
 ### Fixed
 
+- **A variant set kept its LEFTMOST score, not its highest.** The per-site
+  companion merged a variant set's alignments by taking the first non-`None`
+  score, and observations are sorted by coordinate, while the integrated row
+  that links to it keeps the highest-CFD alignment. The two disagreed whenever a
+  site's alignments spanned the merge window. On the shipped example report
+  `chr8:25178138` showed **CFD 0.7470 in the table and 0.005 in the modal it
+  opens** — same variant `rs111245518`, same 39 carriers, a 149x gap, in the
+  under-call direction. Worse, within one row of `observed_haplotypes.tsv`:
+  `above_threshold` is computed on the BEST alignment, so a real 2.10.2 run
+  printed CRISPR-Bulge `2.26e-18` beside `above_threshold=yes`, and a reader
+  filtering that file on the score instead of the flag would discard a flagged
+  risk. Each score is now maximised independently and the alignment and geometry
+  travel with the score they belong to. Re-measured on the example run against
+  the same search: **143 of 905 rows had their displayed score corrected**
+  (CFD `0.0` to `0.711` on the largest), the row set is identical, and **no
+  verdict moved** — the flags were already right; only the number printed beside
+  them was wrong.
+- **The CRISPR-Bulge table was rendered with the CFD alignment.** The table
+  ranked by CRISPR-Bulge took its alignment, mismatches and bulges from the CFD
+  projection, beside a score the other aligner produced — an investigator
+  ordering primers from that table was reading an alignment that is not the one
+  the row was ranked on. It reads its own axis now: on a real genome-wide run the
+  alignment changes on **606 of 1000 rows** and `Mismatches` on 251. This also
+  resolves, in the data rather than in prose, the rows showing `Bulges=2`
+  alongside a CRISPR-Bulge score: **208 to 0**, because the count shown is now
+  the scored alignment's, which is never greater than 1. The `CFD` column, the
+  coordinate and the strand deliberately stay the CFD axis's — the integrator
+  writes no CFD score on the CRISPR-Bulge projection, and the coordinate is the
+  site identity the modal and the companion are keyed on — and the caption says
+  so rather than leaving it to be assumed.
+- **The per-site modal was headed with the wrong coordinate and hid the phase.**
+  The heading read the merge window's leftmost member while the link is keyed on
+  `Start_coordinate_(highest_CFD)`, so `chr8:25178138` opened a modal headed
+  `chr8:25178136` — **55 modals in the shipped report were titled at a
+  coordinate no row shows**, which reads as a different site. And `Phase`, which
+  the inputs card points a reader at, appeared as a column **zero times**: the
+  report asserted a per-haplotype cis phase and showed it nowhere it could be
+  checked.
+- **The CRISPR-Bulge table excluded on the wrong axis**, so rows whose
+  CRISPR-Bulge alignment needs 0 or 1 edits reached a table whose own note says
+  those are excluded, showing `Perfect_match = Yes`. Likewise its `Observed`
+  cell carried the CFD axis's carrier-gate verdict beside CRISPR-Bulge-axis
+  variants — on a real run the two axes name a **different variant set on 16% of
+  CRISPR-Bulge-scored rows**, so that cell could say "no haplotype carries them
+  together" about variants the row does not show.
+- Report text that contradicted the report's own tables: the legend said an
+  off-target needing two or more bulges is "never scored or ranked" while
+  hundreds of rows showed `Bulges=2` with a score (both true — the scorer nulls
+  on more than one gap column, and the `Bulges` column was the other aligner's);
+  the inputs card claimed "Every per-sample haplotype is reported with CONFIRMED
+  cis phasing" when the code emits four states and a real run gave
+  `not-recorded` on 93 of 905; and the summary said perfect matches and dense
+  windows are "flagged in the tables", where those columns are blank in all
+  2,000 displayed rows because the tables exclude them. Each now says what the
+  code does and names the file that has the data.
+- The index rows printed the library's **absolute path** — in the shipped
+  example report, a maintainer's `/srv/local/...`. The index name already
+  identifies the build; the path tells a reader nothing and should not travel.
+  Stripped at render time, so no run record changes.
 - **`scripts/haplotype_scores.py` lost the WHOLE file to one over-long variant
   list.** `csv.reader` raises past Python's 131,072-character default rather than
   returning a short row, so a single long field cost every row. On the HPRC
