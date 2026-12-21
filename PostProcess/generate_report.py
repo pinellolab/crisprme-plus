@@ -4700,7 +4700,15 @@ def maf_footnote(datasets=None, reference_only=False, untiered=None, several=Fal
 _OH_MODAL_COLS = (
     # Phase is here because the inputs card points a reader at it: a per-haplotype cis
     # phase asserted in prose and shown nowhere is a claim with no evidence on screen.
-    "Variant_info_genome", "Aligned_protospacer+PAM", "CFD", "CRISPR_Bulge",
+    #
+    # BOTH alignments, each next to its own score. With one alignment column the modal
+    # printed the CRISPR-Bulge number beside the CFD alignment -- on a real run the two
+    # differ on 41% of the rows carrying both scores -- and a reader arriving from the
+    # CRISPR-Bulge table, whose row shows that axis's alignment, met a modal showing the
+    # other one for the same haplotype.
+    "Variant_info_genome",
+    "Aligned_protospacer+PAM", "CFD",
+    "Aligned_protospacer+PAM_CRISPR_Bulge", "CRISPR_Bulge",
     "Mismatches", "Bulges", "Bulge_type", "Phase", "rsIDs", "AF", "N_carriers",
     "Carriers",
 )
