@@ -4888,6 +4888,45 @@ def _staged_targets_for_scores(staging, top_df, cols, has_crispr_bulge, top_df_c
                          "scored columns: %s\n" % exc)
         return ""
 
+def _derive_verdict(row):
+    """Decide ``above_threshold`` from the row's OWN CRISPR-Bulge score, when the
+    scorer could not.
+
+    Only ever fills a verdict that is absent or non-committal ("unknown...",
+    "not-in-scored-companion", "not-scored"): a yes/no the scorer DID give is never
+    overwritten, so the joined answer always wins where there is one.
+
+    This is not a second implementation of the scorer. The threshold comes from
+    ``cb_operating_point.sensitive_threshold()`` -- the single source the scorer reads
+    too -- and applying ``>=`` to a number already printed on the row is the whole of
+    the operating point. What it changes is PROVENANCE, which ``score_status`` records
+    as ``derived-from-search-score`` so a reader can tell the two apart.
+
+    Without it the flag UNDER-CALLS: on a real run 15 rows displayed a CRISPR-Bulge at
+    or above the point while the flag said "unknown" or "not-in-scored-companion", and
+    this release's own guidance is to trust the flag over the score.
+    """
+    verdict = str(row.get("above_threshold", "") or "").strip()
+    if verdict in ("yes", "no"):
+        return False
+    raw = row.get("CRISPR_Bulge")
+    try:
+        score = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return False
+    if score < 0:                 # the -1.0 sentinel is "not scored", not a score
+        return False
+    try:
+        import observed_haplotypes_companion as _ohc
+        import cb_operating_point as _cbop
+        thr = _cbop.sensitive_threshold()
+    except Exception:             # noqa: BLE001 - no threshold -> leave the row alone
+        return False
+    row["above_threshold"] = "yes" if score >= thr else "no"
+    row["score_status"] = _ohc.DERIVED_FROM_SEARCH_SCORE
+    return True
+
+
 def _enrich_with_scores(oh_rows, scores_path):
     """Carry the scorer's verdict, status and ranks onto the observed haplotypes.
 
@@ -4954,6 +4993,7 @@ def _enrich_with_scores(oh_rows, scores_path):
             for _k in ("above_threshold", "score_status"):
                 if not str(row.get(_k, "")).strip() or row.get(_k) == oh_writer_not_scored:
                     row[_k] = oh_writer_not_in_companion
+            _derive_verdict(row)
             continue
         r = hit[1]
         for dst, src in (("above_threshold", "above_threshold"),
@@ -4963,6 +5003,12 @@ def _enrich_with_scores(oh_rows, scores_path):
             val = (r.get(src) or "").strip()
             if val:
                 row[dst] = val
+        # A JOINED VERDICT THAT CANNOT ANSWER THE QUESTION, beside a number that can.
+        # "unknown" is the scorer's word for "the frame I harvested carries no
+        # CRISPR-Bulge column" -- true of it, and nothing to do with whether THIS
+        # haplotype is above the point. Where the row shows a CRISPR-Bulge score, the
+        # point can be applied to it.
+        _derive_verdict(row)
         n += 1
     return n
 

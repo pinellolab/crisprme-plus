@@ -6005,6 +6005,77 @@ class TheLimitationsBlockFitsTheRun(unittest.TestCase):
         self.assertIn("at most 9 total", html)
 
 
+class TheFlagNeverUnderCallsItsOwnScore(unittest.TestCase):
+    """A row showing a CRISPR-Bulge at or above the operating point must read `yes`.
+
+    The release tells readers to trust the FLAG over the score -- that was the point of
+    the 2.10.2 blocker, where a flagged risk sat beside a sub-threshold number. The
+    opposite polarity is worse: on a real run 15 rows displayed a score AT OR ABOVE the
+    point while the flag read "unknown" (the scorer's word for "the frame I harvested
+    carries no CRISPR-Bulge column") or "not-in-scored-companion". Each is honest about
+    the scorer and silent about the haplotype, and a reader filtering on the flag misses
+    all 15.
+    """
+
+    def _rows(self):
+        import cb_operating_point as cbop
+        thr = cbop.sensitive_threshold()
+        return thr, [
+            # no scorer verdict, score ABOVE the point -> must become yes
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_1_A_C",
+             "CRISPR_Bulge": repr(thr * 10)},
+            # no scorer verdict, score BELOW -> must become no
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_2_A_C",
+             "CRISPR_Bulge": repr(thr / 10)},
+            # no score at all -> must stay undecided, never invented
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_3_A_C",
+             "CRISPR_Bulge": "NA"},
+            # the -1.0 sentinel is "not scored", not a score below the point
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_4_A_C",
+             "CRISPR_Bulge": "-1.0"},
+        ]
+
+    def test_a_score_above_the_point_is_flagged_even_when_the_scorer_is_silent(self):
+        import observed_haplotypes_companion as ohc
+        thr, rows = self._rows()
+        for r in rows:
+            gr._derive_verdict(r)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["score_status"], ohc.DERIVED_FROM_SEARCH_SCORE)
+        self.assertEqual(rows[1]["above_threshold"], "no")
+        self.assertNotIn("above_threshold", rows[2])
+        self.assertNotIn("above_threshold", rows[3],
+                         "-1.0 is the not-scored sentinel; it must not read as 'no'")
+
+    def test_a_verdict_the_scorer_gave_is_never_overwritten(self):
+        """The joined answer wins wherever there is one -- derivation only ever fills
+        a gap, so the scorer and this can never disagree on a row."""
+        thr, _ = self._rows()
+        for given in ("yes", "no"):
+            row = {"Chromosome": "chr1", "Variant_info_genome": "chr1_9_A_C",
+                   # a score pointing the OTHER way, so an overwrite would show
+                   "CRISPR_Bulge": repr(thr / 10 if given == "yes" else thr * 10),
+                   "above_threshold": given, "score_status": "scored"}
+            self.assertFalse(gr._derive_verdict(row))
+            self.assertEqual(row["above_threshold"], given)
+            self.assertEqual(row["score_status"], "scored")
+
+    def test_the_threshold_is_the_shared_one_not_a_copy(self):
+        """Not a second implementation: it reads cb_operating_point, the source the
+        scorer reads. Pinned so a moved operating point cannot leave this behind."""
+        import cb_operating_point as cbop
+        thr = cbop.sensitive_threshold()
+        just_under = {"Chromosome": "c", "Variant_info_genome": "v",
+                      "CRISPR_Bulge": repr(thr * (1 - 1e-9))}
+        exactly = {"Chromosome": "c", "Variant_info_genome": "v",
+                   "CRISPR_Bulge": repr(thr)}
+        gr._derive_verdict(just_under)
+        gr._derive_verdict(exactly)
+        self.assertEqual(just_under["above_threshold"], "no")
+        self.assertEqual(exactly["above_threshold"], "yes",
+                         "the operating point is inclusive: at the point is above it")
+
+
 class TheCompanionNeverWritesABlankCell(unittest.TestCase):
     """The header block promises a stated reason in every cell, never a blank.
 

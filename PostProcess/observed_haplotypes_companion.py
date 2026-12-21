@@ -48,6 +48,17 @@ NOT_SCORED = "not-scored"
 # test `== "scored"` are unaffected; both values remain non-"scored" and non-blank.
 NOT_IN_SCORED_COMPANION = "not-in-scored-companion"
 
+# ... and: the scorer could not speak for this haplotype, but the SEARCH's own table
+# gives it a CRISPR-Bulge score, so the operating point was applied to that number
+# here instead of joined from the scorer. Introduced because the alternative was an
+# UNDER-CALL: 15 rows of a real run displayed a score at or above the point while
+# above_threshold read "unknown" or "not-in-scored-companion", and this release tells
+# readers to trust the flag over the score. The threshold is not reimplemented -- it
+# comes from cb_operating_point.sensitive_threshold(), the one source the scorer uses
+# too -- but the PROVENANCE differs, and a regulatory reader is entitled to know which
+# rows were decided here.
+DERIVED_FROM_SEARCH_SCORE = "derived-from-search-score"
+
 COMPANION_HEADER = (
     "#Chromosome\tSite_start\tStrand\tSpacer+PAM\tVariant_info_genome\t"
     # TWO alignments, one per scorer: the CFD column is the alignment the CFD score
@@ -123,11 +134,27 @@ def write_companion(out_path, rows):
             "#                dict-less branch never ran). NOT the same as PUTATIVE, and\n"
             "#                not a statement that the haplotype is unphased.\n"
             "#   N_carriers/Carriers = observed carrier count + sample list (0/NA if none).\n"
-            "#   score_status       = the scorer's own reason, joined not recomputed.\n"
+            "#   Mismatches/Bulges  = the CFD ALIGNMENT's, the one in\n"
+            "#                Aligned_protospacer+PAM. The CRISPR-Bulge alignment is the\n"
+            "#                column after it and is NOT described by these two: read its\n"
+            "#                own counts off it (lowercase = mismatch, '-' = a gap\n"
+            "#                column). On a real run they differ on 40% (bulges) and 20%\n"
+            "#                (mismatches) of the rows carrying both.\n"
+            "#                SO Bulges=2 BESIDE A CRISPR_Bulge SCORE IS NOT A\n"
+            "#                CONTRADICTION: the 2 belongs to the CFD alignment, and the\n"
+            "#                scored one never has more than one gap column -- the model\n"
+            "#                refuses more, so it is 0 or 1 and nothing else.\n"
+            "#   score_status       = where the verdict beside it came from.\n"
+            "#     scored                    joined from the scorer, which measured it.\n"
+            "#     derived-from-search-score the scorer could not speak for this\n"
+            "#                haplotype, so the operating point was applied HERE to the\n"
+            "#                CRISPR_Bulge score shown on this row. Same threshold, same\n"
+            "#                source (cb_operating_point); different provenance.\n"
             "#     not-scored                no scored companion was built for this run.\n"
-            "#     not-in-scored-companion   one WAS built and holds no row for this\n"
-            "#                haplotype. The CFD / CRISPR_Bulge columns can still carry\n"
-            "#                a number on such a row: those come from the search's own\n"
+            "#     not-in-scored-companion   one WAS built, holds no row for this\n"
+            "#                haplotype, and the row carries no score to decide from\n"
+            "#                either. The CFD / CRISPR_Bulge columns can still carry a\n"
+            "#                number on such a row: those come from the search's own\n"
             "#                table, the verdict from the scorer's.\n"
         )
         fh.write(COMPANION_HEADER + "\n")
