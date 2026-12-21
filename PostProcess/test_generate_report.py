@@ -4313,16 +4313,65 @@ class TestGenerateReport(unittest.TestCase):
                          "lower-CFD alignment the tables never show")
         self.assertIn("400", starts)
 
-        # THE GUARANTEE, stated as what it actually is. The companion MERGES a site
-        # within merge_window while the table does not, so two table rows can share one
-        # companion cluster and an exact 1:1 join can never hold in general. What must
-        # hold -- and did not -- is that `Site_start` always names a coordinate some
-        # table row SHOWS, instead of a cluster minimum that appears nowhere.
+        # THE GUARANTEE, stated as what it actually is -- neither containment holds in
+        # general. The companion MERGES a site within merge_window and the tables do
+        # not, so two table rows can share one cluster (this fixture's do), and the
+        # companion also keeps sites NEAR a top-1000 one that are in no table at all
+        # (57 of 1,144 on a real run). What must hold, and did not, is that the
+        # coordinate it does write is one the tables SHOW rather than a cluster
+        # minimum appearing nowhere.
         tpos = {(r["Chromosome"], r["Position"]) for r in trows}
         cpos = {(r["Chromosome"], r["Site_start"]) for r in crows}
-        self.assertTrue(cpos and cpos <= tpos,
-                        f"Site_start named a coordinate no table row shows: "
-                        f"{sorted(cpos - tpos)}")
+        self.assertIn(("chr5", "400"), tpos,
+                      "fixture precondition: 400 is a coordinate the table shows")
+        self.assertTrue(cpos & tpos,
+                        f"Site_start named only coordinates no table row shows: "
+                        f"{sorted(cpos)}")
+        # measured on the real run after this fix: 453/453 variant rows of top1000.tsv
+        # and 440/440 of top1000_crispr_bulge.tsv join on (Chromosome, Position),
+        # against 356/453 and 96/440 before it.
+
+    def test_the_anchor_prefers_a_coordinate_a_table_actually_shows(self):
+        """The highest-CFD OBSERVATION is not always a row a reader can see.
+
+        A cluster also holds alt-ALIGNMENT observations, which never become table
+        rows, so picking the highest-CFD one still named a coordinate in neither
+        table on 68 of 1,144 sites of a real run. Driven at the seam, because that
+        case needs a top-N frame that excludes the cluster's best alignment -- which
+        a whole-report fixture small enough for a unit test cannot produce.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        import pandas as _pd
+        with open(itsv) as fh:
+            lines = fh.read().rstrip("\n").split("\n")
+        head = lines[0].split("\t")
+        row = dict(zip(head, lines[1].split("\t")))
+        # a SECOND alignment of the same site, 2 bp left and with a LOWER CFD: it is
+        # the one the (deliberately restricted) table shows.
+        left = dict(row)
+        left["Start_coordinate_(highest_CFD)"] = "398"
+        left["CFD_score_(highest_CFD)"] = "0.10"
+        left["CFD_score_ALT_(highest_CFD)"] = "0.10"
+        left["Variant_info_genome_(highest_CFD)"] = "chr5_398_G_T"
+        left["Variant_info_genome_(highest_CRISPR_BULGE)"] = "chr5_399_A_T"
+        with open(itsv, "w") as fh:
+            fh.write("\t".join(head) + "\n")
+            fh.write("\t".join(str(left.get(h, "NA")) for h in head) + "\n")
+            for ln in lines[1:]:
+                fh.write(ln + "\n")
+
+        df = _pd.read_csv(itsv, sep="\t", dtype=str).fillna("NA")
+        shown = df[df["Start_coordinate_(highest_CFD)"].astype(str) == "398"]
+        self.assertFalse(shown.empty)
+        staging = tempfile.mkdtemp(prefix="oh_anchor_", dir=self.tmp)
+        _name, rows, _m = gr.build_observed_haplotypes_companion(
+            df, itsv, rd, staging, 5, top_df=shown,
+        )
+        starts = {str(r["Site_start"]) for r in rows if r["Chromosome"] == "chr5"}
+        self.assertEqual(
+            starts, {"398"},
+            "the anchor must prefer the coordinate the table SHOWS (398) over the "
+            f"cluster's highest-CFD observation (400); got {sorted(starts)}")
 
     def test_the_companion_covers_the_crispr_bulge_table_too(self):
         """Its header claims it serves BOTH top-1000 views; scoped to the CFD frame

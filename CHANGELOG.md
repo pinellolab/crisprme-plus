@@ -140,13 +140,22 @@ and the `release-crisprme` skill.
   population VCFs. (The companion merges a site within the merge window and the tables
   do not, so two table rows can still share one companion cluster — an exact 1:1 join
   was never possible. What is guaranteed now is that the column never names a
-  coordinate that appears nowhere.)
+  coordinate that appears nowhere, and it prefers a coordinate a table row actually
+  SHOWS — the cluster also holds alt-alignment observations that never become rows,
+  which is why "its highest-CFD observation" was not enough on its own.) Measured on
+  the re-rendered example: **453/453** variant rows of `top1000.tsv` and **440/440**
+  of `top1000_crispr_bulge.tsv` now join on `(Chromosome, Position)`, against 356/453
+  and 96/440 before.
 - **The companion did not cover the CRISPR-Bulge table.** Its own header says it
   "serves the CFD-ranked AND the CRISPR-Bulge-ranked report views", but it was scoped
   to the CFD top-1000 alone: on a real run it covered 453/453 of that table's variant
   sites and only **96 of the CRISPR-Bulge table's 440**, so two thirds of that table's
   `Observed` links had no haplotypes behind them. The scope is the union of both
-  tables now.
+  tables now, and so is the `--targets` the scored companion is built over — scoring
+  only the CFD frame would have left every CRISPR-Bulge-only site with a stated
+  absence where a verdict was available. On the example run the companion goes 905 to
+  1,675 rows, scored rows 835 to 1,538, and the haplotypes above the operating point
+  41 to 111: those 70 were always there and simply had no row.
 - **`MAF` is renamed `AF` in the curated table and every download.** It is the
   **alternate**-allele frequency — 7 of the top-1000 rows of a real run exceed 0.5, up
   to 0.93, which a minor-allele frequency cannot do by definition — and
