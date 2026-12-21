@@ -4758,7 +4758,9 @@ def _oh_modal_html(mid, haps, download_name, omitted_note="", greedy=False,
         tds = []
         for c in _OH_MODAL_COLS:
             val = _esc(str(hap.get(c, "NA")))
-            if c == "Aligned_protospacer+PAM":
+            if c.startswith("Aligned_protospacer+PAM"):
+                # BOTH alignments monospaced: comparing them base by base is the
+                # point of showing two, and proportional type defeats it.
                 val = f"<code>{val}</code>"
             tds.append(f"<td>{val}</td>")
         trs.append("<tr>" + "".join(tds) + "</tr>")
