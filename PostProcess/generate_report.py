@@ -1961,6 +1961,19 @@ REFERENCE_ONLY_DATASETS = "none (no variant dataset searched)"
 INDEXES_SEARCHED_FILE = ".indexes_searched.txt"
 
 
+def _without_index_dir(value):
+    """Drop the ``(in /abs/path)`` the search records beside an index name.
+
+    The record is written with the library's absolute path, which is the author's
+    machine in a shipped report ("/srv/local/lp698/..."): a reader learns nothing from
+    it, and a report meant to travel should not carry one. The index NAME, which is
+    what identifies the build, is kept. Only a parenthetical that opens with "in " and
+    holds a path separator is removed, so a parenthetical that says something else
+    survives untouched.
+    """
+    return re.sub(r"\s*\(in [^)]*[/\\][^)]*\)", "", str(value))
+
+
 def build_summary_meta(result_dir, tsv_path, df, cols, params_override=None,
                        safe_root=None):
     """Collect summary metadata used by the header card and matrix.
@@ -2146,9 +2159,11 @@ def build_summary_meta(result_dir, tsv_path, df, cols, params_override=None,
         if result_dir else {}
     indexes = []
     if taken.get("Reference_index"):
-        indexes.append(("Reference index searched", taken["Reference_index"]))
+        indexes.append(("Reference index searched",
+                        _without_index_dir(taken["Reference_index"])))
     for key in sorted(k for k in taken if k.startswith("Variant_index:")):
-        indexes.append((f"Variant index searched ({key.split(':', 1)[1]})", taken[key]))
+        indexes.append((f"Variant index searched ({key.split(':', 1)[1]})",
+                        _without_index_dir(taken[key])))
     if "auto" in (params.get("Prune_pam"), taken.get("Prune_pam")):
         indexes.append(("PAM pruning", "--prune-pam, which the search took by itself: an "
                                        "index it searched serves this PAM only pruned to it"))
@@ -2343,6 +2358,35 @@ def build_mmb_matrix(df, cols, meta):
     }
 
 
+def _limits_block(mm, bulges, max_edits):
+    """What this analysis did NOT look for -- stated on the report, not only in METHODS.
+
+    The FDA guidance asks what was searched; a reader also has to be able to see the
+    edge of it. Every bound is taken from THIS run's own parameters, never hardcoded:
+    a block that named another run's budget would be worse than none.
+    """
+    return (
+        '<div style="margin-top:12px;padding-top:10px;border-top:1px solid #cbd5e0;'
+        'font-size:0.9em;color:#475569">'
+        '<div style="font-weight:600;color:#334155;margin-bottom:4px">'
+        'Limitations of this analysis</div>'
+        '<ul style="margin:0 0 0 1.1em;padding:0">'
+        f'<li>The enumeration is <b>bounded by the search criteria above</b> '
+        f'({_esc(mm)} mismatches, bulges {_esc(bulges)}, at most {_esc(max_edits)} total '
+        'edits). Sites needing more were not enumerated; their absence here is not '
+        'evidence of absence.</li>'
+        '<li>Only the variant classes the dataset carries are considered: SNVs and indels. '
+        '<b>Structural variants, copy-number variants, large rearrangements and somatic '
+        'variation are out of scope.</b></li>'
+        '<li>Variant evidence comes from the panel named above. A variant absent from that '
+        'panel is invisible here, and <b>its allele frequencies are not the intended '
+        'patient population&rsquo;s</b> unless that population is represented in it.</li>'
+        '<li>This is a computational nomination over a reference assembly and a population '
+        'panel &mdash; <b>not a patient-specific analysis</b> of any individual to be dosed.</li>'
+        '</ul></div>'
+    )
+
+
 def render_inputs_criteria(meta, variant_created_name=None, dataset_counts=None,
                            variant_count=None, no_registry=False, n_variant=None,
                            gate_row=None, guard_row=None):
@@ -2375,7 +2419,8 @@ def render_inputs_criteria(meta, variant_created_name=None, dataset_counts=None,
             '<div class="inputs-card" style="margin-top:1em;padding:14px 18px;'
             'background:#f7fafc;border:1px solid #cbd5e0;border-radius:10px">'
             '<div class="matrix-title">Analysis inputs &amp; criteria</div>'
-            f'<table class="summary-table"><tbody>{body}</tbody></table>{caption}</div>'
+            f'<table class="summary-table"><tbody>{body}</tbody></table>{caption}'
+            f'{_limits_block(mm, bulges, max_edits)}</div>'
         )
 
     # bare <code>name</code>; _linkify_bundled_filenames makes every inline mention
@@ -2455,9 +2500,13 @@ def render_inputs_criteria(meta, variant_created_name=None, dataset_counts=None,
     elif meta.get("search_mode") == "per-sample":
         sm_note = (
             "<strong>Per-sample</strong> &mdash; per-sample genotypes "
-            "resolved into observed haplotypes. Every per-sample haplotype is reported with "
-            "CONFIRMED cis phasing, named carrier samples and exact joint allele frequency (the "
-            "per-sample resolution genotyped panels are built for)."
+            "resolved into observed haplotypes, with named carrier samples and exact joint "
+            "allele frequency (the per-sample resolution genotyped panels are built for). "
+            "Each haplotype carries its own cis phase in the <code>Phase</code> column of "
+            "<code>observed_haplotypes.tsv</code>: <code>CONFIRMED</code> (seen in cis on one "
+            "real phased haplotype), <code>PUTATIVE</code> (not resolvable), "
+            "<code>not-recorded</code>, or <code>not-computed-on-this-path</code> &mdash; the "
+            "last two being facts about the RUN, not about the haplotype."
         )
     else:
         sm_note = (
@@ -2585,7 +2634,9 @@ def _hyperdense_windows_note(n_hyperdense, n_four_allele, per_sample=False):
             "position, where all four bases are observed alleles: the variant genome writes it "
             "<code>Q</code>, which matches any base (an <code>N</code> is an assembly gap and "
             "matches nothing).")
-    return " ".join(said) + " Each is flagged in <code>High_complexity_region</code>."
+    return " ".join(said) + (" Each is flagged in the <code>High_complexity_region</code> "
+                             "column of the bundled TSVs; the column is blank in the "
+                             "top-1000 tables, which those rows do not reach.")
 
 
 def render_summary_and_matrix(meta, spec_score, matrix, spec_score_cb=None):
@@ -5220,10 +5271,13 @@ _SCORE_LEGEND = [
      "model warrants validation</b>. Its scale is model-relative (not directly comparable to "
      "CFD&rsquo;s), so its threshold tiers are its own. The model scores an alignment with at "
      "most one 1-bp bulge (its training data &mdash; ~4.6M measured off-targets &mdash; "
-     "contains none with &ge;2 bulges); off-targets whose alignment needs &ge;2 bulges are "
-     "OUT OF DOMAIN and reported as N/A (shown as <code>-</code> in these tables, "
-     "recorded as <code>-1</code> in the raw <code>integrated_results.tsv</code>; never scored "
-     "or ranked). Judge those by edit "
+     "contains none with &ge;2 bulges); an off-target whose CRISPR-Bulge alignment needs "
+     "&ge;2 bulges is OUT OF DOMAIN and reported as N/A (shown as <code>-</code> in these "
+     "tables, recorded as <code>-1</code> in the raw <code>integrated_results.tsv</code>; "
+     "never scored or ranked). <b>The <code>Bulges</code> column beside it is the CFD "
+     "alignment&rsquo;s</b>, which can differ: a row may show 2 bulges there and still carry "
+     "a CRISPR-Bulge score, because that score belongs to an alignment of the same site "
+     "with one bulge or none. Judge out-of-domain rows by edit "
      "distance (mismatches+bulges) and manual review &mdash; CFD there is an uncalibrated "
      "extrapolation, not a validated score. Clean bulged sites (0 mismatches) are always "
      "hard-included in the validation panel so they are never dropped for lack of a score."),
@@ -5566,7 +5620,8 @@ def render_perfect_match_banner(vp):
             "<strong>every one is a candidate cut site</strong> (a perfect-match "
             "off-target cuts as efficiently as the on-target). All are placed at "
             "the top of the validation panel (Section&nbsp;4) and flagged "
-            "<code>Perfect_match&nbsp;=&nbsp;Yes</code> in the tables. "
+            "<code>Perfect_match&nbsp;=&nbsp;Yes</code> in <code>panel_top100.tsv</code> (the "
+            "top-1000 tables below exclude perfect matches, so the column is blank there). "
             f"Sites: {site_list}.</p></div>"
         )
     # each guide has exactly one perfect match (one guide, or one-per-guide)

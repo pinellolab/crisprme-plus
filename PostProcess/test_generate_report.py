@@ -1241,11 +1241,18 @@ class TestGenerateReport(unittest.TestCase):
             html = gr.render_inputs_criteria(meta)
             return re.search(r'Search mode</td><td>(.*?)</td>', html, re.S).group(1)
 
+        # NOT "Every ... CONFIRMED": a real run emits four phase states, and one of
+        # ours gave not-recorded on 93 of 905 haplotypes. The card points at the per-
+        # haplotype Phase column instead of asserting one value for all of them.
         with_tiers = (
             "<strong>Per-sample</strong> &mdash; per-sample genotypes resolved into observed "
-            "haplotypes. Every per-sample haplotype is reported with CONFIRMED cis phasing, named "
-            "carrier samples and exact joint allele frequency (the per-sample resolution "
-            "genotyped panels are built for).")
+            "haplotypes, with named carrier samples and exact joint allele frequency (the "
+            "per-sample resolution genotyped panels are built for). Each haplotype carries its "
+            "own cis phase in the <code>Phase</code> column of "
+            "<code>observed_haplotypes.tsv</code>: <code>CONFIRMED</code> (seen in cis on one "
+            "real phased haplotype), <code>PUTATIVE</code> (not resolvable), "
+            "<code>not-recorded</code>, or <code>not-computed-on-this-path</code> &mdash; the "
+            "last two being facts about the RUN, not about the haplotype.")
         for meta in (base, {**base, "untiered": []}):
             self.assertEqual(row(meta), with_tiers)
         self.assertEqual(
@@ -1538,9 +1545,13 @@ class TestGenerateReport(unittest.TestCase):
             with zipfile.ZipFile(out) as zf:
                 return zf.read("report.html").decode("utf-8")
 
-        confirmed = "Every per-sample haplotype is reported with CONFIRMED cis phasing"
         html = report("tiered")
-        self.assertIn(confirmed, html)
+        # the card must NOT claim one phase for every haplotype -- it names the column
+        # and all four states it can take
+        self.assertNotIn("Every per-sample haplotype", html)
+        for state in ("CONFIRMED", "PUTATIVE", "not-recorded",
+                      "not-computed-on-this-path"):
+            self.assertIn(state, html, state)
         self.assertNotIn("dict-less tiers", html)
         with open(os.path.join(rd, ".untiered_datasets"), "w") as h:
             h.write("hg38_1000G_HGDP\n")
@@ -1555,7 +1566,8 @@ class TestGenerateReport(unittest.TestCase):
                      "On " + named + ", a dense window flagged in",
                      "For " + named + ", no joint allele frequency is computed"):
             self.assertIn(said, html)
-        self.assertNotIn(confirmed, html)
+        # the untiered run must not get the fully-tiered per-sample sentence
+        self.assertNotIn("Each haplotype carries its own cis phase", html)
         # a population-level search records them too: its report qualifies the AF texts the
         # same way, and says what --per-sample gives there
         with open(os.path.join(rd, ".search_mode"), "w") as h:
