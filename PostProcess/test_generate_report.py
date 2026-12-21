@@ -4202,6 +4202,64 @@ class TestGenerateReport(unittest.TestCase):
         # the CRISPR-Bulge-ranked table is present (both scorers shown)
         self.assertIn("top1000_crispr_bulge.tsv", html)
 
+    def test_the_manifest_names_the_axis_of_each_curated_download(self):
+        """The two top-1000 TSVs share a header but not an axis.
+
+        A reader joining them offline on (Chromosome, Position) gets two mismatch
+        counts and two variant sets for one site, and until this the only explanation
+        lived in the HTML caption -- which nobody reading the TSVs has open. A `#`
+        provenance block cannot carry it: extract_flanks.read_rows keys its outputs on
+        the RAW row index of this file and does not skip comments, so a comment line
+        would shift every join. The manifest is the one place in the bundle that can
+        say it without touching a byte a consumer parses.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        out_zip = os.path.join(rd, "oh_manifest_report.zip")
+        gr.build_report(result_dir=rd, integrated_tsv=itsv, out_zip=out_zip,
+                        samplesid_dir=self.sid_dir)
+        with zipfile.ZipFile(out_zip) as zf:
+            man = json.loads(zf.read("data/run_manifest.json").decode("utf-8"))
+            names = zf.namelist()
+        self.assertIn("downloads", man,
+                      "run_manifest.json must say which alignment each curated "
+                      "download is on")
+        dl = man["downloads"]
+        for fname, axis in (("top1000.tsv", "highest_CFD"),
+                            ("top1000_crispr_bulge.tsv", "highest_CRISPR_BULGE")):
+            self.assertIn(fname, dl)
+            self.assertEqual(dl[fname]["alignment"], axis)
+            self.assertTrue(dl[fname]["note"].strip())
+            # the file it describes is actually in the bundle
+            self.assertIn("data/" + fname, names)
+        self.assertNotEqual(dl["top1000.tsv"]["ranked_by"],
+                            dl["top1000_crispr_bulge.tsv"]["ranked_by"])
+        # the CRISPR-Bulge note must warn about the CFD column it does NOT own, which
+        # is the one cell of that row that comes from the other alignment
+        self.assertIn("CFD", dl["top1000_crispr_bulge.tsv"]["note"])
+        self.assertIn("CFD_ref", dl["top1000_crispr_bulge.tsv"]["note"])
+
+    def test_the_exclusion_note_sits_under_the_table_it_speaks_for(self):
+        """"Not in this table" needs a referent on the PAGE, not just in the string.
+
+        The note is computed on the CFD axis and names top1000.tsv, but it was
+        interpolated at the top of Section 6, above BOTH the "Ranked by CFD score" and
+        "Ranked by CRISPR-Bulge" subsections -- so "this table" pointed at two tables,
+        one of which excludes on a different axis entirely.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        _names, html = self._oh_build(rd, itsv)
+        i_head = html.index("6. Top 1000 putative off-targets")
+        i_cfd = html.index("Ranked by CFD score", i_head)
+        i_cb = html.index("Ranked by", i_cfd + 1)
+        note = html.find("Not in this table", i_head)
+        if note == -1:          # the fixture may exclude nothing at all
+            self.skipTest("this fixture has no excluded rows, so no note is rendered")
+        self.assertGreater(note, i_cfd,
+                           "the exclusion note must follow the CFD heading, not "
+                           "precede both tables")
+        self.assertLess(note, i_cb,
+                        "the exclusion note must stay inside the CFD subsection")
+
     def test_build_report_threads_the_cb_axis_into_its_table_and_tsv(self):
         """THE SEAM, not the helpers.
 

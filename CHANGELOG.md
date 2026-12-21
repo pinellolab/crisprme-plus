@@ -184,10 +184,14 @@ and the `release-crisprme` skill.
   windows are "flagged in the tables", where those columns are blank in all
   2,000 displayed rows because the tables exclude them. Each now says what the
   code does and names the file that has the data.
-- The index rows printed the library's **absolute path** — in the shipped
-  example report, a maintainer's `/srv/local/...`. The index name already
-  identifies the build; the path tells a reader nothing and should not travel.
-  Stripped at render time, so no run record changes.
+- The index rows of the rendered page printed the library's **absolute path** — in
+  the shipped example report, a maintainer's `/srv/local/...`. The index name
+  already identifies the build and the path tells a reader nothing, so it is
+  stripped at render time. The bundled `data/indexes_searched.txt` is deliberately
+  left byte-identical to the run's own record, which still holds the path: the web
+  interface compares that record byte for byte to reuse a job, and a bundle that
+  disagreed with the run would be a worse artifact than one carrying a directory
+  name.
 - **`scripts/haplotype_scores.py` lost the WHOLE file to one over-long variant
   list.** `csv.reader` raises past Python's 131,072-character default rather than
   returning a short row, so a single long field cost every row. On the HPRC

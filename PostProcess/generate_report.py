@@ -1322,8 +1322,14 @@ def _gene_region_class(gencode_value, gene_dist=None):
 def _curated_cell(kind, row, cols, gate_prefix="_gate_cfd"):
     """Compute the display value for one curated column of one row.
 
-    Values are resolved BY NAME (via ``cols``) from the highest_CFD projection;
-    anything missing / blank degrades to ``CURATED_MISSING`` ("-"). ``rank`` and
+    Values are resolved BY NAME, via ``cols``, from WHICHEVER projection ``cols``
+    points at: the highest_CFD one by default, and the highest_CRISPR_BULGE one on the
+    CRISPR-Bulge table, whose caller passes ``cb_axis_cols(...)`` together with
+    ``gate_prefix="_gate_cb"`` so the carrier-gate verdict comes from the same
+    alignment block as the columns. ``cfd`` is NOT repointed by ``cb_axis_cols`` --
+    the integrator writes no CFD on that projection -- so on that path the CFD cell is
+    the site's CFD alignment's score beside this row's CRISPR-Bulge alignment.
+    Anything missing / blank degrades to ``CURATED_MISSING`` ("-"). ``rank`` and
     ``crispr_bulge`` are handled by the caller (rank is positional; CRISPR-Bulge is dropped
     entirely when not computed). Returns a plain string, Excel-ready.
     """
@@ -6055,7 +6061,8 @@ def render_html(
             f'<h3 style="margin:1.4em 0 0.3em 0">Ranked by {scorer_label()} score</h3>\n'
             f'<p style="margin:0 0 0.5em"><a class="download" '
             f'href="{_dl_href("top1000_crispr_bulge.tsv")}" download>&#11015; Download this '
-            f'table &mdash; top-1000 by {scorer_label()} (curated TSV)</a></p>\n'
+            f'table &mdash; top-1000 by {scorer_label()}, on its own alignment '
+            f'(curated TSV)</a></p>\n'
             # say whose alignment this is. The same site is ranked in both tables and
             # the two aligners can place one haplotype a base or two apart, so a reader
             # comparing the tables row by row needs to know which alignment each shows.
@@ -6073,7 +6080,13 @@ def render_html(
             f'no CFD on the {scorer_label()} projection. The <b>Observed</b> verdict is '
             f'this axis&rsquo;s carrier-gate result, so it describes the variants shown '
             f'here (its wording names CFD, which is the gate&rsquo;s own phrasing on '
-            f'both axes).</p>\n'
+            f'both axes). Because <b>Variant</b>, <b>REF/ALT_origin</b>, <b>MAF</b> and '
+            f'<b>Observed</b> are this axis&rsquo;s while <b>CFD</b> is the other '
+            f'one&rsquo;s, a site the two aligners resolve differently can read '
+            f'<code>REF/ALT_origin = REF</code> with a dash for Variant and still carry '
+            f'a CFD a variant allele produced &mdash; visible as a <b>CFD</b> above '
+            f'<b>CFD_ref</b>. The row above in the CFD table is that site&rsquo;s '
+            f'variant view.</p>\n'
             + table_crispr_bulge_html
         )
 
@@ -6143,10 +6156,10 @@ run analyses against a <strong>custom personal genome assembly</strong>. Launch 
 locally with <code>crisprme.py web-interface</code>.</p>
 
 <h2>6. Top 1000 putative off-targets</h2>
-{table_exclusion_note}
 {observed_haplotypes_table_note}
 <h3 style="margin:0.6em 0 0.3em 0">Ranked by CFD score</h3>
-<p style="margin:0 0 0.5em"><a class="download" href="{_dl_href(top1000_name)}" download>&#11015; Download this table &mdash; top-1000 by CFD (curated TSV)</a></p>
+<p style="margin:0 0 0.5em"><a class="download" href="{_dl_href(top1000_name)}" download>&#11015; Download this table &mdash; top-1000 by CFD, on its own alignment (curated TSV)</a></p>
+{table_exclusion_note}
 {table_html}
 {crispr_bulge_block}
 {unobserved_html}
@@ -6774,8 +6787,14 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                         rec["bulge_type"] = obs["bulge_type"]
                     if _cb_better or str(rec["aligned"]).lower() in _OH_NA:
                         rec["aligned"] = obs["aligned"]
-                        rec.setdefault("aln_spacer", obs.get("aln_spacer", "NA"))
-                        rec.setdefault("row_start", obs.get("start", ""))
+                        # ASSIGNED, not setdefault: these travel WITH ``aligned``.
+                        # A setdefault kept the first observation's spacer and
+                        # coordinate beside an alignment the same branch had just
+                        # replaced. Neither is read today -- the phase join moved to
+                        # per-observation keys -- so this changes no output; it keeps
+                        # the record internally consistent for whoever reads them next.
+                        rec["aln_spacer"] = obs.get("aln_spacer", "NA")
+                        rec["row_start"] = obs.get("start", "")
 
             # EVERY observed haplotype, including a site that has exactly one. The
             # file used to skip those ("need >=2 ... to be interesting"), which made
@@ -7622,7 +7641,9 @@ def build_report(
     # The CRISPR-Bulge table excludes on ITS OWN axis, so a row whose CFD alignment
     # needs 3 edits and whose CB alignment needs 1 is absent from that table and from
     # these counts alike: a note claiming to speak for both would be wrong about it.
-    # The CRISPR-Bulge table states its own rule in its caption.
+    # The CRISPR-Bulge table states its own rule in its caption. The note is rendered
+    # UNDER the "Ranked by CFD score" heading, not above both, so "this table" has a
+    # referent on the page as well as in this string.
     _shown_tables = f"this table or its download (<code>{_esc(top1000_name)}</code>)"
     plots_exclusion_note = top_exclusion_note(
         ranked, cols, "these plots", panel_top100_name, mmb_le_1_name=tier_links.get("mmb_1")
@@ -7864,6 +7885,38 @@ def build_report(
                     "PATH; null when it could not be determined. See Params.txt for "
                     "the exact run parameters."
                 ),
+            }
+            # WHICH ALIGNMENT EACH CURATED DOWNLOAD IS. The two top-1000 TSVs share a
+            # header but not an axis, and a reader joining them offline on
+            # (Chromosome, Position) gets two mismatch counts and two variant sets for
+            # one site with nothing in either file to say why. A `#` line cannot carry
+            # it: extract-flanks reads these tables by raw row index (that index IS its
+            # join key) and does not skip comments, so a comment block would misjoin
+            # every row. The manifest is the one place in the bundle that can say it
+            # without touching a byte a consumer parses.
+            _manifest["downloads"] = {
+                "top1000.tsv": {
+                    "ranked_by": "CFD",
+                    "alignment": "highest_CFD",
+                    "note": "Alignment, Mismatches, Bulges, REF/ALT_origin, Variant, "
+                            "MAF and Observed are the highest-CFD alignment's. The "
+                            "CRISPR-Bulge column is the site's CRISPR-Bulge alignment's "
+                            "score: the integrator writes no CRISPR-Bulge score on the "
+                            "CFD projection.",
+                },
+                "top1000_crispr_bulge.tsv": {
+                    "ranked_by": "CRISPR-Bulge",
+                    "alignment": "highest_CRISPR_BULGE",
+                    "note": "Alignment, Mismatches, Bulges, REF/ALT_origin, Variant, "
+                            "MAF and Observed are the highest-CRISPR-Bulge alignment's. "
+                            "The CFD column is the site's CFD alignment's score -- there "
+                            "is no CFD on this projection -- so on a site the two "
+                            "aligners resolve differently a row can read "
+                            "REF/ALT_origin=REF with a CFD that a variant allele "
+                            "produced. Compare CFD against CFD_ref to see it. Position "
+                            "and Strand are the site's identity in both files, so the "
+                            "two join on them.",
+                },
             }
             _man_path = os.path.join(staging, "run_manifest.json")
             with open(_man_path, "w") as _mf:
