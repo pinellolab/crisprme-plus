@@ -4477,6 +4477,45 @@ def select_top(df, cols, n=1000):
     return work.head(n)
 
 
+def cb_axis_cols(df, cols):
+    """``cols`` with every per-axis key repointed at the CRISPR-Bulge projection.
+
+    The CRISPR-Bulge table is RANKED by the CRISPR-Bulge score, but was rendered with
+    the CFD projection's columns: its coordinate, alignment, mismatches and bulges were
+    the CFD aligner's, beside a score the CB aligner produced. The two place the same
+    haplotype at a different start on about 6% of rows, so a reader ordering primers
+    from that table was reading an alignment that is not the one the row was ranked on.
+
+    Only keys whose CB-projection column is actually present are moved; annotations and
+    anything else shared stay as they are. ``cfd`` is deliberately NOT moved: the
+    integrator writes no CFD score on the CRISPR-Bulge projection, so that column stays
+    the CFD alignment's and the table says so.
+
+    ``start`` and ``strand`` are NOT moved either, and that is deliberate: they are the
+    SITE's identity. The per-site modal is built once and shared by both tables (keyed
+    on the CFD coordinate, as is the companion's ``Site_start``), so a CB-axis position
+    here would show one coordinate in the row and another in the modal it opens --
+    the very defect the modal heading was just fixed for. The caption says that the
+    alignment may begin a base or two from the position shown.
+    """
+    out = dict(cols)
+    present = set(df.columns)
+    for key, cb_name in (
+        ("aln_spacer", "Aligned_spacer+PAM"),
+        ("aln_ref", "Aligned_protospacer+PAM_REF"),
+        ("aln_alt", "Aligned_protospacer+PAM_ALT"),
+        ("pam", "PAM"), ("mm", "Mismatches"), ("bulges", "Bulges"),
+        ("mmb", "Mismatches+bulges"), ("origin", "REF/ALT_origin"),
+        ("pam_creation", "PAM_creation"), ("var_genome", "Variant_info_genome"),
+        ("maf", "Variant_MAF"), ("rsid", "Variant_rsID"),
+        ("samples", "Variant_samples"),
+    ):
+        full = f"{cb_name}_{_CRISPR_BULGE_PROJ}"
+        if full in present:
+            out[key] = full
+    return out
+
+
 def select_top_crispr_bulge(df, cols, n=1000):
     """Top-N off-targets by CRISPR-Bulge desc (mm+b > 1), when CRISPR-Bulge is computed.
 
@@ -5986,6 +6025,17 @@ def render_html(
             f'<p style="margin:0 0 0.5em"><a class="download" '
             f'href="{_dl_href("top1000_crispr_bulge.tsv")}" download>&#11015; Download this '
             f'table &mdash; top-1000 by {scorer_label()} (curated TSV)</a></p>\n'
+            # say whose alignment this is. The same site is ranked in both tables and
+            # the two aligners can place one haplotype a base or two apart, so a reader
+            # comparing the tables row by row needs to know which alignment each shows.
+            f'<p style="margin:0 0 0.6em;font-size:0.88em;color:#4a5568">This table '
+            f'<b>re-ranks the same off-targets</b> as the one above &mdash; it is a '
+            f'different ordering, not more sites. Its alignment, mismatches and bulges '
+            f'are <b>this row&rsquo;s {scorer_label()} alignment</b> (the one the score '
+            f'belongs to), which may begin a base or two from the Position shown, that '
+            f'being the site&rsquo;s coordinate throughout this report. <b>CFD</b> stays '
+            f'the CFD alignment&rsquo;s score for the same site: the integrator writes '
+            f'no CFD on the {scorer_label()} projection.</p>\n'
             + table_crispr_bulge_html
         )
 
@@ -7175,9 +7225,11 @@ def build_report(
     if has_crispr_bulge:
         try:
             top_crispr_bulge_df = select_top_crispr_bulge(ranked_cb, cols, n=top_n)
+            # every column of this table is now its OWN alignment's, not the CFD one's
+            cols_cb = cb_axis_cols(top_crispr_bulge_df, cols)
             if len(top_crispr_bulge_df):
                 table_crispr_bulge_html = build_table_html(
-                    top_crispr_bulge_df, cols, has_crispr_bulge, datasets=meta.get("datasets", ""),
+                    top_crispr_bulge_df, cols_cb, has_crispr_bulge, datasets=meta.get("datasets", ""),
                     site_map=observed_haplotypes_site_map, oh_modals=oh_modals,
                     oh_download_name=observed_haplotypes_bundle_name,
                     oh_omitted_note=observed_haplotypes_omitted_note,
@@ -7650,7 +7702,8 @@ def build_report(
         if top_crispr_bulge_df is not None and len(top_crispr_bulge_df):
             try:
                 write_top1000_tsv(
-                    top_crispr_bulge_df, cols, has_crispr_bulge,
+                    top_crispr_bulge_df, cb_axis_cols(top_crispr_bulge_df, cols),
+                    has_crispr_bulge,
                     os.path.join(staging, "top1000_crispr_bulge.tsv"),
                 )
             except Exception as exc:  # noqa: BLE001 - never abort on the bundled TSV
