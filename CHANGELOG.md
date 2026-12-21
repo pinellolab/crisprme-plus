@@ -164,6 +164,23 @@ and the `release-crisprme` skill.
   download will raise rather than silently read the wrong thing. The `--no-maf` flag
   keeps its name. The legend and footnotes say "alternate" and state that the value
   can exceed 0.5.
+- **The report never said its headline score is the WORST CASE of two alignments.**
+  Every candidate is scored twice — against the reference sequence and against the
+  variant sequence — and the `CFD` / `CRISPR-Bulge` column carries the **higher of the
+  two**, not the score of the alignment printed beside it. The behaviour is correct,
+  deliberate and conservative (a site is reported at its most dangerous reading, so a
+  variant that worsens a site cannot be hidden by a low-scoring reference alignment,
+  nor the converse), identical for both scorers, and long-standing — but it was
+  documented nowhere, so re-scoring the displayed alignment does not reproduce the
+  displayed number on the rows where the reference alignment wins. Found by an
+  independent verification that re-scored the bundle with the CRISPR-Bulge model and
+  a from-scratch CFD implementation: 299 of 300 rows reproduced exactly, and chasing
+  the one that did not led here. The rule is now stated in the report's score legend,
+  METHODS §8 and the README, each with the measured scale: on a real genome-wide run
+  it holds on **182,158 of 182,158 rows**, and the reference alignment is the higher
+  one on **340 (0.19%)**. Each alignment's own value was always kept and published —
+  `CFD_ref` / `CRISPR-Bulge_ref` in the curated downloads, the `_REF`/`_ALT` pairs in
+  `integrated_results.tsv`.
 - **The flag under-called a score the row itself shows.** An inconsistency sweep of
   the re-rendered bundle found **15 rows** displaying a CRISPR-Bulge at or above the
   sensitive operating point while `above_threshold` read `unknown` or

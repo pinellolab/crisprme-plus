@@ -6005,6 +6005,59 @@ class TheLimitationsBlockFitsTheRun(unittest.TestCase):
         self.assertIn("at most 9 total", html)
 
 
+class TheReportSaysItsScoreIsTheWorstCase(unittest.TestCase):
+    """The headline CFD / CRISPR-Bulge is max(ALT, REF), and every surface says so.
+
+    `resultIntegrator.py` writes both headline scores as the higher of the site's
+    reference and variant alignment scores. Verified on a real genome-wide run: the
+    rule holds on 182,158 of 182,158 rows, and the REFERENCE alignment is the higher
+    one on 340 (0.19%). Nothing told the reader, so re-scoring the alignment printed
+    beside the number does not reproduce it on those rows -- which reads as a wrong
+    number and cost a release-verification an hour chasing a bug that was not there.
+    """
+
+    def _read(self, *parts):
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(gr.__file__)))
+        with open(os.path.join(repo, *parts), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_the_integrator_really_takes_the_higher_of_the_two(self):
+        """Pins the BEHAVIOUR the three documents describe, so a change to it breaks
+        the docs' test rather than silently making them wrong."""
+        src = self._read("PostProcess", "resultIntegrator.py")
+        for alt, ref in (("target[20]", "target[21]"),      # CFD
+                         ("target[68]", "target[69]")):     # CRISPR-Bulge
+            self.assertIn(
+                "str(%s) if float(%s) > float(%s) else str(%s)" % (alt, alt, ref, ref),
+                src,
+                "the headline score is documented as max(ALT, REF); if the integrator "
+                "no longer takes the higher of the two, the legend, METHODS 8 and the "
+                "README are now wrong and must change with it")
+
+    def test_the_report_legend_says_it(self):
+        legend = dict(gr._SCORE_LEGEND)
+        key = next((k for k in legend if "Score shown" in k), None)
+        self.assertIsNotNone(key, "the score legend must carry the worst-case entry")
+        text = legend[key]
+        for needed in ("worst case", "REFERENCE", "VARIANT", "CFD_ref",
+                       "CRISPR-Bulge_ref"):
+            self.assertIn(needed, text)
+        self.assertIn("0.19%", text, "the measured scale belongs with the claim")
+
+    def test_methods_and_the_readme_say_it_too(self):
+        for doc, parts in (("METHODS.md", ("METHODS.md",)),
+                           ("README.md", ("README.md",))):
+            text = self._read(*parts)
+            with self.subTest(doc=doc):
+                self.assertIn("WORST CASE", text.upper(),
+                              "%s must state that the headline score is the worst "
+                              "case of the two alignments" % doc)
+                self.assertIn("0.19%", text,
+                              "%s must carry the measured scale, not the claim alone"
+                              % doc)
+                self.assertIn("182,158", text)
+
+
 class TheFlagNeverUnderCallsItsOwnScore(unittest.TestCase):
     """A row showing a CRISPR-Bulge at or above the operating point must read `yes`.
 
