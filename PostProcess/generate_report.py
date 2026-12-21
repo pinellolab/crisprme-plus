@@ -1319,7 +1319,7 @@ def _gene_region_class(gencode_value, gene_dist=None):
     return gene_region_class(gencode_value, gene_dist, missing=CURATED_MISSING)
 
 
-def _curated_cell(kind, row, cols):
+def _curated_cell(kind, row, cols, gate_prefix="_gate_cfd"):
     """Compute the display value for one curated column of one row.
 
     Values are resolved BY NAME (via ``cols``) from the highest_CFD projection;
@@ -1452,9 +1452,15 @@ def _curated_cell(kind, row, cols):
         # more variants, and a row of one every haplotype carrying which has an indel in
         # the target), but for a per-sample row, whose named carriers are its cis carriers
         # already
-        tier = row.get("_gate_cfd_tier")
+        # the gate has one verdict PER ALIGNMENT BLOCK (_GATE_BLOCKS). It must be read
+        # from the block whose variants this row shows: in the CRISPR-Bulge table those
+        # are the CB axis's, and on a real run the two axes name a DIFFERENT variant set
+        # on 16% of CB-scored rows -- so the CFD verdict there would describe variants
+        # the row does not show, and could read "no haplotype carries them together"
+        # about a set that is not on screen.
+        tier = row.get(f"{gate_prefix}_tier")
         if tier in ("A", "C1", "C2") and not (_PER_SAMPLE and n > 0):
-            return str(row.get("_gate_cfd_label"))
+            return str(row.get(f"{gate_prefix}_label"))
         if n > 0:
             if _PER_SAMPLE and not _greedy_union(row, cols):
                 # --per-sample: the roster is the EXACT cis carriers (phased) -- but for
@@ -1534,7 +1540,8 @@ def curated_headers(has_crispr_bulge):
             if kind not in ("crispr_bulge", "crispr_bulge_ref") or has_crispr_bulge]
 
 
-def build_curated_frame(sub_df, cols, has_crispr_bulge, start_rank=1):
+def build_curated_frame(sub_df, cols, has_crispr_bulge, start_rank=1,
+                        gate_prefix="_gate_cfd"):
     """Project a sub-frame onto the ONE curated column set (rows in input order).
 
     The result is a plain string DataFrame with the curated display headers as
@@ -1552,13 +1559,15 @@ def build_curated_frame(sub_df, cols, has_crispr_bulge, start_rank=1):
             if kind == "rank":
                 data[h].append(str(start_rank + offset))
             else:
-                data[h].append(_curated_cell(kind, row, cols))
+                data[h].append(_curated_cell(kind, row, cols, gate_prefix))
     return pd.DataFrame(data, columns=headers)
 
 
-def write_curated_tsv(sub_df, cols, has_crispr_bulge, path, start_rank=1):
+def write_curated_tsv(sub_df, cols, has_crispr_bulge, path, start_rank=1,
+                      gate_prefix="_gate_cfd"):
     """Write a sub-frame as a curated-column TSV (shared by every download)."""
-    build_curated_frame(sub_df, cols, has_crispr_bulge, start_rank=start_rank).to_csv(
+    build_curated_frame(sub_df, cols, has_crispr_bulge, start_rank=start_rank,
+                        gate_prefix=gate_prefix).to_csv(
         path, sep="\t", index=False
     )
 
@@ -4527,8 +4536,14 @@ def select_top_crispr_bulge(df, cols, n=1000):
     if "crispr_bulge" not in cols:
         return df.iloc[0:0]
     work = df.copy()
-    if "mmb" in cols:
-        work = work[_to_int_series(work[cols["mmb"]]) > 1]
+    # Exclude on the axis this table RENDERS, not the other one. The table shows the
+    # CRISPR-Bulge alignment's mm+b, so filtering on the CFD alignment's let rows whose
+    # CB alignment needs 0 or 1 edits through -- and they then displayed
+    # "Mismatches+bulges 0" and "Perfect_match Yes" inside a table whose own note says
+    # perfect matches and <=1-edit sites are excluded.
+    _mmb_key = "crispr_bulge_mmb" if "crispr_bulge_mmb" in cols else "mmb"
+    if _mmb_key in cols:
+        work = work[_to_int_series(work[cols[_mmb_key]]) > 1]
     work = work.assign(
         _cr=pd.to_numeric(work[cols["crispr_bulge"]], errors="coerce").fillna(-1.0)
     ).sort_values("_cr", ascending=False, kind="stable").drop(columns=["_cr"])
@@ -4942,7 +4957,7 @@ def _bundle_scoped_haplotype_scores(staging, result_dir, targets_path):
 
 def build_table_html(top_df, cols, has_crispr_bulge, datasets="", site_map=None,
                      oh_modals=None, oh_download_name=None, oh_omitted_note="",
-                     reference_only=False, untiered=None, several=False):
+                     reference_only=False, untiered=None, several=False, gate_prefix="_gate_cfd"):
     """Scrollable inline top-N table, sorted by CFD desc (opens offline).
 
     The ONLY interactivity is the per-site observed-haplotype modal: when ``site_map``
@@ -4964,7 +4979,8 @@ def build_table_html(top_df, cols, has_crispr_bulge, datasets="", site_map=None,
     tiers; ``several``, of a search of two or more datasets, each with its own panel).
     Extra columns don't break the scroll box / sticky header.
     """
-    curated = build_curated_frame(top_df, cols, has_crispr_bulge, start_rank=1)
+    curated = build_curated_frame(top_df, cols, has_crispr_bulge, start_rank=1,
+                                  gate_prefix=gate_prefix)
     headers = list(curated.columns)
     head_html = "".join(f"<th>{_esc(h)}</th>" for h in headers)
 
@@ -5039,9 +5055,10 @@ def build_table_html(top_df, cols, has_crispr_bulge, datasets="", site_map=None,
     return table + footnote
 
 
-def write_top1000_tsv(top_df, cols, has_crispr_bulge, path):
+def write_top1000_tsv(top_df, cols, has_crispr_bulge, path, gate_prefix="_gate_cfd"):
     """Write the top-N rows as a CURATED-column TSV (shared curated schema)."""
-    write_curated_tsv(top_df, cols, has_crispr_bulge, path, start_rank=1)
+    write_curated_tsv(top_df, cols, has_crispr_bulge, path, start_rank=1,
+                      gate_prefix=gate_prefix)
 
 
 # --------------------------------------------------------------------------- #
@@ -5331,10 +5348,13 @@ _SCORE_LEGEND = [
      "contains none with &ge;2 bulges); an off-target whose CRISPR-Bulge alignment needs "
      "&ge;2 bulges is OUT OF DOMAIN and reported as N/A (shown as <code>-</code> in these "
      "tables, recorded as <code>-1</code> in the raw <code>integrated_results.tsv</code>; "
-     "never scored or ranked). <b>The <code>Bulges</code> column beside it is the CFD "
-     "alignment&rsquo;s</b>, which can differ: a row may show 2 bulges there and still carry "
-     "a CRISPR-Bulge score, because that score belongs to an alignment of the same site "
-     "with one bulge or none. Judge out-of-domain rows by edit "
+     "never scored or ranked). <b>In the table ranked by CFD</b> the <code>Bulges</code> "
+     "column beside it is the CFD alignment&rsquo;s, which can differ: a row may show 2 "
+     "bulges there and still carry a CRISPR-Bulge score, because that score belongs to an "
+     "alignment of the same site with one bulge or none. In the table ranked by "
+     "CRISPR-Bulge every column is that row&rsquo;s own CRISPR-Bulge alignment, so its "
+     "<code>Bulges</code> is the scored one and is never above 1. Judge out-of-domain rows "
+     "by edit "
      "distance (mismatches+bulges) and manual review &mdash; CFD there is an uncalibrated "
      "extrapolation, not a validated score. Clean bulged sites (0 mismatches) are always "
      "hard-included in the validation panel so they are never dropped for lack of a score."),
@@ -6029,13 +6049,18 @@ def render_html(
             # the two aligners can place one haplotype a base or two apart, so a reader
             # comparing the tables row by row needs to know which alignment each shows.
             f'<p style="margin:0 0 0.6em;font-size:0.88em;color:#4a5568">This table '
-            f'<b>re-ranks the same off-targets</b> as the one above &mdash; it is a '
-            f'different ordering, not more sites. Its alignment, mismatches and bulges '
+            f'<b>re-ranks the same search</b> as the one above &mdash; a different '
+            f'ordering of the same off-targets, not a second search. (The two row SETS '
+            f'are not identical: each is a top-1000 by its own score, and the carrier '
+            f'gate demotes on each axis separately.) Its alignment, mismatches and bulges '
             f'are <b>this row&rsquo;s {scorer_label()} alignment</b> (the one the score '
             f'belongs to), which may begin a base or two from the Position shown, that '
             f'being the site&rsquo;s coordinate throughout this report. <b>CFD</b> stays '
             f'the CFD alignment&rsquo;s score for the same site: the integrator writes '
-            f'no CFD on the {scorer_label()} projection.</p>\n'
+            f'no CFD on the {scorer_label()} projection. The <b>Observed</b> verdict is '
+            f'this axis&rsquo;s carrier-gate result, so it describes the variants shown '
+            f'here (its wording names CFD, which is the gate&rsquo;s own phrasing on '
+            f'both axes).</p>\n'
             + table_crispr_bulge_html
         )
 
@@ -7230,6 +7255,7 @@ def build_report(
             if len(top_crispr_bulge_df):
                 table_crispr_bulge_html = build_table_html(
                     top_crispr_bulge_df, cols_cb, has_crispr_bulge, datasets=meta.get("datasets", ""),
+                    gate_prefix="_gate_cb",
                     site_map=observed_haplotypes_site_map, oh_modals=oh_modals,
                     oh_download_name=observed_haplotypes_bundle_name,
                     oh_omitted_note=observed_haplotypes_omitted_note,
@@ -7705,6 +7731,7 @@ def build_report(
                     top_crispr_bulge_df, cb_axis_cols(top_crispr_bulge_df, cols),
                     has_crispr_bulge,
                     os.path.join(staging, "top1000_crispr_bulge.tsv"),
+                    gate_prefix="_gate_cb",
                 )
             except Exception as exc:  # noqa: BLE001 - never abort on the bundled TSV
                 sys.stderr.write(f"generate-report: top1000_crispr_bulge.tsv unavailable: {exc}\n")

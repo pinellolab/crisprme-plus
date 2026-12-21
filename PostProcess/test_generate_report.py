@@ -5627,3 +5627,118 @@ class ACbOnlyVariantSetAlsoKeepsItsBestAlignment(unittest.TestCase):
         self.assertEqual(rec["CRISPR_Bulge"], "0.90", rec)
         self.assertEqual(rec["Aligned_protospacer+PAM"],
                          "CCCCCCCCCCCCCCCCCCCCC", rec)
+
+
+class TheCrisprBulgeTableRendersItsOwnAxis(unittest.TestCase):
+    """The table ranked by CRISPR-Bulge must show the alignment the score belongs to.
+
+    It was rendered with the CFD projection's columns: on a real genome-wide run the
+    alignment differed from the CB one on 606 of 1000 rows and Mismatches on 251, so an
+    investigator ordering primers from it was reading an alignment that is not the one
+    the row was ranked on. Three separate things have to move together -- the columns,
+    the exclusion filter, and the carrier gate -- so each is asserted.
+    """
+
+    def _frame(self):
+        import pandas as pd
+        return pd.DataFrame([{
+            "Chromosome": "chr1", "Spacer+PAM": _GUIDE,
+            # CFD axis: 2 bulges, one alignment
+            "Start_coordinate_(highest_CFD)": "100", "Strand_(highest_CFD)": "+",
+            "Mismatches_(highest_CFD)": "1", "Bulges_(highest_CFD)": "2",
+            "Mismatches+bulges_(highest_CFD)": "3",
+            "Aligned_protospacer+PAM_ALT_(highest_CFD)": "CFDALIGNMENT",
+            "CFD_score_(highest_CFD)": "0.40",
+            "Variant_info_genome_(highest_CFD)": "chr1_100_A_G",
+            # CB axis: its own alignment, one bulge, a DIFFERENT variant set
+            "Start_coordinate_(highest_CRISPR_BULGE)": "100",
+            "Strand_(highest_CRISPR_BULGE)": "+",
+            "Mismatches_(highest_CRISPR_BULGE)": "2",
+            "Bulges_(highest_CRISPR_BULGE)": "1",
+            "Mismatches+bulges_(highest_CRISPR_BULGE)": "3",
+            "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)": "CBALIGNMENT",
+            "CRISPR_BULGE_score_(highest_CRISPR_BULGE)": "0.50",
+            "Variant_info_genome_(highest_CRISPR_BULGE)": "chr1_200_C_T",
+        }])
+
+    def test_the_columns_come_from_the_crispr_bulge_projection(self):
+        df = self._frame()
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        cb = gr.cb_axis_cols(df, cols)
+        self.assertEqual(cb["aln_alt"], "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)")
+        self.assertEqual(cb["bulges"], "Bulges_(highest_CRISPR_BULGE)")
+        self.assertEqual(cb["var_genome"], "Variant_info_genome_(highest_CRISPR_BULGE)")
+        # cfd/start/strand deliberately stay: no CFD on the CB projection, and the
+        # coordinate is the site identity the modal and the companion share
+        self.assertEqual(cb["cfd"], cols["cfd"])
+        self.assertEqual(cb["pos"], cols["pos"])
+        self.assertEqual(cb["strand"], cols["strand"])
+
+    def test_the_rendered_table_shows_the_crispr_bulge_alignment(self):
+        df = self._frame()
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        frame = gr.build_curated_frame(df, gr.cb_axis_cols(df, cols), True)
+        row = frame.iloc[0].to_dict()
+        self.assertEqual(row["Aligned_protospacer+PAM"], "CBALIGNMENT", row)
+        self.assertEqual(row["Bulges"], "1", row)
+
+    def test_the_exclusion_filter_uses_the_axis_the_table_shows(self):
+        """Filtering on the CFD mm+b let rows whose CB alignment needs <=1 edit into a
+        table whose own note says those are excluded."""
+        import pandas as pd
+        df = self._frame()
+        df.loc[0, "Mismatches+bulges_(highest_CRISPR_BULGE)"] = "1"   # out by its own axis
+        df.loc[0, "Mismatches+bulges_(highest_CFD)"] = "3"            # in by the other
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        self.assertEqual(len(gr.select_top_crispr_bulge(df, cols)), 0)
+
+    def test_the_gate_verdict_follows_the_variants_shown(self):
+        """The gate has a verdict per alignment block. Reading the CFD one beside
+        CB-axis variants described a variant set the row does not show -- on a real run
+        the two axes name a different set on 16% of CB-scored rows."""
+        df = self._frame()
+        # the TIER decides whether a verdict is shown and the LABEL is what is shown,
+        # so the two axes are given DIFFERENT tiers here: reading the tier from one
+        # block and the label from the other must not pass.
+        df["_gate_cfd_tier"] = "B"          # not a gated tier -> no CFD verdict
+        df["_gate_cfd_label"] = "CFD-AXIS-VERDICT"
+        df["_gate_cb_tier"] = "A"           # gated -> the CB verdict is shown
+        df["_gate_cb_label"] = "CB-AXIS-VERDICT"
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        cb_frame = gr.build_curated_frame(df, gr.cb_axis_cols(df, cols), True,
+                                          gate_prefix="_gate_cb")
+        self.assertEqual(cb_frame.iloc[0]["Observed"], "CB-AXIS-VERDICT")
+        # and the CFD table must not borrow the CB axis's verdict
+        cfd_frame = gr.build_curated_frame(df, cols, True)
+        self.assertNotIn("CB-AXIS-VERDICT", str(cfd_frame.iloc[0]["Observed"]))
+
+
+class TheLimitationsBlockFitsTheRun(unittest.TestCase):
+    """What was NOT searched, stated on the report -- and never claiming more than the
+    run did. A reference-only search has no panel, so saying "its allele frequencies are
+    not the intended patient population's" would describe data it never read."""
+
+    @staticmethod
+    def _meta(reference_only):
+        return {"reference_only": reference_only, "genome": "hg38", "mm": "4",
+                "bdna": "1", "brna": "1", "max_edits": "6"}
+
+    def test_a_variant_search_states_the_panel_limits(self):
+        html = gr.render_inputs_criteria(self._meta(False))
+        self.assertIn("Limitations of this analysis", html)
+        self.assertIn("Structural variants", html)
+        self.assertIn("patient population", html)
+
+    def test_a_reference_only_search_claims_no_panel(self):
+        html = gr.render_inputs_criteria(self._meta(True))
+        self.assertIn("Limitations of this analysis", html)
+        self.assertIn("no variant data at all", html)
+        self.assertNotIn("patient population", html)
+        self.assertNotIn("Structural variants", html)
+
+    def test_the_budget_is_the_runs_own(self):
+        """A block naming another run's budget would be worse than none."""
+        html = gr.render_inputs_criteria({**self._meta(False), "mm": "7",
+                                          "bdna": "2", "brna": "0", "max_edits": "9"})
+        self.assertIn("7 mismatches", html)
+        self.assertIn("at most 9 total", html)

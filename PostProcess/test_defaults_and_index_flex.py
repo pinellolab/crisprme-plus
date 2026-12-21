@@ -442,8 +442,13 @@ class TheReportNamesTheIndexesSearched(unittest.TestCase):
             self.assertEqual(zf.read("data/Params.txt").decode(), params)
             self.assertEqual(zf.read("data/indexes_searched.txt").decode(),
                              (tmp / ".indexes_searched.txt").read_text())
-        self.assertIn("<td class=\"k\">Reference index searched</td><td>NRR_3_hg38 (in /lib): "
+        # the index NAME identifies the build; the library PATH is the author's machine
+        # and is stripped at render time (a shipped report carried
+        # "/srv/local/lp698/..."). The record itself still holds it -- asserted above
+        # via data/indexes_searched.txt, which is byte-identical to the run's.
+        self.assertIn("<td class=\"k\">Reference index searched</td><td>NRR_3_hg38: "
                       "built for the PAM NRR", html)
+        self.assertNotIn("(in /lib)", html)
         self.assertIn("<td class=\"k\">PAM pruning</td>", html)
 
 
