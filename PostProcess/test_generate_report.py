@@ -5853,6 +5853,43 @@ class TheLimitationsBlockFitsTheRun(unittest.TestCase):
         self.assertIn("at most 9 total", html)
 
 
+class TheCompanionNeverWritesABlankCell(unittest.TestCase):
+    """The header block promises a stated reason in every cell, never a blank.
+
+    ``dict.get(key, default)`` keeps that promise only for a MISSING key. A key present
+    with "" or None -- which an upstream that writes a field unconditionally produces
+    the moment it has nothing to put there -- wrote an EMPTY cell under a header saying
+    there are none. An empty cell reads as "no" to a spreadsheet and as zero to a
+    filter, which is exactly the misreading the never-blank rule exists to prevent.
+    """
+
+    def test_an_empty_value_falls_back_like_a_missing_one(self):
+        import observed_haplotypes_companion as ohc
+        tmp = tempfile.mkdtemp(prefix="ohc_blank_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "observed_haplotypes.tsv")
+        header = ohc.COMPANION_HEADER.split("\t")
+        # one row with EVERY field present but empty, one with the same fields absent:
+        # the two must come out identical, which is what "falls back like a missing
+        # one" means.
+        empty = {h: "" for h in header}
+        empty["Chromosome"], empty["Site_start"] = "chr1", "100"
+        absent = {"Chromosome": "chr1", "Site_start": "100"}
+        ohc.write_companion(out, [empty, absent])
+        # COMPANION_HEADER itself starts with "#", so dropping comment lines leaves
+        # the data rows exactly -- no slice, which would silently eat one of them.
+        rows = [l.rstrip("\n").split("\t") for l in open(out)
+                if not l.startswith("#")]
+        self.assertEqual(len(rows), 2)
+        for i, row in enumerate(rows):
+            self.assertEqual(len(row), len(header))
+            blanks = [header[j] for j, v in enumerate(row) if v.strip() == ""]
+            self.assertEqual(blanks, [],
+                             f"row {i} wrote a blank cell in {blanks}")
+        self.assertEqual(rows[0], rows[1],
+                         "a present-but-empty field must write what a missing one does")
+
+
 class BothAlignmentsReachTheCompanion(unittest.TestCase):
     """Each score must sit beside the alignment it was computed on.
 

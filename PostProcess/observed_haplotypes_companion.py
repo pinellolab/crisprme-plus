@@ -54,16 +54,41 @@ COMPANION_HEADER = (
 )
 
 
+def _cell(rec, key, default):
+    """``rec[key]`` as text, falling back to ``default`` when it is missing OR empty.
+
+    The header block promises a stated reason in every cell and never a blank, and a
+    plain ``dict.get`` keeps that promise only for a MISSING key: one present with ""
+    (or None) would write an empty cell under a header that says there are none.
+    """
+    val = rec.get(key, default)
+    if val is None or str(val).strip() == "":
+        return str(default)
+    return str(val)
+
+
 def write_companion(out_path, rows):
     """Write the observed-haplotypes companion TSV.
 
     Args:
       out_path: destination path (``observed_haplotypes.tsv``).
       rows: list of dicts with keys Chromosome, Site_start, Strand, Spacer+PAM,
-        Variant_info_genome, Aligned_protospacer+PAM, rsIDs, Mismatches, Bulges,
+        Variant_info_genome, Aligned_protospacer+PAM,
+        Aligned_protospacer+PAM_CRISPR_Bulge, rsIDs, Mismatches, Bulges,
         Bulge_type, CFD, CRISPR_Bulge, Origin, AF, Phase, N_carriers, Carriers,
         above_threshold, score_status, rank_in_site_by_score, rank_score_axis.
         A row missing any of the last four gets a stated reason, never a blank.
+
+        The two alignment columns are one per scorer: ``Aligned_protospacer+PAM``
+        is the alignment CFD was computed on, ``..._CRISPR_Bulge`` the one the
+        CRISPR-Bulge score was. They differ on about 40% of the rows carrying both
+        scores, and ``..._CRISPR_Bulge`` reads NA for a haplotype that axis never
+        named rather than repeating the other alignment.
+
+        EVERY cell is non-empty. A key present with an empty value falls back to
+        its default exactly as a missing key does: the header block promises a
+        reason rather than a blank, and ``dict.get`` alone would not keep that
+        promise for a key whose value is "".
 
     Returns the number of data rows written.
     """
@@ -95,24 +120,24 @@ def write_companion(out_path, rows):
         for rec in rows:
             fh.write(
                 "\t".join((
-                    str(rec.get("Chromosome", ".")),
-                    str(rec.get("Site_start", ".")),
-                    str(rec.get("Strand", ".")),
-                    str(rec.get("Spacer+PAM", ".")),
-                    str(rec.get("Variant_info_genome", ".")),
-                    str(rec.get("Aligned_protospacer+PAM", "NA")),
-                    str(rec.get("Aligned_protospacer+PAM_CRISPR_Bulge", "NA")),
-                    str(rec.get("rsIDs", "NA")),
-                    str(rec.get("Mismatches", "NA")),
-                    str(rec.get("Bulges", "NA")),
-                    str(rec.get("Bulge_type", "NA")),
-                    str(rec.get("CFD", "NA")),
-                    str(rec.get("CRISPR_Bulge", "NA")),
-                    str(rec.get("Origin", "alt")),
-                    str(rec.get("AF", "NA")),
-                    str(rec.get("Phase", "NA")),
-                    str(rec.get("N_carriers", "0")),
-                    str(rec.get("Carriers", "NA")),
+                    _cell(rec, "Chromosome", "."),
+                    _cell(rec, "Site_start", "."),
+                    _cell(rec, "Strand", "."),
+                    _cell(rec, "Spacer+PAM", "."),
+                    _cell(rec, "Variant_info_genome", "."),
+                    _cell(rec, "Aligned_protospacer+PAM", "NA"),
+                    _cell(rec, "Aligned_protospacer+PAM_CRISPR_Bulge", "NA"),
+                    _cell(rec, "rsIDs", "NA"),
+                    _cell(rec, "Mismatches", "NA"),
+                    _cell(rec, "Bulges", "NA"),
+                    _cell(rec, "Bulge_type", "NA"),
+                    _cell(rec, "CFD", "NA"),
+                    _cell(rec, "CRISPR_Bulge", "NA"),
+                    _cell(rec, "Origin", "alt"),
+                    _cell(rec, "AF", "NA"),
+                    _cell(rec, "Phase", "NA"),
+                    _cell(rec, "N_carriers", "0"),
+                    _cell(rec, "Carriers", "NA"),
                     # NEVER A BLANK. A row the scored companion could not speak for
                     # says so; an empty cell would read as "no" to a spreadsheet and
                     # as "zero" to a filter.
