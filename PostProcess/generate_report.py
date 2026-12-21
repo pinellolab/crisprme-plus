@@ -2358,7 +2358,7 @@ def build_mmb_matrix(df, cols, meta):
     }
 
 
-def _limits_block(mm, bulges, max_edits):
+def _limits_block(mm, bulges, max_edits, reference_only=False):
     """What this analysis did NOT look for -- stated on the report, not only in METHODS.
 
     The FDA guidance asks what was searched; a reader also has to be able to see the
@@ -2375,14 +2375,24 @@ def _limits_block(mm, bulges, max_edits):
         f'({_esc(mm)} mismatches, bulges {_esc(bulges)}, at most {_esc(max_edits)} total '
         'edits). Sites needing more were not enumerated; their absence here is not '
         'evidence of absence.</li>'
-        '<li>Only the variant classes the dataset carries are considered: SNVs and indels. '
-        '<b>Structural variants, copy-number variants, large rearrangements and somatic '
-        'variation are out of scope.</b></li>'
-        '<li>Variant evidence comes from the panel named above. A variant absent from that '
-        'panel is invisible here, and <b>its allele frequencies are not the intended '
-        'patient population&rsquo;s</b> unless that population is represented in it.</li>'
-        '<li>This is a computational nomination over a reference assembly and a population '
-        'panel &mdash; <b>not a patient-specific analysis</b> of any individual to be dosed.</li>'
+        + ('' if reference_only else
+           '<li>Only the variant classes the dataset carries are considered: SNVs and '
+           'indels. <b>Structural variants, copy-number variants, large rearrangements '
+           'and somatic variation are out of scope.</b></li>'
+           '<li>Variant evidence comes from the panel named above. A variant absent from '
+           'that panel is invisible here, and <b>its allele frequencies are not the '
+           'intended patient population&rsquo;s</b> unless that population is represented '
+           'in it.</li>')
+        # a reference-only run searched NO variant data: saying a panel's frequencies
+        # are not the patient's would describe a panel it never had, which is the kind
+        # of unsupported claim this block exists to remove
+        + ('<li>This search read <b>no variant data at all</b>: it is the reference '
+           'sequence alone, so an off-target that exists only on a variant haplotype '
+           'is not represented here.</li>' if reference_only else '')
+        + '<li>This is a computational nomination over a reference assembly'
+        + ('' if reference_only else ' and a population panel')
+        + ' &mdash; <b>not a patient-specific analysis</b> of any individual to be '
+          'dosed.</li>'
         '</ul></div>'
     )
 
@@ -2420,7 +2430,7 @@ def render_inputs_criteria(meta, variant_created_name=None, dataset_counts=None,
             'background:#f7fafc;border:1px solid #cbd5e0;border-radius:10px">'
             '<div class="matrix-title">Analysis inputs &amp; criteria</div>'
             f'<table class="summary-table"><tbody>{body}</tbody></table>{caption}'
-            f'{_limits_block(mm, bulges, max_edits)}</div>'
+            f'{_limits_block(mm, bulges, max_edits, bool(meta.get("reference_only")))}</div>'
         )
 
     # bare <code>name</code>; _linkify_bundled_filenames makes every inline mention
@@ -6587,6 +6597,7 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                         # BEST-wins, not first-wins: the numeric high-water marks that
                         # decide which observation's score and geometry the record keeps
                         "_cfd_num": None, "_cb_num": None, "_cfd_axis_num": None,
+                        "_cb_axis_num": None,
                     }
                     by_varset[vs] = rec
                 # One phase key PER CONTRIBUTING OBSERVATION, not one per record. The
@@ -6642,19 +6653,31 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                     # The CB obs carries its own real mm/bulges/bulge_type/rsIDs, so a
                     # varset that only ever appears on the CRISPR-Bulge axis keeps its
                     # geometry instead of showing NA.
-                    if str(rec["maf"]).lower() in _OH_NA:
+                    #
+                    # ON A BETTER CB, REPLACE IT. Maxing the score while leaving the
+                    # geometry at the leftmost observation would print a score the
+                    # displayed alignment cannot produce -- 0.90 beside a 6-mismatch
+                    # alignment whose own score was 1e-10. That is the defect this
+                    # merge was changed to remove, so it must not reappear on the axis
+                    # the CFD branch does not cover.
+                    _cb_axis_v = _cb_v if _cb_v is not None else float("-inf")
+                    _cb_better = (rec["_cb_axis_num"] is None
+                                  or _cb_axis_v > rec["_cb_axis_num"])
+                    if _cb_better:
+                        rec["_cb_axis_num"] = _cb_axis_v
+                    if _cb_better or str(rec["maf"]).lower() in _OH_NA:
                         rec["maf"] = obs["maf"]
-                    if str(rec["samples"]).lower() in _OH_NA:
+                    if _cb_better or str(rec["samples"]).lower() in _OH_NA:
                         rec["samples"] = obs["samples"]
-                    if str(rec["rsids"]).lower() in _OH_NA:
+                    if _cb_better or str(rec["rsids"]).lower() in _OH_NA:
                         rec["rsids"] = obs["rsids"]
-                    if str(rec["mm"]).lower() in _OH_NA:
+                    if _cb_better or str(rec["mm"]).lower() in _OH_NA:
                         rec["mm"] = obs["mm"]
-                    if str(rec["bulges"]).lower() in _OH_NA:
+                    if _cb_better or str(rec["bulges"]).lower() in _OH_NA:
                         rec["bulges"] = obs["bulges"]
-                    if str(rec["bulge_type"]).lower() in _OH_NA:
+                    if _cb_better or str(rec["bulge_type"]).lower() in _OH_NA:
                         rec["bulge_type"] = obs["bulge_type"]
-                    if str(rec["aligned"]).lower() in _OH_NA:
+                    if _cb_better or str(rec["aligned"]).lower() in _OH_NA:
                         rec["aligned"] = obs["aligned"]
                         rec.setdefault("aln_spacer", obs.get("aln_spacer", "NA"))
                         rec.setdefault("row_start", obs.get("start", ""))

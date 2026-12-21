@@ -4000,6 +4000,20 @@ class TestGenerateReport(unittest.TestCase):
         # exactly one modal emitted, keyed by the stable id
         self.assertEqual(list(oh_modals), ["ohm-chrX-400"])
         self.assertIn('class="oh-modal"', oh_modals["ohm-chrX-400"])
+        # WIRING: the modal must be headed with the coordinate of the ROW that opens
+        # it, not the cluster's Site_start. Re-run with haps whose Site_start differs
+        # from the row's start -- the real case, where a site's alignments span the
+        # merge window -- so that a heading of 398 proves build_table_html stopped
+        # passing row_start through and the reader is looking at a modal titled as
+        # another site.
+        shifted = [{**h, "Site_start": "398"} for h in haps]
+        oh_modals2 = {}
+        gr.build_table_html(
+            top_df, cols, has_crispr_bulge=False, site_map={("chrX", "400"): shifted},
+            oh_modals=oh_modals2, oh_download_name="observed_haplotypes.tsv",
+        )
+        self.assertIn("chrX:400", oh_modals2["ohm-chrX-400"])
+        self.assertNotIn("chrX:398", oh_modals2["ohm-chrX-400"])
 
         # ---- (3) a single-haplotype site adds NO link / NO modal -------------
         oh_modals2 = {}
@@ -5558,6 +5572,9 @@ class AVariantSetKeepsItsHighestScore(unittest.TestCase):
         rec = by_vs["chrX_400_T_A"]
         self.assertEqual(rec["CFD"], "0.7470", rec)
         self.assertEqual(rec["CRISPR_Bulge"], "0.16747", rec)
+        # the geometry must travel with the score: a number beside the alignment that
+        # cannot produce it is the same defect in a different place
+        self.assertEqual(rec["Aligned_protospacer+PAM"], "ACGTACGTACGTACGTCCCGG", rec)
 
     def test_order_does_not_change_the_answer(self):
         a = self._companion([
@@ -5570,3 +5587,43 @@ class AVariantSetKeepsItsHighestScore(unittest.TestCase):
             self._row(401, "0.30", "0.01", "chrX_401_C_G", "GGG")])["chrX_400_T_A"]
         self.assertEqual((a["CFD"], a["CRISPR_Bulge"]),
                          (b["CFD"], b["CRISPR_Bulge"]))
+
+
+class ACbOnlyVariantSetAlsoKeepsItsBestAlignment(unittest.TestCase):
+    """A variant set the CFD axis never names must not show a score its alignment
+    cannot produce.
+
+    Maxing the score while leaving the geometry at the leftmost observation printed
+    CRISPR-Bulge 0.90 beside a 6-mismatch alignment whose own score was 1e-10 --
+    introduced while fixing the same defect on the CFD axis, and caught in review.
+    """
+
+    def test_the_alignment_is_the_one_that_scored(self):
+        import pandas as pd
+        from generate_report import build_observed_haplotypes_companion
+        hdr = AVariantSetKeepsItsHighestScore._HEADER
+
+        def cb_only(start, cb, aln):
+            # CFD axis is `ref` for this varset: it exists only on the CB axis
+            return ["chrX", _GUIDE, str(start), "+",
+                    "ref", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA",
+                    "alt", "chrX_400_T_A", "HG00096", "0.01", cb, aln]
+
+        def other(start):
+            return ["chrX", _GUIDE, str(start), "+",
+                    "alt", "chrX_401_C_G", "rs2", "0.02", "HG1", "3", "0", "NA",
+                    "0.30", "GGG", "ref", "NA", "NA", "NA", "NA", "NA"]
+
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        staging = os.path.join(tmp, "staging"); os.makedirs(staging)
+        df = pd.DataFrame([cb_only(400, "1e-10", "AAAAAAAAAAAAAAAAAAAAA"),
+                           cb_only(402, "0.90", "CCCCCCCCCCCCCCCCCCCCC"),
+                           other(401)], columns=hdr)
+        _n, rows, _m = build_observed_haplotypes_companion(
+            df, os.path.join(tmp, "x_integrated_results.tsv"), tmp, staging,
+            merge_window=3)
+        rec = {r["Variant_info_genome"]: r for r in rows}["chrX_400_T_A"]
+        self.assertEqual(rec["CRISPR_Bulge"], "0.90", rec)
+        self.assertEqual(rec["Aligned_protospacer+PAM"],
+                         "CCCCCCCCCCCCCCCCCCCCC", rec)
