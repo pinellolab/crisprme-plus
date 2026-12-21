@@ -2645,10 +2645,10 @@ class TestGenerateReport(unittest.TestCase):
             "hold, has the <code>AF</code> of the index's indel log, which CRISPRitz "
             "<code>add-variants</code> copied from the VCF's <code>INFO/AF</code>, as rounded "
             "there. A variant whose allele frequency is 0 or missing (e.g. an allele that no "
-            "individual of the panel carries) has no frequency: it is left out of a row's MAF, "
+            "individual of the panel carries) has no frequency: it is left out of a row's AF, "
             "the lowest frequency of the row's variants, which is blank when none of them has "
             "one. " + said), note)
-        maf = dict(gr._SCORE_LEGEND)["MAF"]
+        maf = dict(gr._SCORE_LEGEND)["AF"]
         self.assertTrue(maf.endswith(
             "computed from the actual carriers instead. A variant whose allele frequency is 0 "
             "or missing has none and is left out of the minimum, and the value is blank when "
