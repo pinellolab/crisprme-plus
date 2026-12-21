@@ -2859,9 +2859,12 @@ whole-run file is 627 MB on the run above, against a ~5 MB report.
 carries both scores per haplotype with carriers, allele frequency and phase, and the
 report links it from the `Observed` column of every top-1000 row. Since 2.10.2 it holds
 **every** observed haplotype of the sites the report shows, including the sites that
-have only one — that gate used to drop 471 of 646 sites on a real run. It remains scoped
-to the report's top-1000, where the scored companion covers the whole run: **130,034**
-sites on the same search. The two are complementary
+have only one — that gate used to drop 471 of 646 sites on a real run. It is scoped to
+the sites of the report's two top-1000 tables (the CFD-ranked and the
+CRISPR-Bulge-ranked one; until 2.10.2 it was the CFD one alone, which left 344 of the
+CRISPR-Bulge table's 440 variant sites with an `Observed` link and no haplotypes behind
+it), where the scored companion covers the whole run: **130,034** sites on the same
+search. The two are complementary
 and should be read that way — the companion is the *deep* view of the report's own
 sites, every observed haplotype of each; the scored file the *broad* view of every ALT
 haplotype run-wide, each with a never-blank

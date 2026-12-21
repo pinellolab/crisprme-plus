@@ -2632,9 +2632,25 @@ is under `data/`). Reading top to bottom:
   (`Aligned_protospacer+PAM` is the CFD one, `Aligned_protospacer+PAM_CRISPR_Bulge` its
   own — on a real run they differ on 41% of the rows carrying both scores), origin,
   allele frequency, **named carriers**, each haplotype's **phase**, and —
-  joined from `haplotype_scores.py`, never recomputed — `above_threshold`, a never-blank
+  joined from `haplotype_scores.py` — `above_threshold`, a never-blank
   `score_status`, and the haplotype's rank within its own site (`rank_in_site_by_score`,
-  `rank_score_axis`). A row the scorer has no entry for reads `not-scored`, never a blank.
+  `rank_score_axis`). It covers the sites of **both** top-1000 tables, the CFD-ranked
+  and the CRISPR-Bulge-ranked one.
+
+  `score_status` says where the verdict beside it came from, and is never blank:
+  `scored` (joined from the scorer, which measured it), `derived-from-search-score`
+  (the scorer had no row for this haplotype, so the operating point was applied here to
+  the `CRISPR_Bulge` the search itself produced — same threshold, same source, different
+  provenance), `not-in-scored-companion` (no scorer row and no score to decide from
+  either) and `not-scored` (no scored companion was built for this run at all). A
+  verdict the scorer gave is never overwritten, so the two can never disagree on a row.
+
+  **`Mismatches` and `Bulges` describe the CFD alignment**, the one in
+  `Aligned_protospacer+PAM`. The CRISPR-Bulge alignment is the column after it and its
+  own counts are read off it (lowercase = mismatch, `-` = a gap column); on a real run
+  they differ on 40% of rows for bulges and 20% for mismatches. So `Bulges = 2` beside a
+  CRISPR-Bulge score is **not** a contradiction: the 2 is the CFD alignment's, and the
+  scored alignment never has more than one gap column, because the model refuses more.
 
   `Phase` takes one of four values, not two: `CONFIRMED` (seen in cis on one real phased
   haplotype), `PUTATIVE` (the data could not resolve it), `not-recorded` (the run wrote a phase
