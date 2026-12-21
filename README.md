@@ -152,6 +152,11 @@ contig end or an `N` run, and HPRC's v2.0). 2.8.1 cannot read 2.10.0's indexes.
 CRISPRme+ 2.10.2 ships with limits we measured and state plainly.
 The main ones:
 
+- **A split multi-allelic SNP site keeps only its last ALT on an older index.**
+  Split multi-allelic SNP sites are the exception on an index CRISPRitz
+  2.9.1 or earlier built, as every one published until the rebuild for 2.10.0 was;
+  CRISPRitz 2.10.0 codes every allele, and the indexes this release installs are its
+  ([METHODS §8](METHODS.md#8-off-target-scoring-assumptions-and-limitations)).
 - **Above 1 DNA + 1 RNA bulge**, a search of the dense immunoglobulin loci can run for hours or
   out of memory: keep the default budget there, or `--max-total-edits` 3 or less.
 - **Population-level searches of HGDP + 1000 Genomes** are slower than 2.8.1's in the dense loci:
