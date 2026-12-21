@@ -6667,7 +6667,7 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                         "cfd": None, "crispr_bulge": None,
                         "rsids": "NA", "maf": "NA", "samples": "NA",
                         "mm": "NA", "bulges": "NA", "bulge_type": "NA",
-                        "aligned": "NA",
+                        "aligned": "NA", "aligned_cb": "NA",
                         "_has_cfd_axis": False,
                         # BEST-wins, not first-wins: the numeric high-water marks that
                         # decide which observation's score and geometry the record keeps
@@ -6703,6 +6703,13 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                 if _cb_v is not None and (rec["_cb_num"] is None
                                           or _cb_v > rec["_cb_num"]):
                     rec["crispr_bulge"], rec["_cb_num"] = obs["crispr_bulge"], _cb_v
+                    # KEEP THE ALIGNMENT THAT PRODUCED IT. The row's single alignment
+                    # column follows the best CFD, so without this the CRISPR-Bulge
+                    # number beside it belonged to an alignment the file did not carry
+                    # -- 63% of rows on a real run hold both scores, and the two best
+                    # alignments are not always the same one. Written as its own
+                    # column so each score sits beside the alignment it was computed on.
+                    rec["aligned_cb"] = obs.get("aligned", "NA")
                 # carriers/maf/rsids/mm/bulges/bulge_type from the CFD-axis obs if
                 # present, else the CB-axis obs (don't let a CB obs clobber CFD data)
                 # the geometry travels with the score it belongs to: take the CFD-axis
@@ -6780,6 +6787,7 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                     "Spacer+PAM": rec["spacer"],
                     "Variant_info_genome": rec["varset"],
                     "Aligned_protospacer+PAM": rec["aligned"],
+                    "Aligned_protospacer+PAM_CRISPR_Bulge": rec.get("aligned_cb", "NA"),
                     "rsIDs": rec["rsids"],
                     "Mismatches": rec["mm"],
                     "Bulges": rec["bulges"],

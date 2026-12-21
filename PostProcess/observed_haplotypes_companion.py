@@ -41,7 +41,11 @@ NOT_SCORED = "not-scored"
 
 COMPANION_HEADER = (
     "#Chromosome\tSite_start\tStrand\tSpacer+PAM\tVariant_info_genome\t"
-    "Aligned_protospacer+PAM\trsIDs\t"
+    # TWO alignments, one per scorer: the CFD column is the alignment the CFD score
+    # was computed on, the CRISPR-Bulge one its own. They are the same string on most
+    # rows and differ where the two aligners place the haplotype differently, which is
+    # exactly when a reader needs to know which number goes with which alignment.
+    "Aligned_protospacer+PAM\tAligned_protospacer+PAM_CRISPR_Bulge\trsIDs\t"
     "Mismatches\tBulges\tBulge_type\tCFD\tCRISPR_Bulge\tOrigin\tAF\tPhase\t"
     "N_carriers\tCarriers\t"
     # carried from scripts/haplotype_scores.py, never recomputed here: the verdict,
@@ -97,6 +101,7 @@ def write_companion(out_path, rows):
                     str(rec.get("Spacer+PAM", ".")),
                     str(rec.get("Variant_info_genome", ".")),
                     str(rec.get("Aligned_protospacer+PAM", "NA")),
+                    str(rec.get("Aligned_protospacer+PAM_CRISPR_Bulge", "NA")),
                     str(rec.get("rsIDs", "NA")),
                     str(rec.get("Mismatches", "NA")),
                     str(rec.get("Bulges", "NA")),
