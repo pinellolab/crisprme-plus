@@ -868,8 +868,8 @@ A quick reference for the terms and columns in the **Custom Ranking** tab and th
 - **Variant** — the variant(s) as `chrom;pos;ref;alt`.
 - **Observed (≥1 carrier)** — the haplotype is seen in ≥1 genotyped sample (vs a worst-case
   reconstruction).
-- **MAF** — minor/alternate allele frequency over the genotyped panel (on *mega*, the merged
-  global AF).
+- **AF** — ALTERNATE-allele frequency over the genotyped panel (on *mega*, the merged
+  global AF). Not a minor-allele frequency: it can exceed 0.5. Named `MAF` up to 2.10.1.
 - **Perfect_match** — a 0-mismatch / 0-bulge hit (a candidate on-target); if a guide has more than
   one, none is an unambiguous on-target.
 - **Annotation_closest_gene_name / _ID / _distance_(kb)** — nearest gene to the off-target

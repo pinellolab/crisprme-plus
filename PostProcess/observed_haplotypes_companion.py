@@ -35,9 +35,18 @@ STDLIB ONLY.
 
 from __future__ import annotations
 
-# the stated reason a row carries no verdict, rank or status: the scored
-# companion was not built for this run, or it holds no row for this haplotype
+# the stated reason a row carries no verdict, rank or status: the scored companion
+# was not built for this run at all.
 NOT_SCORED = "not-scored"
+
+# ... as distinct from: the scored companion WAS built and simply holds no row for
+# this haplotype. The two were one value, and on a real run 22 rows read "not-scored"
+# while DISPLAYING a CRISPR-Bulge number -- the number comes from the search's own
+# table, the verdict from the scorer's, and only the latter was missing. True by the
+# old value's definition, but a status denying a score that is printed on the same row
+# is the exact contradiction this release spent its time removing. Callers that only
+# test `== "scored"` are unaffected; both values remain non-"scored" and non-blank.
+NOT_IN_SCORED_COMPANION = "not-in-scored-companion"
 
 COMPANION_HEADER = (
     "#Chromosome\tSite_start\tStrand\tSpacer+PAM\tVariant_info_genome\t"
@@ -114,6 +123,12 @@ def write_companion(out_path, rows):
             "#                dict-less branch never ran). NOT the same as PUTATIVE, and\n"
             "#                not a statement that the haplotype is unphased.\n"
             "#   N_carriers/Carriers = observed carrier count + sample list (0/NA if none).\n"
+            "#   score_status       = the scorer's own reason, joined not recomputed.\n"
+            "#     not-scored                no scored companion was built for this run.\n"
+            "#     not-in-scored-companion   one WAS built and holds no row for this\n"
+            "#                haplotype. The CFD / CRISPR_Bulge columns can still carry\n"
+            "#                a number on such a row: those come from the search's own\n"
+            "#                table, the verdict from the scorer's.\n"
         )
         fh.write(COMPANION_HEADER + "\n")
         n = 0

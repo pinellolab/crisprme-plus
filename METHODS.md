@@ -546,7 +546,7 @@ gives two decimals, so a rare variant reads 0 and has no frequency, and a multi-
 row's minimum leaves it out. On the NGG index the README's self-test builds
 (`complete-test`'s benchmark mode: `20-NGG_2_hg38_chr22+hg38_1000G`, Section 5), a
 `--per-sample` search of the README's guide with the `20bp-NGG-SpCas9` PAM, 4 mismatches, 1
-DNA and 1 RNA bulge gives 149 of its 184 variant rows a blank MAF (3 of 184 with the tiers),
+DNA and 1 RNA bulge gives 149 of its 184 variant rows a blank `AF` (3 of 184 with the tiers),
 and four two-variant rows the frequency of their commoner variant (0.09 to 0.86) for a
 haplotype that one to five of the VCF's 2,548 individuals carry. The report of a search on
 such an index says so, in either mode; rebuild the index with `build-index-only --samplesID`,
@@ -2639,7 +2639,7 @@ dictionaries, §3, as the report of a search there says), and an indel's is the 
 index's indel log; `add-variants` copied both from the VCF's `INFO/AF` (§3), and §8 gives
 when they hold none. A variant whose allele frequency is 0 or missing (e.g. an allele that
 no individual of the panel carries) has no frequency: `integrated_results.tsv` lists it as
-`NA`, and the report leaves it out of a row's MAF, the lowest frequency of the row's
+`NA`, and the report leaves it out of a row's `AF`, the lowest frequency of the row's
 variants, which is blank when no variant of the row has one. No floor is applied: a
 frequency below 1×10⁻⁵ is reported as it is, and the plots, whose log scale is the site's
 rank, use a frequency only to size the points. For an **aggregate (sites-only) panel** (e.g.
@@ -3185,7 +3185,7 @@ a record that has it at another place gets none, in the index's indel log and in
 per-sample dictionaries. Its indel then has no frequency on any index such a CRISPRitz built (§3),
 nor its SNP on one without the dict-less tiers (the registry, which gives a SNP's frequency with
 them, counts AC/AN from the genotypes, or on the mega reads each source's `AF_<dataset>` by its
-key), and the report's MAF leaves it out. A VCF merged with
+key), and the report's `AF` leaves it out. A VCF merged with
 `seq_script/merge_panels/merge_vcf_panels.sh` has such records, since a site of one source has fewer
 keys before `AF` than a site of two: the retired `NRG_3_hg38+hg38_1000G2021_HGDP` index (1000
 Genomes 2021 + HGDP, built from such a merge, retired in 2.7.8) has no `AF` for 14,567,429 of its
@@ -3228,7 +3228,7 @@ lists both pairs, one after the other; an rsID field holding two IDs (a VCF ID `
 `rs1;rs2`, one item. Up to 2.8.1 the merge sorted the three lists each on its own, as text, and kept
 each value once: on ACTGA (NRG, 4 mismatches + 1 DNA + 1 RNA bulge, per sample, genome-wide, HGDP +
 1000 Genomes) 953 of 1,967 rows of two or more SNPs and 118 of 293 rows of an indel and one or more
-SNPs listed their rsIDs in another order than their variants. The report's MAF, the lowest frequency
+SNPs listed their rsIDs in another order than their variants. The report's `AF`, the lowest frequency
 of the list, did not depend on it. An indel row gives its record's first ID, and so does each ALT of
 a VCF line that lists several ALTs: CRISPRitz `add-variants` writes the first ID alone into the
 indel log for every indel record, whatever the number of its ALTs, and into the per-sample
@@ -3246,9 +3246,9 @@ so where it finds a line of several ALTs (in each VCF's first 1,000 records on e
 with `--full_input_validate`). The `Max_total_edits` value is a **search cap on the
 variant-collapsed (IUPAC) genome**; individual variant-expanded SNP alignments may exceed it (the
 report surfaces the observed maximum), while an indel row, recounted on its carriers' own sequence,
-is dropped past it as past `--mm` (§4). No floor is applied to a MAF: a variant whose allele
+is dropped past it as past `--mm` (§4). No floor is applied to the reported `AF`: a variant whose allele
 frequency is 0 or missing has none, which a multi-variant row's minimum leaves out, and a reported
-MAF below `1e-05` is the frequency itself (§3, §7). These are computational predictions and
+`AF` below `1e-05` is the frequency itself (§3, §7). These are computational predictions and
 are **not a substitute for experimental off-target validation** (e.g. GUIDE-seq / CIRCLE-seq /
 targeted amplicon or rhAMP-Seq sequencing of the recommended panel).
 

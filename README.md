@@ -1489,7 +1489,7 @@ its purpose and usage:
   an index without them (built without `--samplesID`, as the benchmark `complete-test`
   builds its own) it names the carrier samples only, with the `AF` of the classic per-sample
   dictionaries (an indel's, of the index's indel log), which CRISPRitz `add-variants` copied
-  from the VCF (see the MAF column below); `complete-search` and the report's Search mode
+  from the VCF (see the `AF` column below); `complete-search` and the report's Search mode
   row say so (a population-level search's too, of what `--per-sample` gives there). (Up to
   2.8.1 a dense window there could still be reported by its greedy worst-case alignment,
   whose listed carriers need not carry every variant in it; since 2.10.0 it gives the
@@ -2552,17 +2552,21 @@ is under `data/`). Reading top to bottom:
   It is coherent with `Gene_distance_kb` — `intergenic` iff the distance is `> 0`.
   Present in the curated report table, all download TSVs, and the raw
   `integrated_results.tsv`.
-- **MAF column** — the allele frequency of the variant behind a variant off-target; on a row of
+- **`AF` column** (named `MAF` up to 2.10.1 — **renamed in 2.10.2**, because it is the
+  ALTERNATE-allele frequency and can exceed 0.5, which a minor-allele frequency cannot;
+  `observed_haplotypes.tsv` already called the same quantity `AF`, so the two files now
+  agree. A script reading `MAF` off a curated download will raise rather than silently read
+  the wrong column) — the allele frequency of the variant behind a variant off-target; on a row of
   several variants, the lowest of their frequencies. An indel's frequency is the `AF` of the
   index's indel log, which CRISPRitz `add-variants` copied from the VCF's `INFO/AF` when the
   index was built, as rounded there (the allele-frequency registry holds SNPs only). A variant
   whose allele frequency is 0 or missing (e.g. an allele that no individual of the panel
-  carries) has no frequency: the row's minimum leaves it out, and the MAF is blank when no
+  carries) has no frequency: the row's minimum leaves it out, and the `AF` is blank when no
   variant of the row has one. No floor is applied, so a value below `1e-05` is the frequency
   itself. On an index without the dict-less tiers (built without `--samplesID`, as the
   benchmark `complete-test` builds its own) a SNP's frequency is the `AF` of the classic
   per-sample dictionaries, which `add-variants` also copied from the VCF, as rounded there: the
-  self-test's 1000 Genomes VCF gives two decimals, so a rare variant reads 0, its MAF is blank,
+  self-test's 1000 Genomes VCF gives two decimals, so a rare variant reads 0, its `AF` is blank,
   and a multi-variant row's minimum leaves it out. The report of a search there says so, in
   either mode ([methods](METHODS.md#3-allele-frequency-estimation)). `add-variants` up to
   CRISPRitz 2.9.1 looks for `AF` in the VCF's first record only and reads every record's at that

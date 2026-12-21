@@ -291,7 +291,12 @@ CURATED_COLUMNS = (
     ("PAM_creation", "pam_creation"),
     ("Variant", "variant"),  # chrom;pos;ref;alt of the variant(s) creating THIS off-target (rsID companion)
     ("Observed", "observed"),  # reference / N cis carriers (--per-sample) / N carriers (pop, 1 variant) / "N carriers (>=1 of K vars, poss. chimera)" (pop, multi-variant union; and a --per-sample _greedy_union row) / observed / putative
-    ("MAF", "maf"),  # em-dash when blank
+    # NAMED "AF", NOT "MAF". It is the ALTERNATE-allele frequency: on a real run 7 of
+    # the top-1000 rows exceed 0.5, up to 0.93, which a minor-allele frequency cannot
+    # do by definition. observed_haplotypes.tsv already called the same quantity AF, so
+    # the two files now agree. RENAMED in 2.10.2 -- a script reading "MAF" off a
+    # curated download will KeyError rather than silently read the wrong thing.
+    ("AF", "maf"),  # em-dash when blank
     ("Gene", "gene_name"),
     ("Gene_distance_kb", "gene_dist"),
     ("Gene_region", "gene_region"),  # CDS / 5'UTR / 3'UTR / exon / intron / intergenic (collapsed from GENCODE)
@@ -2589,7 +2594,7 @@ def render_inputs_criteria(meta, variant_created_name=None, dataset_counts=None,
             "index's indel log), which <code>add-variants</code> copied from "
             f"{'its VCF' if _one else 'their VCFs'}, as rounded there (a rare variant can read "
             "0). A variant whose <code>AF</code> they give as 0, or not at all, has no "
-            "frequency, and its MAF is then blank. " if _ut else "")
+            "frequency, and its AF is then blank. " if _ut else "")
          + "Per-dataset and per-superpopulation frequencies are available in the "
          "interactive website."),
         ("Off-target search criteria",
@@ -4657,15 +4662,17 @@ def maf_footnote(datasets=None, reference_only=False, untiered=None, several=Fal
     each with its own panel."""
     if reference_only:
         return (
-            "MAF = minor/alternate allele frequency of the variant behind an off-target. "
-            "MAF blank (&mdash;) = reference off-target (no variant). This search used "
-            "no variant dataset, so every MAF is blank."
+            "AF = ALTERNATE-allele frequency of the variant behind an off-target (not a "
+            "minor-allele frequency: it can exceed 0.5). "
+            "AF blank (&mdash;) = reference off-target (no variant). This search used "
+            "no variant dataset, so every AF is blank."
         )
     ds = datasets or "the variant panel"
     return (
-        ("MAF = minor/alternate allele frequency over the panel of its dataset. " if several
-         else "MAF = combined-panel minor/alternate allele frequency. ") +
-        "MAF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
+        ("AF = ALTERNATE-allele frequency over the panel of its dataset. " if several
+         else "AF = combined-panel ALTERNATE-allele frequency. ") +
+        "It is not a MINOR-allele frequency and can exceed 0.5. "
+        "AF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
         "frequency panel, or an indel whose <code>AF</code> the index's indel log gives "
         "as 0, or not at all; for SNP variant off-targets the frequency is AC/AN over the "
         + (f"genotyped panel &mdash; here that of the dataset the variant comes from, each of "
@@ -4687,7 +4694,7 @@ def maf_footnote(datasets=None, reference_only=False, untiered=None, several=Fal
         # it is (no floor; up to 2.3.3 the integrator wrote 1e-05 for an AF of 0)
         "A variant whose allele frequency is 0 or missing (e.g. an allele that no "
         "individual of the panel carries) has no frequency: it is left out of a row's "
-        "MAF, the lowest frequency of the row's variants, which is blank when none of "
+        "AF, the lowest frequency of the row's variants, which is blank when none of "
         "them has one. No floor is applied: a frequency below "
         "1&times;10<sup>&minus;5</sup> is shown as it is."
     ) + (
@@ -4695,7 +4702,7 @@ def maf_footnote(datasets=None, reference_only=False, untiered=None, several=Fal
         f"of {'its' if len(untiered) == 1 else 'their'} classic per-sample dictionaries, "
         "which <code>add-variants</code> also copied from "
         f"{'its VCF' if len(untiered) == 1 else 'their VCFs'}, as rounded there: a SNP whose "
-        "<code>AF</code> they give as 0, or not at all, has no frequency, and its MAF is "
+        "<code>AF</code> they give as 0, or not at all, has no frequency, and its AF is "
         "blank." if untiered else ""
     )
 
@@ -4885,6 +4892,9 @@ def _enrich_with_scores(oh_rows, scores_path):
     """
     if not oh_rows or not scores_path or not os.path.isfile(scores_path):
         return 0
+    import observed_haplotypes_companion as _ohc
+    oh_writer_not_scored = _ohc.NOT_SCORED
+    oh_writer_not_in_companion = _ohc.NOT_IN_SCORED_COMPANION
 
     def _canon(text):
         s = str(text or "").strip()
@@ -4921,6 +4931,14 @@ def _enrich_with_scores(oh_rows, scores_path):
         hit = best.get((str(row.get("Chromosome", "")),
                         _canon(row.get("Variant_info_genome"))))
         if not hit:
+            # THE SCORED COMPANION EXISTS AND DOES NOT NAME THIS HAPLOTYPE. Say that,
+            # rather than leaving the writer's "not-scored" -- which means "there is no
+            # scored companion" and, on a row that DOES display a CRISPR-Bulge number
+            # (22 of 905 on a real run; the number comes from the search's own table,
+            # not the scorer's), reads as a status denying a score printed beside it.
+            for _k in ("above_threshold", "score_status"):
+                if not str(row.get(_k, "")).strip() or row.get(_k) == oh_writer_not_scored:
+                    row[_k] = oh_writer_not_in_companion
             continue
         r = hit[1]
         for dst, src in (("above_threshold", "above_threshold"),
@@ -5013,7 +5031,7 @@ def build_table_html(top_df, cols, has_crispr_bulge, datasets="", site_map=None,
     aligned_hdrs = ("Aligned_spacer+PAM", "Aligned_protospacer+PAM_REF",
                     "Aligned_protospacer+PAM")
     observed_hdr = "Observed"
-    maf_hdr = "MAF"
+    maf_hdr = "AF"
     maf_missing_seen = False
     body_rows = []
     for i, (_idx, row) in enumerate(curated.iterrows()):
@@ -5409,9 +5427,11 @@ _SCORE_LEGEND = [
      "(sites-only or unphased) &mdash; conservatively reported, may not exist in any "
      "single genome. Use it to prioritise genuine haplotypes for validation; "
      "<code>putative</code> multi-variant sites warrant the most scrutiny."),
-    ("MAF",
-     "Minor-allele frequency of the variant contributing to this off-target, over the "
-     "genotyped panel (blank for reference sites). <b>When an off-target requires two or "
+    ("AF",
+     "<b>Alternate</b>-allele frequency of the variant contributing to this off-target, "
+     "over the genotyped panel (blank for reference sites) &mdash; not a MINOR-allele "
+     "frequency, so it can exceed 0.5 where the alternate allele is the common one. "
+     "<b>When an off-target requires two or "
      "more co-occurring variants, the value shown is the MINIMUM allele frequency among "
      "them</b> &mdash; a conservative <b>upper bound</b> on how often the full haplotype "
      "(and therefore this off-target) can occur, because the haplotype can be no more "
@@ -5461,7 +5481,7 @@ def build_score_legend_html(untiered=None, gate=None):
                 f" On {named}, <code>--per-sample</code> can still report a dense window by its "
                 "greedy worst-case alignment, which lists the carriers of any of its variants "
                 "rather than its exact cis carriers."),
-            "MAF": (
+            "AF": (
                 f" For {named}, no joint allele frequency is computed"
                 + ("" if _PER_SAMPLE else " under <code>--per-sample</code> either")
                 + ", and each variant's frequency is the <code>AF</code> of "
@@ -5680,7 +5700,7 @@ def render_perfect_match_banner(vp):
         m = s.get("maf")
         if o == "alt":
             if m is not None and m > 0:
-                return f" <em>[variant-created, MAF&nbsp;{m:.2g} &mdash; only in carriers]</em>"
+                return f" <em>[variant-created, AF&nbsp;{m:.2g} &mdash; only in carriers]</em>"
             return " <em>[variant-created &mdash; only in carriers]</em>"
         if o == "ref":
             return " <em>[reference &mdash; present in all genomes]</em>"
@@ -6080,7 +6100,7 @@ def render_html(
             f'no CFD on the {scorer_label()} projection. The <b>Observed</b> verdict is '
             f'this axis&rsquo;s carrier-gate result, so it describes the variants shown '
             f'here (its wording names CFD, which is the gate&rsquo;s own phrasing on '
-            f'both axes). Because <b>Variant</b>, <b>REF/ALT_origin</b>, <b>MAF</b> and '
+            f'both axes). Because <b>Variant</b>, <b>REF/ALT_origin</b>, <b>AF</b> and '
             f'<b>Observed</b> are this axis&rsquo;s while <b>CFD</b> is the other '
             f'one&rsquo;s, a site the two aligners resolve differently can read '
             f'<code>REF/ALT_origin = REF</code> with a dash for Variant and still carry '
@@ -6415,7 +6435,8 @@ def _oh_count_carriers(samples):
 
 
 def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
-                                        merge_window, top_df=None, report_full=False):
+                                        merge_window, top_df=None, report_full=False,
+                                        top_df_cb=None):
     """Bundle ``observed_haplotypes.tsv``: one row per DISTINCT observed variant
     haplotype at every off-target SITE the report shows, however few it carries.
 
@@ -6452,9 +6473,18 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
         # exploded memory; the full download (--report-full) still keeps every site.
         import bisect as _bisect
         _top_index = None
-        if top_df is not None and not report_full:
+        # THE SCOPE IS BOTH TABLES. ``top_df`` is the CFD-ranked top-1000; the report
+        # also shows a CRISPR-Bulge-ranked top-1000 over the SAME search, and this
+        # file's own header says it "serves the CFD-ranked AND the CRISPR-Bulge-ranked
+        # report views". Scoped to the CFD frame alone it covered 453/453 of that
+        # table's variant sites but only 96 of the CRISPR-Bulge table's 440 -- so the
+        # Observed link of two thirds of that table's rows had no haplotypes behind it,
+        # and the header's claim was two-thirds false. The union is the honest scope.
+        # ``top_df_cb`` is optional so an older caller keeps working.
+        _scope_frames = [f for f in (top_df, top_df_cb) if f is not None]
+        if _scope_frames and not report_full:
             _top_index = {}
-            for _tr in top_df.to_dict("records"):
+            for _tr in [r for _f in _scope_frames for r in _f.to_dict("records")]:
                 try:
                     _ts = int(float(str(_oh_get(_tr, _OH_START, "")).strip()))
                 except (TypeError, ValueError):
@@ -6681,7 +6711,28 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
 
         site_map = {}
         for cluster in sites:
-            site_start = min(o["start"] for o in cluster)
+            # THE COORDINATE THE TABLE SHOWS, not the cluster's leftmost member.
+            # The top-1000 tables key a site on Start_coordinate_(highest_CFD) -- the
+            # start of the highest-CFD alignment -- while this used min(start) over the
+            # whole merge window. On a real run the two differed on 184 of 905 rows, so
+            # a reader joining this file to top1000.tsv on (Chromosome, Position)
+            # silently lost 97 of its 453 variant rows, and the column named a
+            # coordinate no row anywhere shows. Same defect the modal heading was fixed
+            # for in 2.10.2; it survived in the FILE because the heading takes the
+            # clicked row's coordinate while this column did not.
+            #
+            # Falls back to the old leftmost member when the cluster has no CFD-axis
+            # observation at all (a CRISPR-Bulge-only site): there is no table
+            # coordinate to agree with, and a site still needs one key.
+            _anchor, _anchor_cfd = None, None
+            for o in cluster:
+                if o.get("axis") != "cfd":
+                    continue
+                _v = _score_val(o.get("cfd"))
+                _v = _v if _v is not None else float("-inf")
+                if _anchor is None or _v > _anchor_cfd:
+                    _anchor, _anchor_cfd = o["start"], _v
+            site_start = _anchor if _anchor is not None else min(o["start"] for o in cluster)
             by_varset = {}  # normalized varset -> merged record
             for obs in cluster:
                 vs = obs["varset"]
@@ -7216,10 +7267,24 @@ def build_report(
         _oh_merge_window = int(_oh_params.get("Merge") or _oh_params.get("merge") or 3)
     except (TypeError, ValueError):
         _oh_merge_window = 3
+    # BUILT HERE, used twice: the companion needs the CRISPR-Bulge table's sites in
+    # its scope (see build_observed_haplotypes_companion), and the table itself is
+    # rendered further down from this same frame. Selecting it twice would risk the
+    # two drifting apart, which is exactly how the Observed link of a row and the
+    # haplotypes behind it stop agreeing.
+    top_crispr_bulge_df = None
+    if has_crispr_bulge:
+        try:
+            top_crispr_bulge_df = select_top_crispr_bulge(ranked_cb, cols, n=top_n)
+        except Exception as exc:  # noqa: BLE001 - the CFD table must still render
+            sys.stderr.write("generate-report: CRISPR-Bulge top-N unavailable: "
+                             "%s\n" % exc)
+            top_crispr_bulge_df = None
     _oh_name, observed_haplotypes_rows, observed_haplotypes_site_map = (
         build_observed_haplotypes_companion(
             df, integrated_tsv, result_dir, staging, _oh_merge_window,
-            top_df=top_df, report_full=report_full
+            top_df=top_df, report_full=report_full,
+            top_df_cb=top_crispr_bulge_df,
         )
     )
     # The full companion was written to the staging dir. Copy it to the result dir
@@ -7286,10 +7351,8 @@ def build_report(
     # Second top-1000 table ranked by CRISPR-Bulge (only when CRISPR-Bulge was computed), with
     # a bundled curated TSV alongside top1000.tsv.
     table_crispr_bulge_html = ""
-    top_crispr_bulge_df = None
-    if has_crispr_bulge:
+    if has_crispr_bulge and top_crispr_bulge_df is not None:
         try:
-            top_crispr_bulge_df = select_top_crispr_bulge(ranked_cb, cols, n=top_n)
             # every column of this table is now its OWN alignment's, not the CFD one's
             cols_cb = cb_axis_cols(top_crispr_bulge_df, cols)
             if len(top_crispr_bulge_df):
@@ -8894,7 +8957,7 @@ def _render_curated_table_html(curated, datasets=""):
     # monospaced so their columns line up with each other, cell under cell
     aligned_hdrs = ("Aligned_spacer+PAM", "Aligned_protospacer+PAM_REF",
                     "Aligned_protospacer+PAM")
-    maf_hdr = "MAF"
+    maf_hdr = "AF"
     maf_missing_seen = False
     body_rows = []
     for _idx, row in curated.iterrows():

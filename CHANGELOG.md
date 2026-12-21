@@ -129,6 +129,40 @@ and the `release-crisprme` skill.
 
 ### Fixed
 
+- **`Site_start` in `observed_haplotypes.tsv` was a coordinate no table row shows.**
+  It was `min(start)` over the merge window while the top-1000 tables key a site on
+  the highest-CFD alignment's start — differing on **184 of 905 rows** on a real run,
+  so a reader joining the companion to `top1000.tsv` on `(Chromosome, Position)`
+  silently lost **97 of its 453** variant rows. It is the same defect the per-site
+  modal's heading was fixed for in this release; it survived in the FILE because the
+  heading takes the clicked row's coordinate and this column did not. Found by an
+  independent verification of the shipped bundle against the reference FASTA and the
+  population VCFs. (The companion merges a site within the merge window and the tables
+  do not, so two table rows can still share one companion cluster — an exact 1:1 join
+  was never possible. What is guaranteed now is that the column never names a
+  coordinate that appears nowhere.)
+- **The companion did not cover the CRISPR-Bulge table.** Its own header says it
+  "serves the CFD-ranked AND the CRISPR-Bulge-ranked report views", but it was scoped
+  to the CFD top-1000 alone: on a real run it covered 453/453 of that table's variant
+  sites and only **96 of the CRISPR-Bulge table's 440**, so two thirds of that table's
+  `Observed` links had no haplotypes behind them. The scope is the union of both
+  tables now.
+- **`MAF` is renamed `AF` in the curated table and every download.** It is the
+  **alternate**-allele frequency — 7 of the top-1000 rows of a real run exceed 0.5, up
+  to 0.93, which a minor-allele frequency cannot do by definition — and
+  `observed_haplotypes.tsv` already called the same quantity `AF`, so the two files
+  now agree. **This renames a published column**: a script reading `MAF` off a curated
+  download will raise rather than silently read the wrong thing. The `--no-maf` flag
+  keeps its name. The legend and footnotes say "alternate" and state that the value
+  can exceed 0.5.
+- **`score_status` said `not-scored` beside a printed score.** One value covered two
+  different absences: "no scored companion was built for this run" and "one was built
+  and holds no row for this haplotype". On a real run **22 rows** read `not-scored`
+  while displaying a CRISPR-Bulge number — true by the value's own definition, since
+  the number comes from the search's table and only the scorer's verdict was missing,
+  but a status denying a score printed on the same row is the exact contradiction this
+  release spent its time removing. The second case now reads
+  `not-in-scored-companion`. Anything testing `== "scored"` is unaffected.
 - **A variant set kept its LEFTMOST score, not its highest.** The per-site
   companion merged a variant set's alignments by taking the first non-`None`
   score, and observations are sorted by coordinate, while the integrated row
