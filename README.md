@@ -2624,7 +2624,10 @@ is under `data/`). Reading top to bottom:
   provenance (Zenodo 10.5281/zenodo.10902445) in `docs/offtarget_risk_summary_METHODS.md`.
 - **`data/observed_haplotypes.tsv`** — **every** observed variant haplotype of the sites the
   report shows, one row each with its variants, rsIDs, mm/bulges,
-  **both** scores, origin, allele frequency, **named carriers**, each haplotype's **phase**, and —
+  **both** scores, **each beside the alignment it was computed on**
+  (`Aligned_protospacer+PAM` is the CFD one, `Aligned_protospacer+PAM_CRISPR_Bulge` its
+  own — on a real run they differ on 41% of the rows carrying both scores), origin,
+  allele frequency, **named carriers**, each haplotype's **phase**, and —
   joined from `haplotype_scores.py`, never recomputed — `above_threshold`, a never-blank
   `score_status`, and the haplotype's rank within its own site (`rank_in_site_by_score`,
   `rank_score_axis`). A row the scorer has no entry for reads `not-scored`, never a blank.

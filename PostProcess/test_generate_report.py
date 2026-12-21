@@ -1241,11 +1241,18 @@ class TestGenerateReport(unittest.TestCase):
             html = gr.render_inputs_criteria(meta)
             return re.search(r'Search mode</td><td>(.*?)</td>', html, re.S).group(1)
 
+        # NOT "Every ... CONFIRMED": a real run emits four phase states, and one of
+        # ours gave not-recorded on 93 of 905 haplotypes. The card points at the per-
+        # haplotype Phase column instead of asserting one value for all of them.
         with_tiers = (
             "<strong>Per-sample</strong> &mdash; per-sample genotypes resolved into observed "
-            "haplotypes. Every per-sample haplotype is reported with CONFIRMED cis phasing, named "
-            "carrier samples and exact joint allele frequency (the per-sample resolution "
-            "genotyped panels are built for).")
+            "haplotypes, with named carrier samples and exact joint allele frequency (the "
+            "per-sample resolution genotyped panels are built for). Each haplotype carries its "
+            "own cis phase in the <code>Phase</code> column of "
+            "<code>observed_haplotypes.tsv</code>: <code>CONFIRMED</code> (seen in cis on one "
+            "real phased haplotype), <code>PUTATIVE</code> (not resolvable), "
+            "<code>not-recorded</code>, or <code>not-computed-on-this-path</code> &mdash; the "
+            "last two being facts about the RUN, not about the haplotype.")
         for meta in (base, {**base, "untiered": []}):
             self.assertEqual(row(meta), with_tiers)
         self.assertEqual(
@@ -1538,9 +1545,13 @@ class TestGenerateReport(unittest.TestCase):
             with zipfile.ZipFile(out) as zf:
                 return zf.read("report.html").decode("utf-8")
 
-        confirmed = "Every per-sample haplotype is reported with CONFIRMED cis phasing"
         html = report("tiered")
-        self.assertIn(confirmed, html)
+        # the card must NOT claim one phase for every haplotype -- it names the column
+        # and all four states it can take
+        self.assertNotIn("Every per-sample haplotype", html)
+        for state in ("CONFIRMED", "PUTATIVE", "not-recorded",
+                      "not-computed-on-this-path"):
+            self.assertIn(state, html, state)
         self.assertNotIn("dict-less tiers", html)
         with open(os.path.join(rd, ".untiered_datasets"), "w") as h:
             h.write("hg38_1000G_HGDP\n")
@@ -1555,7 +1566,8 @@ class TestGenerateReport(unittest.TestCase):
                      "On " + named + ", a dense window flagged in",
                      "For " + named + ", no joint allele frequency is computed"):
             self.assertIn(said, html)
-        self.assertNotIn(confirmed, html)
+        # the untiered run must not get the fully-tiered per-sample sentence
+        self.assertNotIn("Each haplotype carries its own cis phase", html)
         # a population-level search records them too: its report qualifies the AF texts the
         # same way, and says what --per-sample gives there
         with open(os.path.join(rd, ".search_mode"), "w") as h:
@@ -3988,6 +4000,20 @@ class TestGenerateReport(unittest.TestCase):
         # exactly one modal emitted, keyed by the stable id
         self.assertEqual(list(oh_modals), ["ohm-chrX-400"])
         self.assertIn('class="oh-modal"', oh_modals["ohm-chrX-400"])
+        # WIRING: the modal must be headed with the coordinate of the ROW that opens
+        # it, not the cluster's Site_start. Re-run with haps whose Site_start differs
+        # from the row's start -- the real case, where a site's alignments span the
+        # merge window -- so that a heading of 398 proves build_table_html stopped
+        # passing row_start through and the reader is looking at a modal titled as
+        # another site.
+        shifted = [{**h, "Site_start": "398"} for h in haps]
+        oh_modals2 = {}
+        gr.build_table_html(
+            top_df, cols, has_crispr_bulge=False, site_map={("chrX", "400"): shifted},
+            oh_modals=oh_modals2, oh_download_name="observed_haplotypes.tsv",
+        )
+        self.assertIn("chrX:400", oh_modals2["ohm-chrX-400"])
+        self.assertNotIn("chrX:398", oh_modals2["ohm-chrX-400"])
 
         # ---- (3) a single-haplotype site adds NO link / NO modal -------------
         oh_modals2 = {}
@@ -4175,6 +4201,115 @@ class TestGenerateReport(unittest.TestCase):
         self.assertIn("2 variant combinations (worst-case)", html)            # site has K=2
         # the CRISPR-Bulge-ranked table is present (both scorers shown)
         self.assertIn("top1000_crispr_bulge.tsv", html)
+
+    def test_the_manifest_names_the_axis_of_each_curated_download(self):
+        """The two top-1000 TSVs share a header but not an axis.
+
+        A reader joining them offline on (Chromosome, Position) gets two mismatch
+        counts and two variant sets for one site, and until this the only explanation
+        lived in the HTML caption -- which nobody reading the TSVs has open. A `#`
+        provenance block cannot carry it: extract_flanks.read_rows keys its outputs on
+        the RAW row index of this file and does not skip comments, so a comment line
+        would shift every join. The manifest is the one place in the bundle that can
+        say it without touching a byte a consumer parses.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        out_zip = os.path.join(rd, "oh_manifest_report.zip")
+        gr.build_report(result_dir=rd, integrated_tsv=itsv, out_zip=out_zip,
+                        samplesid_dir=self.sid_dir)
+        with zipfile.ZipFile(out_zip) as zf:
+            man = json.loads(zf.read("data/run_manifest.json").decode("utf-8"))
+            names = zf.namelist()
+        self.assertIn("downloads", man,
+                      "run_manifest.json must say which alignment each curated "
+                      "download is on")
+        dl = man["downloads"]
+        for fname, axis in (("top1000.tsv", "highest_CFD"),
+                            ("top1000_crispr_bulge.tsv", "highest_CRISPR_BULGE")):
+            self.assertIn(fname, dl)
+            self.assertEqual(dl[fname]["alignment"], axis)
+            self.assertTrue(dl[fname]["note"].strip())
+            # the file it describes is actually in the bundle
+            self.assertIn("data/" + fname, names)
+        self.assertNotEqual(dl["top1000.tsv"]["ranked_by"],
+                            dl["top1000_crispr_bulge.tsv"]["ranked_by"])
+        # the CRISPR-Bulge note must warn about the CFD column it does NOT own, which
+        # is the one cell of that row that comes from the other alignment
+        self.assertIn("CFD", dl["top1000_crispr_bulge.tsv"]["note"])
+        self.assertIn("CFD_ref", dl["top1000_crispr_bulge.tsv"]["note"])
+
+    def test_the_exclusion_note_sits_under_the_table_it_speaks_for(self):
+        """"Not in this table" needs a referent on the PAGE, not just in the string.
+
+        The note is computed on the CFD axis and names top1000.tsv, but it was
+        interpolated at the top of Section 6, above BOTH the "Ranked by CFD score" and
+        "Ranked by CRISPR-Bulge" subsections -- so "this table" pointed at two tables,
+        one of which excludes on a different axis entirely.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        _names, html = self._oh_build(rd, itsv)
+        i_head = html.index("6. Top 1000 putative off-targets")
+        i_cfd = html.index("Ranked by CFD score", i_head)
+        i_cb = html.index("Ranked by", i_cfd + 1)
+        note = html.find("Not in this table", i_head)
+        if note == -1:          # the fixture may exclude nothing at all
+            self.skipTest("this fixture has no excluded rows, so no note is rendered")
+        self.assertGreater(note, i_cfd,
+                           "the exclusion note must follow the CFD heading, not "
+                           "precede both tables")
+        self.assertLess(note, i_cb,
+                        "the exclusion note must stay inside the CFD subsection")
+
+    def test_build_report_threads_the_cb_axis_into_its_table_and_tsv(self):
+        """THE SEAM, not the helpers.
+
+        cb_axis_cols and gate_prefix were each covered by a direct unit test, so
+        removing either from build_report's two CRISPR-Bulge call sites left the whole
+        suite green -- helper correct, wiring silent. This records what those two
+        callees actually receive, which is what the mutation takes away.
+        """
+        rd = os.path.join(self.tmp, "seam_rd")
+        os.makedirs(rd)
+        shutil.copy(self.tsv, os.path.join(rd, os.path.basename(self.tsv)))
+        seen = {"table": [], "tsv": []}
+        real_table, real_tsv = gr.build_table_html, gr.write_top1000_tsv
+
+        def spy_table(top_df, cols, *a, **kw):
+            if kw.get("gate_prefix") == "_gate_cb":
+                self._seam_cb_frame = top_df
+            seen["table"].append((dict(cols), kw.get("gate_prefix", "_gate_cfd")))
+            return real_table(top_df, cols, *a, **kw)
+
+        def spy_tsv(top_df, cols, has_cb, path, **kw):
+            seen["tsv"].append((dict(cols), kw.get("gate_prefix", "_gate_cfd"),
+                                os.path.basename(path)))
+            return real_tsv(top_df, cols, has_cb, path, **kw)
+
+        with mock.patch.object(gr, "build_table_html", spy_table), \
+             mock.patch.object(gr, "write_top1000_tsv", spy_tsv):
+            gr.build_report(result_dir=rd, samplesid_dir=self.sid_dir,
+                            out_zip=os.path.join(self.tmp, "seam_report.zip"))
+
+        cb_tsv = [x for x in seen["tsv"] if "crispr_bulge" in x[2]]
+        self.assertTrue(cb_tsv, "build_report wrote no CRISPR-Bulge TSV")
+        cols, prefix, _name = cb_tsv[0]
+        self.assertEqual(prefix, "_gate_cb",
+                         "the CRISPR-Bulge TSV was written with the CFD gate")
+        # the CFD table must keep its own gate
+        cfd_tsv = [x for x in seen["tsv"] if "crispr_bulge" not in x[2]]
+        self.assertTrue(cfd_tsv)
+        self.assertEqual(cfd_tsv[0][1], "_gate_cfd")
+        # the rendered table, not only the download
+        cb_tables = [x for x in seen["table"] if x[1] == "_gate_cb"]
+        self.assertTrue(cb_tables, "no table was rendered with the CRISPR-Bulge gate")
+        # The COLUMN repointing cannot be asserted on this fixture: it carries no
+        # (highest_CRISPR_BULGE) columns, so cb_axis_cols is correctly a no-op here.
+        # What CAN be checked is that the cols handed to the CRISPR-Bulge table are
+        # whatever cb_axis_cols makes of that frame -- which fails if the call site
+        # stops applying it to a frame that does have them.
+        cb_frames = [x for x in seen["table"] if x[1] == "_gate_cb"]
+        self.assertEqual(cb_frames[0][0], gr.cb_axis_cols(
+            self._seam_cb_frame, cfd_tsv[0][0]))
 
     def test_oh_small_companion_bundled_in_slim(self):
         """(a) A small companion ships in the slim bundle with a working download
@@ -5440,3 +5575,392 @@ class TestPhaseEndToEnd(unittest.TestCase):
             fh.write(b"#Chromosome\tPosition\n\xff\xfe not a table \x00\x00\n")
         rows = self._build(d)
         self.assertTrue(rows, "the companion bundle still builds")
+
+
+class TheModalAgreesWithTheRowThatOpensIt(unittest.TestCase):
+    """A reader clicks a row to ask "is this real in a person, and who?".
+
+    Found by an FDA-lens review of the shipped report: the modal was headed with the
+    CLUSTER's leftmost coordinate (`min(start)` over the merge window) while the link
+    is keyed on the row's own `Start_coordinate_(highest_CFD)`. On the real report
+    chr8:25178138 opened a modal headed chr8:25178136 -- 55 of its modals were titled
+    at a coordinate no row showed, which reads as a different site.
+    """
+
+    @staticmethod
+    def _haps():
+        base = {"Chromosome": "chr8", "Site_start": "25178136", "Strand": "+",
+                "Variant_info_genome": "chr8_25178153_G_C",
+                "Aligned_protospacer+PAM": "ACGTACGTACGTACGTAAAGG",
+                "Mismatches": "4", "Bulges": "1", "Bulge_type": "RNA",
+                "CFD": "0.005", "CRISPR_Bulge": "3.39e-14", "Origin": "alt",
+                "AF": "0.0049", "Phase": "CONFIRMED", "rsIDs": "rs111245518",
+                "N_carriers": "39", "Carriers": "HG02334"}
+        return [base, {**base, "Variant_info_genome": "chr8_25178154_A_G",
+                       "CFD": "0.052", "Phase": "PUTATIVE"}]
+
+    def test_the_heading_is_the_rows_coordinate_not_the_clusters(self):
+        modal = gr._oh_modal_html("ohm-chr8-25178138", self._haps(),
+                                  "observed_haplotypes.tsv", row_start="25178138")
+        self.assertIn("chr8:25178138 (+)", modal)
+        self.assertNotIn("chr8:25178136 (+)", modal)
+
+    def test_without_a_row_coordinate_it_still_renders(self):
+        """The helper is called directly in tests and must not require the new arg."""
+        modal = gr._oh_modal_html("ohm-x", self._haps(), "observed_haplotypes.tsv")
+        self.assertIn("chr8:25178136 (+)", modal)
+
+    def test_the_modal_shows_each_haplotypes_phase(self):
+        """The inputs card points the reader at the Phase column; a phase asserted in
+        prose and shown nowhere is a claim with no evidence on screen."""
+        modal = gr._oh_modal_html("ohm-x", self._haps(), "observed_haplotypes.tsv")
+        self.assertIn("<th>Phase</th>", modal)
+        self.assertIn("CONFIRMED", modal)
+        self.assertIn("PUTATIVE", modal)
+
+
+class AVariantSetKeepsItsHighestScore(unittest.TestCase):
+    """The companion must agree with the row that links to it.
+
+    Observations are sorted by COORDINATE before the varset merge, so taking the first
+    non-None score took the LEFTMOST alignment's, while the integrated row keeps the
+    highest-CFD one. Measured on a real 2.10.2 run before this fix: two rows of
+    observed_haplotypes.tsv carried `above_threshold=yes` beside a displayed
+    CRISPR-Bulge of 1.77e-09 and 2.26e-18 -- the verdict, which _enrich_with_scores
+    computes on the BEST alignment, contradicting the score printed next to it. A
+    reader who filters that file on the score instead of the flag drops a flagged risk.
+
+    Driven through the real build_observed_haplotypes_companion, not a copy of its
+    merge loop: a re-implementation here would pass whatever the test itself did.
+    """
+
+    _HEADER = [
+        "Chromosome", "Spacer+PAM",
+        "Start_coordinate_(highest_CFD)", "Strand_(highest_CFD)",
+        "REF/ALT_origin_(highest_CFD)", "Variant_info_genome_(highest_CFD)",
+        "Variant_rsID_(highest_CFD)", "Variant_MAF_(highest_CFD)",
+        "Variant_samples_(highest_CFD)", "Mismatches_(highest_CFD)",
+        "Bulges_(highest_CFD)", "Bulge_type_(highest_CFD)",
+        "CFD_score_(highest_CFD)",
+        "Aligned_protospacer+PAM_ALT_(highest_CFD)",
+        "REF/ALT_origin_(highest_CRISPR_BULGE)",
+        "Variant_info_genome_(highest_CRISPR_BULGE)",
+        "Variant_samples_(highest_CRISPR_BULGE)",
+        "Variant_MAF_(highest_CRISPR_BULGE)",
+        "CRISPR_BULGE_score_(highest_CRISPR_BULGE)",
+        "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)",
+    ]
+
+    def _row(self, start, cfd, cb, varset, aln):
+        return ["chrX", _GUIDE, str(start), "+",
+                "alt", varset, "rs1", "0.01", "HG00096", "2", "0", "NA",
+                cfd, aln,
+                "alt", varset, "HG00096", "0.01", cb, aln]
+
+    def _companion(self, rows):
+        import pandas as pd
+        from generate_report import build_observed_haplotypes_companion
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        staging = os.path.join(tmp, "staging"); os.makedirs(staging)
+        df = pd.DataFrame(rows, columns=self._HEADER)
+        name, oh_rows, _site_map = build_observed_haplotypes_companion(
+            df, os.path.join(tmp, "x_integrated_results.tsv"), tmp, staging,
+            merge_window=3)
+        return {r["Variant_info_genome"]: r for r in oh_rows}
+
+    def test_the_leftmost_alignment_does_not_win_on_score(self):
+        """Two alignments of ONE variant set inside the merge window, the weak one
+        leftmost -- exactly the shape that produced 2.26e-18 beside above_threshold=yes."""
+        by_vs = self._companion([
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "ACGTACGTACGTACGTAAAGG"),
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "ACGTACGTACGTACGTCCCGG"),
+            # a second variant set so the site has >=2 and is emitted
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "ACGTACGTACGTACGTGGGGG"),
+        ])
+        rec = by_vs["chrX_400_T_A"]
+        self.assertEqual(rec["CFD"], "0.7470", rec)
+        self.assertEqual(rec["CRISPR_Bulge"], "0.16747", rec)
+        # the geometry must travel with the score: a number beside the alignment that
+        # cannot produce it is the same defect in a different place
+        self.assertEqual(rec["Aligned_protospacer+PAM"], "ACGTACGTACGTACGTCCCGG", rec)
+
+    def test_order_does_not_change_the_answer(self):
+        a = self._companion([
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "AAA"),
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "CCC"),
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "GGG")])["chrX_400_T_A"]
+        b = self._companion([
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "CCC"),
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "AAA"),
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "GGG")])["chrX_400_T_A"]
+        self.assertEqual((a["CFD"], a["CRISPR_Bulge"]),
+                         (b["CFD"], b["CRISPR_Bulge"]))
+
+
+class ACbOnlyVariantSetAlsoKeepsItsBestAlignment(unittest.TestCase):
+    """A variant set the CFD axis never names must not show a score its alignment
+    cannot produce.
+
+    Maxing the score while leaving the geometry at the leftmost observation printed
+    CRISPR-Bulge 0.90 beside a 6-mismatch alignment whose own score was 1e-10 --
+    introduced while fixing the same defect on the CFD axis, and caught in review.
+    """
+
+    def test_the_alignment_is_the_one_that_scored(self):
+        import pandas as pd
+        from generate_report import build_observed_haplotypes_companion
+        hdr = AVariantSetKeepsItsHighestScore._HEADER
+
+        def cb_only(start, cb, aln):
+            # CFD axis is `ref` for this varset: it exists only on the CB axis
+            return ["chrX", _GUIDE, str(start), "+",
+                    "ref", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA",
+                    "alt", "chrX_400_T_A", "HG00096", "0.01", cb, aln]
+
+        def other(start):
+            return ["chrX", _GUIDE, str(start), "+",
+                    "alt", "chrX_401_C_G", "rs2", "0.02", "HG1", "3", "0", "NA",
+                    "0.30", "GGG", "ref", "NA", "NA", "NA", "NA", "NA"]
+
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        staging = os.path.join(tmp, "staging"); os.makedirs(staging)
+        df = pd.DataFrame([cb_only(400, "1e-10", "AAAAAAAAAAAAAAAAAAAAA"),
+                           cb_only(402, "0.90", "CCCCCCCCCCCCCCCCCCCCC"),
+                           other(401)], columns=hdr)
+        _n, rows, _m = build_observed_haplotypes_companion(
+            df, os.path.join(tmp, "x_integrated_results.tsv"), tmp, staging,
+            merge_window=3)
+        rec = {r["Variant_info_genome"]: r for r in rows}["chrX_400_T_A"]
+        self.assertEqual(rec["CRISPR_Bulge"], "0.90", rec)
+        self.assertEqual(rec["Aligned_protospacer+PAM"],
+                         "CCCCCCCCCCCCCCCCCCCCC", rec)
+
+
+class TheCrisprBulgeTableRendersItsOwnAxis(unittest.TestCase):
+    """The table ranked by CRISPR-Bulge must show the alignment the score belongs to.
+
+    It was rendered with the CFD projection's columns: on a real genome-wide run the
+    alignment differed from the CB one on 606 of 1000 rows and Mismatches on 251, so an
+    investigator ordering primers from it was reading an alignment that is not the one
+    the row was ranked on. Three separate things have to move together -- the columns,
+    the exclusion filter, and the carrier gate -- so each is asserted.
+    """
+
+    def _frame(self):
+        import pandas as pd
+        return pd.DataFrame([{
+            "Chromosome": "chr1", "Spacer+PAM": _GUIDE,
+            # CFD axis: 2 bulges, one alignment
+            "Start_coordinate_(highest_CFD)": "100", "Strand_(highest_CFD)": "+",
+            "Mismatches_(highest_CFD)": "1", "Bulges_(highest_CFD)": "2",
+            "Mismatches+bulges_(highest_CFD)": "3",
+            "Aligned_protospacer+PAM_ALT_(highest_CFD)": "CFDALIGNMENT",
+            "CFD_score_(highest_CFD)": "0.40",
+            "Variant_info_genome_(highest_CFD)": "chr1_100_A_G",
+            # CB axis: its own alignment, one bulge, a DIFFERENT variant set
+            "Start_coordinate_(highest_CRISPR_BULGE)": "100",
+            "Strand_(highest_CRISPR_BULGE)": "+",
+            "Mismatches_(highest_CRISPR_BULGE)": "2",
+            "Bulges_(highest_CRISPR_BULGE)": "1",
+            "Mismatches+bulges_(highest_CRISPR_BULGE)": "3",
+            "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)": "CBALIGNMENT",
+            "CRISPR_BULGE_score_(highest_CRISPR_BULGE)": "0.50",
+            "Variant_info_genome_(highest_CRISPR_BULGE)": "chr1_200_C_T",
+        }])
+
+    def test_the_columns_come_from_the_crispr_bulge_projection(self):
+        df = self._frame()
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        cb = gr.cb_axis_cols(df, cols)
+        self.assertEqual(cb["aln_alt"], "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)")
+        self.assertEqual(cb["bulges"], "Bulges_(highest_CRISPR_BULGE)")
+        self.assertEqual(cb["var_genome"], "Variant_info_genome_(highest_CRISPR_BULGE)")
+        # cfd/start/strand deliberately stay: no CFD on the CB projection, and the
+        # coordinate is the site identity the modal and the companion share
+        self.assertEqual(cb["cfd"], cols["cfd"])
+        self.assertEqual(cb["pos"], cols["pos"])
+        self.assertEqual(cb["strand"], cols["strand"])
+
+    def test_the_rendered_table_shows_the_crispr_bulge_alignment(self):
+        df = self._frame()
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        frame = gr.build_curated_frame(df, gr.cb_axis_cols(df, cols), True)
+        row = frame.iloc[0].to_dict()
+        self.assertEqual(row["Aligned_protospacer+PAM"], "CBALIGNMENT", row)
+        self.assertEqual(row["Bulges"], "1", row)
+
+    def test_the_exclusion_filter_uses_the_axis_the_table_shows(self):
+        """Filtering on the CFD mm+b let rows whose CB alignment needs <=1 edit into a
+        table whose own note says those are excluded."""
+        import pandas as pd
+        df = self._frame()
+        df.loc[0, "Mismatches+bulges_(highest_CRISPR_BULGE)"] = "1"   # out by its own axis
+        df.loc[0, "Mismatches+bulges_(highest_CFD)"] = "3"            # in by the other
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        self.assertEqual(len(gr.select_top_crispr_bulge(df, cols)), 0)
+
+    def test_the_gate_verdict_follows_the_variants_shown(self):
+        """The gate has a verdict per alignment block. Reading the CFD one beside
+        CB-axis variants described a variant set the row does not show -- on a real run
+        the two axes name a different set on 16% of CB-scored rows."""
+        df = self._frame()
+        # the TIER decides whether a verdict is shown and the LABEL is what is shown,
+        # so the two axes are given DIFFERENT tiers here: reading the tier from one
+        # block and the label from the other must not pass.
+        df["_gate_cfd_tier"] = "B"          # not a gated tier -> no CFD verdict
+        df["_gate_cfd_label"] = "CFD-AXIS-VERDICT"
+        df["_gate_cb_tier"] = "A"           # gated -> the CB verdict is shown
+        df["_gate_cb_label"] = "CB-AXIS-VERDICT"
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        cb_frame = gr.build_curated_frame(df, gr.cb_axis_cols(df, cols), True,
+                                          gate_prefix="_gate_cb")
+        self.assertEqual(cb_frame.iloc[0]["Observed"], "CB-AXIS-VERDICT")
+        # and the CFD table must not borrow the CB axis's verdict
+        cfd_frame = gr.build_curated_frame(df, cols, True)
+        self.assertNotIn("CB-AXIS-VERDICT", str(cfd_frame.iloc[0]["Observed"]))
+
+
+class TheLimitationsBlockFitsTheRun(unittest.TestCase):
+    """What was NOT searched, stated on the report -- and never claiming more than the
+    run did. A reference-only search has no panel, so saying "its allele frequencies are
+    not the intended patient population's" would describe data it never read."""
+
+    @staticmethod
+    def _meta(reference_only):
+        return {"reference_only": reference_only, "genome": "hg38", "mm": "4",
+                "bdna": "1", "brna": "1", "max_edits": "6"}
+
+    def test_a_variant_search_states_the_panel_limits(self):
+        html = gr.render_inputs_criteria(self._meta(False))
+        self.assertIn("Limitations of this analysis", html)
+        self.assertIn("Structural variants", html)
+        self.assertIn("patient population", html)
+
+    def test_a_reference_only_search_claims_no_panel(self):
+        html = gr.render_inputs_criteria(self._meta(True))
+        self.assertIn("Limitations of this analysis", html)
+        self.assertIn("no variant data at all", html)
+        self.assertNotIn("patient population", html)
+        self.assertNotIn("Structural variants", html)
+
+    def test_the_budget_is_the_runs_own(self):
+        """A block naming another run's budget would be worse than none."""
+        html = gr.render_inputs_criteria({**self._meta(False), "mm": "7",
+                                          "bdna": "2", "brna": "0", "max_edits": "9"})
+        self.assertIn("7 mismatches", html)
+        self.assertIn("at most 9 total", html)
+
+
+class TheCompanionNeverWritesABlankCell(unittest.TestCase):
+    """The header block promises a stated reason in every cell, never a blank.
+
+    ``dict.get(key, default)`` keeps that promise only for a MISSING key. A key present
+    with "" or None -- which an upstream that writes a field unconditionally produces
+    the moment it has nothing to put there -- wrote an EMPTY cell under a header saying
+    there are none. An empty cell reads as "no" to a spreadsheet and as zero to a
+    filter, which is exactly the misreading the never-blank rule exists to prevent.
+    """
+
+    def test_an_empty_value_falls_back_like_a_missing_one(self):
+        import observed_haplotypes_companion as ohc
+        tmp = tempfile.mkdtemp(prefix="ohc_blank_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "observed_haplotypes.tsv")
+        header = ohc.COMPANION_HEADER.split("\t")
+        # one row with EVERY field present but empty, one with the same fields absent:
+        # the two must come out identical, which is what "falls back like a missing
+        # one" means.
+        empty = {h: "" for h in header}
+        empty["Chromosome"], empty["Site_start"] = "chr1", "100"
+        absent = {"Chromosome": "chr1", "Site_start": "100"}
+        ohc.write_companion(out, [empty, absent])
+        # COMPANION_HEADER itself starts with "#", so dropping comment lines leaves
+        # the data rows exactly -- no slice, which would silently eat one of them.
+        rows = [l.rstrip("\n").split("\t") for l in open(out)
+                if not l.startswith("#")]
+        self.assertEqual(len(rows), 2)
+        for i, row in enumerate(rows):
+            self.assertEqual(len(row), len(header))
+            blanks = [header[j] for j, v in enumerate(row) if v.strip() == ""]
+            self.assertEqual(blanks, [],
+                             f"row {i} wrote a blank cell in {blanks}")
+        self.assertEqual(rows[0], rows[1],
+                         "a present-but-empty field must write what a missing one does")
+
+
+class BothAlignmentsReachTheCompanion(unittest.TestCase):
+    """Each score must sit beside the alignment it was computed on.
+
+    The file carried two scores and one alignment, so the CRISPR-Bulge number sat next
+    to the CFD alignment whenever the two aligners placed the haplotype differently --
+    on a real genome-wide run, 256 of the 624 rows carrying both scores (41%). The best
+    CB observation's alignment was discarded outright when a CFD axis existed, so the
+    file could not show it at all.
+    """
+
+    _HEADER = AVariantSetKeepsItsHighestScore._HEADER
+
+    def _rows(self):
+        # ONE variant set, two observations: the CFD axis names one alignment, the CB
+        # axis a different one. Before the fix both columns showed the CFD string.
+        cfd = ["chrX", _GUIDE, "400", "+",
+               "alt", "chrX_400_T_A", "rs1", "0.01", "HG00096", "2", "0", "NA",
+               "0.90", "CFDALIGNMENTHERE",
+               "ref", "NA", "NA", "NA", "NA", "NA"]
+        cb = ["chrX", _GUIDE, "401", "+",
+              "ref", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA",
+              "alt", "chrX_400_T_A", "HG00096", "0.01", "0.77", "CBALIGNMENTHERE"]
+        other = ["chrX", _GUIDE, "402", "+",
+                 "alt", "chrX_402_C_G", "rs2", "0.02", "HG1", "3", "0", "NA",
+                 "0.30", "GGG", "ref", "NA", "NA", "NA", "NA", "NA"]
+        return [cfd, cb, other]
+
+    def _companion(self, rows):
+        import pandas as pd
+        from generate_report import build_observed_haplotypes_companion
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        staging = os.path.join(tmp, "staging"); os.makedirs(staging)
+        _n, oh_rows, _m = build_observed_haplotypes_companion(
+            pd.DataFrame(rows, columns=self._HEADER),
+            os.path.join(tmp, "x_integrated_results.tsv"), tmp, staging, merge_window=3)
+        return {r["Variant_info_genome"]: r for r in oh_rows}
+
+    def test_each_score_sits_beside_its_own_alignment(self):
+        rec = self._companion(self._rows())["chrX_400_T_A"]
+        self.assertEqual(rec["Aligned_protospacer+PAM"], "CFDALIGNMENTHERE", rec)
+        self.assertEqual(rec["Aligned_protospacer+PAM_CRISPR_Bulge"],
+                         "CBALIGNMENTHERE", rec)
+        self.assertNotEqual(rec["Aligned_protospacer+PAM"],
+                            rec["Aligned_protospacer+PAM_CRISPR_Bulge"])
+
+    def test_a_varset_with_no_crispr_bulge_axis_reads_NA_not_the_cfd_alignment(self):
+        """A CFD alignment silently standing in for a missing CB one would be the same
+        defect, inverted: a column that looks populated and is not its own."""
+        rows = [r for r in self._rows() if r[18] in ("NA",)]      # drop the CB-axis row
+        rows.append(["chrX", _GUIDE, "403", "+",
+                     "alt", "chrX_403_G_A", "rs3", "0.01", "HG2", "2", "0", "NA",
+                     "0.20", "ZZZ", "ref", "NA", "NA", "NA", "NA", "NA"])
+        rec = self._companion(rows)["chrX_400_T_A"]
+        self.assertEqual(rec["Aligned_protospacer+PAM_CRISPR_Bulge"], "NA", rec)
+
+    def test_the_header_and_the_row_stay_the_same_width(self):
+        import observed_haplotypes_companion as oh
+        rec = self._companion(self._rows())["chrX_400_T_A"]
+        cols = oh.COMPANION_HEADER.lstrip("#").split("\t")
+        self.assertEqual(len(cols), 22)
+        self.assertIn("Aligned_protospacer+PAM_CRISPR_Bulge", cols)
+        # the two alignments sit next to each other, so a reader (and write_companion's
+        # positional row build) cannot transpose them
+        self.assertEqual(cols[cols.index("Aligned_protospacer+PAM") + 1],
+                         "Aligned_protospacer+PAM_CRISPR_Bulge")
+        # and write_companion emits exactly as many fields as the header names
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "oh.tsv")
+        oh.write_companion(out, [rec])
+        body = [l for l in io.open(out, encoding="utf-8") if not l.startswith("#")]
+        self.assertTrue(body, "no data row written")
+        self.assertEqual(len(body[0].rstrip("\n").split("\t")), len(cols))

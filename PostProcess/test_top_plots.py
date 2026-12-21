@@ -407,9 +407,17 @@ class TestReportTopViews(unittest.TestCase):
         return files
 
     @staticmethod
-    def section(html, heading):
-        """The text of a section from its heading to its first subsection."""
-        return html.split(f"<h2>{heading}</h2>", 1)[1].split("<h3", 1)[0]
+    def section(html, heading, stop="<h3"):
+        """The text of a section from its heading to ``stop`` (default: its first
+        subsection).
+
+        Section 6 needs a later boundary. Its exclusion note is computed on the CFD
+        axis and names top1000.tsv, so it is rendered UNDER the "Ranked by CFD score"
+        heading rather than above both subsections -- above both, "this table" pointed
+        at two tables, the second of which excludes on a different axis entirely. The
+        note is still exactly once in the CFD subsection, which is what this asserts.
+        """
+        return html.split(f"<h2>{heading}</h2>", 1)[1].split(stop, 1)[0]
 
     @staticmethod
     def sites(tsv_text):
@@ -433,9 +441,22 @@ class TestReportTopViews(unittest.TestCase):
              "<code>top1000.tsv</code></a>): "),
         ):
             with self.subTest(section=heading):
-                text = self.section(html, heading)
+                # Section 6 runs to the CRISPR-Bulge subsection, not to its first
+                # <h3>: the note sits under "Ranked by CFD score", the table it
+                # speaks for. It must NOT reach the CRISPR-Bulge one.
+                stop = ("<h3 style=\"margin:1.4em 0 0.3em 0\">Ranked by"
+                        if heading.startswith("6.") else "<h3")
+                text = self.section(html, heading, stop)
                 self.assertIn(view + found + panel + "), the perfect matches first; the 2 "
                               "with 1 mismatch or bulge are also in " + one + ".", text)
+                if heading.startswith("6."):
+                    # and it is UNDER the CFD heading, not floating above both tables
+                    # where "this table" has no referent. Widening the slice above
+                    # would otherwise let the old placement pass.
+                    self.assertGreater(text.index(view),
+                                       text.index("Ranked by CFD score"),
+                                       "the exclusion note must follow the CFD "
+                                       "heading, not precede both tables")
         # the views themselves are as before: no site with 0 or 1 in top1000.tsv ...
         top = self.sites(files["data/top1000.tsv"])
         self.assertEqual(sorted(m for *_, m in top), [2, 4, 5])
