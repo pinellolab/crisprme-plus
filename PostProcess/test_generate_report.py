@@ -51,6 +51,7 @@ import inspect
 import shutil
 import unittest.mock as mock
 import builtins
+import csv
 import io
 import json
 import os
@@ -285,10 +286,10 @@ class TestGenerateReport(unittest.TestCase):
         # export, and that the default keeps it.
         _, _, extract = self._build_and_extract()
         default_hdr = self._read(self._dpath(extract, "top1000.tsv")).splitlines()[0].split("\t")
-        self.assertIn("MAF", default_hdr)  # default: MAF present
+        self.assertIn("AF", default_hdr)   # default: the AF column is present
         _, _, extract2 = self._build_and_extract(drop_maf=True)
         drop_hdr = self._read(self._dpath(extract2, "top1000.tsv")).splitlines()[0].split("\t")
-        self.assertNotIn("MAF", drop_hdr)  # --no-maf: MAF gone everywhere
+        self.assertNotIn("AF", drop_hdr)   # --no-maf: the AF column is gone
 
     def test_zip_layout_report_at_root_rest_under_data(self):
         # DEFAULT is the SLIM report: report.html at the top level, the summary layer
@@ -460,7 +461,7 @@ class TestGenerateReport(unittest.TestCase):
                 "Mismatches+bulges", "Perfect_match", "CFD", "CFD_ref",
                 "CRISPR-Bulge", "CRISPR-Bulge_ref",
                 "REF/ALT_origin",
-                "PAM_creation", "Variant", "Observed", "MAF", "Gene", "Gene_distance_kb",
+                "PAM_creation", "Variant", "Observed", "AF", "Gene", "Gene_distance_kb",
                 "Gene_region", "GENCODE", "ENCODE", "DHS", "COSMIC_cancer_gene",
                 "IntOGen_cancer_driver",
                 "High_complexity_region",
@@ -1321,7 +1322,7 @@ class TestGenerateReport(unittest.TestCase):
             "classic per-sample dictionaries (an indel's, of the index's indel log), which "
             "<code>add-variants</code> copied from its VCF, as rounded there (a rare variant can "
             "read 0). A variant whose <code>AF</code> they give as 0, or not at all, has no "
-            "frequency, and its MAF is then blank. "))
+            "frequency, and its AF is then blank. "))
         self.assertIn("<code>hg38_&lt;x&gt;</code>, which have no dict-less tiers, it is instead "
                       "the <code>AF</code> of their classic per-sample dictionaries (an indel's, of "
                       "the index's indel log), which <code>add-variants</code> copied from their "
@@ -1329,7 +1330,7 @@ class TestGenerateReport(unittest.TestCase):
 
         # the MAF footnote under the top-1000 tables (Section 6)
         foot = gr.maf_footnote("hg38+1000G")
-        self.assertTrue(foot.startswith("MAF = combined-panel minor/alternate allele frequency. "))
+        self.assertTrue(foot.startswith("AF = combined-panel ALTERNATE-allele frequency. "))
         self.assertTrue(foot.endswith("No floor is applied: a frequency below "
                                       "1&times;10<sup>&minus;5</sup> is shown as it is."))
         self.assertEqual(gr.maf_footnote("hg38+1000G", untiered=[]), foot)
@@ -1342,7 +1343,7 @@ class TestGenerateReport(unittest.TestCase):
             " For " + named + ", a SNP's frequency is instead the <code>AF</code> of its classic "
             "per-sample dictionaries, which <code>add-variants</code> also copied from its VCF, "
             "as rounded there: a SNP whose <code>AF</code> they give as 0, or not at all, has no "
-            "frequency, and its MAF is blank."))
+            "frequency, and its AF is blank."))
         # (and leans on no 1e-5 display floor: the integrator has given an AF of 0 as NA
         # since 2.4.0, and the report prints a smaller value as it is)
         self.assertNotIn("floor", clause)
@@ -1372,7 +1373,7 @@ class TestGenerateReport(unittest.TestCase):
                 "every variant in it, so a row of two or more SNPs flagged there reads "
                 "<code>N&nbsp;carriers (&gt;=1 of K vars, poss. chimera)</code>, as in a "
                 "population-level search."),
-            "MAF": (
+            "AF": (
                 " For " + named + ", no joint allele frequency is computed, and each variant's "
                 "frequency is the <code>AF</code> of its classic per-sample dictionaries (an "
                 "indel's, of the index's indel log), which CRISPRitz <code>add-variants</code> "
@@ -1497,7 +1498,7 @@ class TestGenerateReport(unittest.TestCase):
             "Observed": (" On " + named + ", <code>--per-sample</code> can still report a dense "
                          "window by its greedy worst-case alignment, which lists the carriers of "
                          "any of its variants rather than its exact cis carriers."),
-            "MAF": (" For " + named + ", no joint allele frequency is computed under "
+            "AF": (" For " + named + ", no joint allele frequency is computed under "
                     "<code>--per-sample</code> either, and each variant's frequency is the "
                     "<code>AF</code> of its classic per-sample dictionaries (an indel's, of the "
                     "index's indel log), which CRISPRitz <code>add-variants</code> copied from its "
@@ -2055,7 +2056,7 @@ class TestGenerateReport(unittest.TestCase):
         # E) MAF FOOTNOTE (the v2.4 blank-MAF explanation; an indel has the AF of the index's
         #    indel log, test_an_indels_maf_is_the_af_of_the_indexs_indel_log)
         self.assertIn(
-            "MAF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
+            "AF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
             "frequency panel, or an indel whose <code>AF</code> the index's indel log gives as "
             "0, or not at all", html,
         )
@@ -2644,10 +2645,10 @@ class TestGenerateReport(unittest.TestCase):
             "hold, has the <code>AF</code> of the index's indel log, which CRISPRitz "
             "<code>add-variants</code> copied from the VCF's <code>INFO/AF</code>, as rounded "
             "there. A variant whose allele frequency is 0 or missing (e.g. an allele that no "
-            "individual of the panel carries) has no frequency: it is left out of a row's MAF, "
+            "individual of the panel carries) has no frequency: it is left out of a row's AF, "
             "the lowest frequency of the row's variants, which is blank when none of them has "
             "one. " + said), note)
-        maf = dict(gr._SCORE_LEGEND)["MAF"]
+        maf = dict(gr._SCORE_LEGEND)["AF"]
         self.assertTrue(maf.endswith(
             "computed from the actual carriers instead. A variant whose allele frequency is 0 "
             "or missing has none and is left out of the minimum, and the value is blank when "
@@ -2784,7 +2785,7 @@ class TestGenerateReport(unittest.TestCase):
                 "<code>add-variants</code> copied from the VCF's <code>INFO/AF</code>, as "
                 "rounded there.")
         note = gr.maf_footnote("hg38+1000G")
-        self.assertIn("MAF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
+        self.assertIn("AF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
                       "frequency panel, or an indel whose <code>AF</code> the index's indel log "
                       "gives as 0, or not at all; for SNP variant off-targets", note)
         self.assertIn(" not a single ancestry. " + said + " A variant whose", note)
@@ -3060,7 +3061,7 @@ class TestGenerateReport(unittest.TestCase):
         self.assertIn("CRISPRitz 2.10.0 finds each record's `AF` by its key.", readme)
         self.assertIn("it names the carrier samples only, with the `AF` of the classic per-sample "
                       "dictionaries (an indel's, of the index's indel log), which CRISPRitz "
-                      "`add-variants` copied from the VCF (see the MAF column below)", readme)
+                      "`add-variants` copied from the VCF (see the `AF` column below)", readme)
         self.assertIn("`add-variants` up to CRISPRitz 2.9.1 also looks for the `AF` key in the "
                       "VCF's first record only, and reads every record's `AF` at that place in "
                       "`INFO`: a record that has it at another place gets none, in the index's "
@@ -4260,6 +4261,149 @@ class TestGenerateReport(unittest.TestCase):
         self.assertLess(note, i_cb,
                         "the exclusion note must stay inside the CFD subsection")
 
+    def test_site_start_is_the_coordinate_the_table_keys_the_site_on(self):
+        """THE REAL BUILDER, not a copy of its anchor rule.
+
+        `Site_start` was `min(start)` over the merge window while the top-1000 tables
+        show the highest-CFD alignment's start. On a real run the two differed on 184
+        of 905 rows, so joining the companion to top1000.tsv on (Chromosome, Position)
+        silently lost 97 of its 453 variant rows, and the column named a coordinate no
+        row anywhere shows. Same defect as the modal heading's, which was fixed in
+        2.10.2 -- it survived in the FILE because the heading takes the clicked row's
+        coordinate and this column did not.
+
+        The fixture puts a SECOND, lower-CFD alignment of the same site two bases to
+        the LEFT, so the old rule and the new one give different answers.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        with open(itsv) as fh:
+            lines = fh.read().rstrip("\n").split("\n")
+        head = lines[0].split("\t")
+        # clone the variant row, move it 2 bp left, and give it a WORSE CFD so it is
+        # the cluster minimum but never the table's representative
+        row = dict(zip(head, lines[1].split("\t")))
+        left = dict(row)
+        left["Start_coordinate_(highest_CFD)"] = "398"
+        left["CFD_score_(highest_CFD)"] = "0.10"
+        left["CFD_score_ALT_(highest_CFD)"] = "0.10"
+        left["Variant_info_genome_(highest_CFD)"] = "chr5_398_G_T"
+        left["CRISPR_BULGE_score_(highest_CRISPR_BULGE)"] = "0.01"
+        left["Variant_info_genome_(highest_CRISPR_BULGE)"] = "chr5_399_A_T"
+        with open(itsv, "w") as fh:
+            fh.write("\t".join(head) + "\n")
+            fh.write("\t".join(str(left.get(h, "NA")) for h in head) + "\n")
+            for ln in lines[1:]:
+                fh.write(ln + "\n")
+
+        out_zip = os.path.join(rd, "oh_anchor_report.zip")
+        gr.build_report(result_dir=rd, integrated_tsv=itsv, out_zip=out_zip,
+                        samplesid_dir=self.sid_dir)
+        with zipfile.ZipFile(out_zip) as zf:
+            comp = zf.read("data/observed_haplotypes.tsv").decode("utf-8")
+            top = zf.read("data/top1000.tsv").decode("utf-8")
+
+        hdr = [l for l in comp.splitlines() if l.startswith("#")][-1].lstrip("#").split("\t")
+        crows = [dict(zip(hdr, l.split("\t")))
+                 for l in comp.splitlines() if not l.startswith("#")]
+        trows = list(csv.DictReader(io.StringIO(top), delimiter="\t"))
+
+        starts = {r["Site_start"] for r in crows if r["Chromosome"] == "chr5"}
+        self.assertNotIn("398", starts,
+                         "Site_start took the cluster's leftmost member, which is a "
+                         "lower-CFD alignment the tables never show")
+        self.assertIn("400", starts)
+
+        # THE GUARANTEE, stated as what it actually is -- neither containment holds in
+        # general. The companion MERGES a site within merge_window and the tables do
+        # not, so two table rows can share one cluster (this fixture's do), and the
+        # companion also keeps sites NEAR a top-1000 one that are in no table at all
+        # (57 of 1,144 on a real run). What must hold, and did not, is that the
+        # coordinate it does write is one the tables SHOW rather than a cluster
+        # minimum appearing nowhere.
+        tpos = {(r["Chromosome"], r["Position"]) for r in trows}
+        cpos = {(r["Chromosome"], r["Site_start"]) for r in crows}
+        self.assertIn(("chr5", "400"), tpos,
+                      "fixture precondition: 400 is a coordinate the table shows")
+        self.assertTrue(cpos & tpos,
+                        f"Site_start named only coordinates no table row shows: "
+                        f"{sorted(cpos)}")
+        # measured on the real run after this fix: 453/453 variant rows of top1000.tsv
+        # and 440/440 of top1000_crispr_bulge.tsv join on (Chromosome, Position),
+        # against 356/453 and 96/440 before it.
+
+    def test_the_anchor_prefers_a_coordinate_a_table_actually_shows(self):
+        """The highest-CFD OBSERVATION is not always a row a reader can see.
+
+        A cluster also holds alt-ALIGNMENT observations, which never become table
+        rows, so picking the highest-CFD one still named a coordinate in neither
+        table on 68 of 1,144 sites of a real run. Driven at the seam, because that
+        case needs a top-N frame that excludes the cluster's best alignment -- which
+        a whole-report fixture small enough for a unit test cannot produce.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        import pandas as _pd
+        with open(itsv) as fh:
+            lines = fh.read().rstrip("\n").split("\n")
+        head = lines[0].split("\t")
+        row = dict(zip(head, lines[1].split("\t")))
+        # a SECOND alignment of the same site, 2 bp left and with a LOWER CFD: it is
+        # the one the (deliberately restricted) table shows.
+        left = dict(row)
+        left["Start_coordinate_(highest_CFD)"] = "398"
+        left["CFD_score_(highest_CFD)"] = "0.10"
+        left["CFD_score_ALT_(highest_CFD)"] = "0.10"
+        left["Variant_info_genome_(highest_CFD)"] = "chr5_398_G_T"
+        left["Variant_info_genome_(highest_CRISPR_BULGE)"] = "chr5_399_A_T"
+        with open(itsv, "w") as fh:
+            fh.write("\t".join(head) + "\n")
+            fh.write("\t".join(str(left.get(h, "NA")) for h in head) + "\n")
+            for ln in lines[1:]:
+                fh.write(ln + "\n")
+
+        df = _pd.read_csv(itsv, sep="\t", dtype=str).fillna("NA")
+        shown = df[df["Start_coordinate_(highest_CFD)"].astype(str) == "398"]
+        self.assertFalse(shown.empty)
+        staging = tempfile.mkdtemp(prefix="oh_anchor_", dir=self.tmp)
+        _name, rows, _m = gr.build_observed_haplotypes_companion(
+            df, itsv, rd, staging, 5, top_df=shown,
+        )
+        starts = {str(r["Site_start"]) for r in rows if r["Chromosome"] == "chr5"}
+        self.assertEqual(
+            starts, {"398"},
+            "the anchor must prefer the coordinate the table SHOWS (398) over the "
+            f"cluster's highest-CFD observation (400); got {sorted(starts)}")
+
+    def test_the_companion_covers_the_crispr_bulge_table_too(self):
+        """Its header claims it serves BOTH top-1000 views; scoped to the CFD frame
+        alone it covered 96 of the CRISPR-Bulge table's 440 variant sites on a real
+        run, so two thirds of that table's Observed links had nothing behind them.
+
+        Driven at the SEAM, not through build_report: on a fixture small enough to run
+        in a unit test every site is in both top-1000s, so an end-to-end version would
+        pass with the fix reverted -- it could not fail, which is worse than no test.
+        Here the CFD frame deliberately EXCLUDES the site and only the CRISPR-Bulge
+        frame carries it, which is the case the scope widening exists for.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        df = gr.load_integrated(itsv) if hasattr(gr, "load_integrated") else None
+        if df is None:
+            import pandas as _pd
+            df = _pd.read_csv(itsv, sep="\t", dtype=str).fillna("NA")
+        site = df[df["Chromosome"].astype(str) == "chr5"]
+        self.assertFalse(site.empty, "fixture must carry the chr5 site")
+        elsewhere = df[df["Chromosome"].astype(str) != "chr5"]
+
+        staging = tempfile.mkdtemp(prefix="oh_scope_", dir=self.tmp)
+        name, rows, _site_map = gr.build_observed_haplotypes_companion(
+            df, itsv, rd, staging, 3, top_df=elsewhere, top_df_cb=site,
+        )
+        self.assertTrue(name, "the companion should have been written")
+        self.assertTrue(
+            any(str(r.get("Chromosome")) == "chr5" for r in rows),
+            "a site carried ONLY by the CRISPR-Bulge top-1000 must still get its "
+            "haplotypes: the file's own header says it serves that view too",
+        )
+
     def test_build_report_threads_the_cb_axis_into_its_table_and_tsv(self):
         """THE SEAM, not the helpers.
 
@@ -4536,7 +4680,7 @@ class TestGenerateReport(unittest.TestCase):
                     f"Sites in the genome searched ({genome}) that differ from the guide by "
                     "up to 6 mismatches",
                     # every MAF is blank; the note says why instead of naming a panel
-                    "This search used no variant dataset, so every MAF is blank.",
+                    "This search used no variant dataset, so every AF is blank.",
                 ):
                     self.assertTrue(present in html, f"{present!r} not in the {name} report")
                 for absent in ("Search mode", "Population-level", "NOT computed",
@@ -4825,7 +4969,15 @@ class TheCompanionCarriesTheScorersVerdict(unittest.TestCase):
                               "yes", "scored", "1", "crispr_bulge"]])
         rows = [{"Chromosome": "chr1", "Variant_info_genome": "NA"}]
         self.assertEqual(gr._enrich_with_scores(rows, p), 0)
-        self.assertNotIn("above_threshold", rows[0])
+        # It must not COLLECT that bucket's verdict -- which is the hole. It does now
+        # get the stated absence ("the scored companion holds no row for this"), which
+        # is true of it and is not a verdict: assert it is never the bucket's.
+        import observed_haplotypes_companion as _ohc
+        self.assertEqual(rows[0]["above_threshold"], _ohc.NOT_IN_SCORED_COMPANION)
+        self.assertEqual(rows[0]["score_status"], _ohc.NOT_IN_SCORED_COMPANION)
+        self.assertNotIn(rows[0]["above_threshold"], ("yes", "no"))
+        self.assertNotEqual(rows[0]["score_status"], "scored")
+        self.assertNotIn("rank_in_site_by_score", rows[0])
 
     def test_no_scores_file_leaves_the_rows_alone(self):
         rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
@@ -5851,6 +6003,77 @@ class TheLimitationsBlockFitsTheRun(unittest.TestCase):
                                           "bdna": "2", "brna": "0", "max_edits": "9"})
         self.assertIn("7 mismatches", html)
         self.assertIn("at most 9 total", html)
+
+
+class TheFlagNeverUnderCallsItsOwnScore(unittest.TestCase):
+    """A row showing a CRISPR-Bulge at or above the operating point must read `yes`.
+
+    The release tells readers to trust the FLAG over the score -- that was the point of
+    the 2.10.2 blocker, where a flagged risk sat beside a sub-threshold number. The
+    opposite polarity is worse: on a real run 15 rows displayed a score AT OR ABOVE the
+    point while the flag read "unknown" (the scorer's word for "the frame I harvested
+    carries no CRISPR-Bulge column") or "not-in-scored-companion". Each is honest about
+    the scorer and silent about the haplotype, and a reader filtering on the flag misses
+    all 15.
+    """
+
+    def _rows(self):
+        import cb_operating_point as cbop
+        thr = cbop.sensitive_threshold()
+        return thr, [
+            # no scorer verdict, score ABOVE the point -> must become yes
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_1_A_C",
+             "CRISPR_Bulge": repr(thr * 10)},
+            # no scorer verdict, score BELOW -> must become no
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_2_A_C",
+             "CRISPR_Bulge": repr(thr / 10)},
+            # no score at all -> must stay undecided, never invented
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_3_A_C",
+             "CRISPR_Bulge": "NA"},
+            # the -1.0 sentinel is "not scored", not a score below the point
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_4_A_C",
+             "CRISPR_Bulge": "-1.0"},
+        ]
+
+    def test_a_score_above_the_point_is_flagged_even_when_the_scorer_is_silent(self):
+        import observed_haplotypes_companion as ohc
+        thr, rows = self._rows()
+        for r in rows:
+            gr._derive_verdict(r)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["score_status"], ohc.DERIVED_FROM_SEARCH_SCORE)
+        self.assertEqual(rows[1]["above_threshold"], "no")
+        self.assertNotIn("above_threshold", rows[2])
+        self.assertNotIn("above_threshold", rows[3],
+                         "-1.0 is the not-scored sentinel; it must not read as 'no'")
+
+    def test_a_verdict_the_scorer_gave_is_never_overwritten(self):
+        """The joined answer wins wherever there is one -- derivation only ever fills
+        a gap, so the scorer and this can never disagree on a row."""
+        thr, _ = self._rows()
+        for given in ("yes", "no"):
+            row = {"Chromosome": "chr1", "Variant_info_genome": "chr1_9_A_C",
+                   # a score pointing the OTHER way, so an overwrite would show
+                   "CRISPR_Bulge": repr(thr / 10 if given == "yes" else thr * 10),
+                   "above_threshold": given, "score_status": "scored"}
+            self.assertFalse(gr._derive_verdict(row))
+            self.assertEqual(row["above_threshold"], given)
+            self.assertEqual(row["score_status"], "scored")
+
+    def test_the_threshold_is_the_shared_one_not_a_copy(self):
+        """Not a second implementation: it reads cb_operating_point, the source the
+        scorer reads. Pinned so a moved operating point cannot leave this behind."""
+        import cb_operating_point as cbop
+        thr = cbop.sensitive_threshold()
+        just_under = {"Chromosome": "c", "Variant_info_genome": "v",
+                      "CRISPR_Bulge": repr(thr * (1 - 1e-9))}
+        exactly = {"Chromosome": "c", "Variant_info_genome": "v",
+                   "CRISPR_Bulge": repr(thr)}
+        gr._derive_verdict(just_under)
+        gr._derive_verdict(exactly)
+        self.assertEqual(just_under["above_threshold"], "no")
+        self.assertEqual(exactly["above_threshold"], "yes",
+                         "the operating point is inclusive: at the point is above it")
 
 
 class TheCompanionNeverWritesABlankCell(unittest.TestCase):

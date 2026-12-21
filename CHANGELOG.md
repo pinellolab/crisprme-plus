@@ -129,6 +129,72 @@ and the `release-crisprme` skill.
 
 ### Fixed
 
+- **`Site_start` in `observed_haplotypes.tsv` was a coordinate no table row shows.**
+  It was `min(start)` over the merge window while the top-1000 tables key a site on
+  the highest-CFD alignment's start — differing on **184 of 905 rows** on a real run,
+  so a reader joining the companion to `top1000.tsv` on `(Chromosome, Position)`
+  silently lost **97 of its 453** variant rows. It is the same defect the per-site
+  modal's heading was fixed for in this release; it survived in the FILE because the
+  heading takes the clicked row's coordinate and this column did not. Found by an
+  independent verification of the shipped bundle against the reference FASTA and the
+  population VCFs. (The companion merges a site within the merge window and the tables
+  do not, so two table rows can still share one companion cluster — an exact 1:1 join
+  was never possible. What is guaranteed now is that the column never names a
+  coordinate that appears nowhere, and it prefers a coordinate a table row actually
+  SHOWS — the cluster also holds alt-alignment observations that never become rows,
+  which is why "its highest-CFD observation" was not enough on its own.) Measured on
+  the re-rendered example: **453/453** variant rows of `top1000.tsv` and **440/440**
+  of `top1000_crispr_bulge.tsv` now join on `(Chromosome, Position)`, against 356/453
+  and 96/440 before.
+- **The companion did not cover the CRISPR-Bulge table.** Its own header says it
+  "serves the CFD-ranked AND the CRISPR-Bulge-ranked report views", but it was scoped
+  to the CFD top-1000 alone: on a real run it covered 453/453 of that table's variant
+  sites and only **96 of the CRISPR-Bulge table's 440**, so two thirds of that table's
+  `Observed` links had no haplotypes behind them. The scope is the union of both
+  tables now, and so is the `--targets` the scored companion is built over — scoring
+  only the CFD frame would have left every CRISPR-Bulge-only site with a stated
+  absence where a verdict was available. On the example run the companion goes 905 to
+  1,675 rows, scored rows 835 to 1,538, and the haplotypes above the operating point
+  41 to 111: those 70 were always there and simply had no row.
+- **`MAF` is renamed `AF` in the curated table and every download.** It is the
+  **alternate**-allele frequency — 7 of the top-1000 rows of a real run exceed 0.5, up
+  to 0.93, which a minor-allele frequency cannot do by definition — and
+  `observed_haplotypes.tsv` already called the same quantity `AF`, so the two files
+  now agree. **This renames a published column**: a script reading `MAF` off a curated
+  download will raise rather than silently read the wrong thing. The `--no-maf` flag
+  keeps its name. The legend and footnotes say "alternate" and state that the value
+  can exceed 0.5.
+- **The flag under-called a score the row itself shows.** An inconsistency sweep of
+  the re-rendered bundle found **15 rows** displaying a CRISPR-Bulge at or above the
+  sensitive operating point while `above_threshold` read `unknown` or
+  `not-in-scored-companion`. Each verdict was honest about the *scorer* — `unknown` is
+  its word for "the frame I harvested carries no CRISPR-Bulge column", and 9 of the 15
+  are neighbour sites the companion keeps within 50 bp of a shown site, which the
+  scorer's `--targets` cannot cover — and silent about the *haplotype*. Since this
+  release tells readers to trust the flag over the score, that is the 2.10.2 blocker's
+  failure class in the opposite and worse polarity. Where the scorer cannot speak and
+  the row carries a score, the operating point is applied to that score; the threshold
+  still comes from `cb_operating_point.py`, the one source the scorer reads, and
+  `score_status` records the different provenance as `derived-from-search-score`. A
+  `yes`/`no` the scorer did give is never overwritten, so the two cannot disagree on a
+  row. After it: **0 rows under-called, 0 over-called**, and all 126 above-point
+  haplotypes flagged.
+- **`Mismatches`/`Bulges` are the CFD alignment's, and the file now says so.** A row
+  reading `Bulges=2` beside a CRISPR-Bulge score looks impossible — the model refuses
+  more than one gap column — but the 2 belongs to the *other* alignment, the one those
+  two columns describe. Measured on a real run, the CRISPR-Bulge alignment's gap count
+  is 0 (526 rows) or 1 (700) and **never 2**, and it differs from the displayed
+  `Bulges` on 40% of rows and `Mismatches` on 20%. Both are derivable from the
+  CRISPR-Bulge alignment string in the next column, so this is documented in the
+  file's header rather than given two more columns.
+- **`score_status` said `not-scored` beside a printed score.** One value covered two
+  different absences: "no scored companion was built for this run" and "one was built
+  and holds no row for this haplotype". On a real run **22 rows** read `not-scored`
+  while displaying a CRISPR-Bulge number — true by the value's own definition, since
+  the number comes from the search's table and only the scorer's verdict was missing,
+  but a status denying a score printed on the same row is the exact contradiction this
+  release spent its time removing. The second case now reads
+  `not-in-scored-companion`. Anything testing `== "scored"` is unaffected.
 - **A variant set kept its LEFTMOST score, not its highest.** The per-site
   companion merged a variant set's alignments by taking the first non-`None`
   score, and observations are sorted by coordinate, while the integrated row
