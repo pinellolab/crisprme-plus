@@ -2654,8 +2654,9 @@ def _hyperdense_windows_note(n_hyperdense, n_four_allele, per_sample=False):
             "<code>Q</code>, which matches any base (an <code>N</code> is an assembly gap and "
             "matches nothing).")
     return " ".join(said) + (" Each is flagged in the <code>High_complexity_region</code> "
-                             "column of the bundled TSVs; the column is blank in the "
-                             "top-1000 tables, which those rows do not reach.")
+                             "column, which every curated table and TSV carries; most "
+                             "such rows score too low to reach the top-1000 tables, where "
+                             "the column is then blank.")
 
 
 def render_summary_and_matrix(meta, spec_score, matrix, spec_score_cb=None):
@@ -6052,7 +6053,9 @@ def render_html(
             f'<b>re-ranks the same search</b> as the one above &mdash; a different '
             f'ordering of the same off-targets, not a second search. (The two row SETS '
             f'are not identical: each is a top-1000 by its own score, and the carrier '
-            f'gate demotes on each axis separately.) Its alignment, mismatches and bulges '
+            f'gate demotes on each axis separately, and this table excludes a site whose '
+            f'{scorer_label()} alignment needs 1 edit or none &mdash; the table above '
+            f'excludes on the CFD alignment\'s.) Its alignment, mismatches and bulges '
             f'are <b>this row&rsquo;s {scorer_label()} alignment</b> (the one the score '
             f'belongs to), which may begin a base or two from the Position shown, that '
             f'being the site&rsquo;s coordinate throughout this report. <b>CFD</b> stays '
@@ -7604,12 +7607,13 @@ def build_report(
         observed_haplotypes_modals_html += risk_modal_html
     # the Section-2 plots and the Section-6 tables leave out the sites with mm+b <= 1:
     # say so under each, and where they are
-    _shown_tables = (
-        f"these tables or their downloads (<code>{_esc(top1000_name)}</code>, "
-        "<code>top1000_crispr_bulge.tsv</code>)"
-        if top_crispr_bulge_df is not None and len(top_crispr_bulge_df)
-        else f"this table or its download (<code>{_esc(top1000_name)}</code>)"
-    )
+    # NAMES ONLY THE CFD TABLE. The counts and the locator sentence below are computed
+    # on the CFD axis (cols["mmb"]), and the panel and the mm+b<=1 tier file are too.
+    # The CRISPR-Bulge table excludes on ITS OWN axis, so a row whose CFD alignment
+    # needs 3 edits and whose CB alignment needs 1 is absent from that table and from
+    # these counts alike: a note claiming to speak for both would be wrong about it.
+    # The CRISPR-Bulge table states its own rule in its caption.
+    _shown_tables = f"this table or its download (<code>{_esc(top1000_name)}</code>)"
     plots_exclusion_note = top_exclusion_note(
         ranked, cols, "these plots", panel_top100_name, mmb_le_1_name=tier_links.get("mmb_1")
     )
