@@ -3061,7 +3061,7 @@ class TestGenerateReport(unittest.TestCase):
         self.assertIn("CRISPRitz 2.10.0 finds each record's `AF` by its key.", readme)
         self.assertIn("it names the carrier samples only, with the `AF` of the classic per-sample "
                       "dictionaries (an indel's, of the index's indel log), which CRISPRitz "
-                      "`add-variants` copied from the VCF (see the MAF column below)", readme)
+                      "`add-variants` copied from the VCF (see the `AF` column below)", readme)
         self.assertIn("`add-variants` up to CRISPRitz 2.9.1 also looks for the `AF` key in the "
                       "VCF's first record only, and reads every record's `AF` at that place in "
                       "`INFO`: a record that has it at another place gets none, in the index's "

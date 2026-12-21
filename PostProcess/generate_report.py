@@ -4853,17 +4853,32 @@ def build_observed_haplotypes_modals_html(oh_modals):
 SCOPED_SCORES_NAME = "haplotype_scores_top1000.tsv"
 
 
-def _staged_targets_for_scores(staging, top_df, cols, has_crispr_bulge):
+def _staged_targets_for_scores(staging, top_df, cols, has_crispr_bulge, top_df_cb=None):
     """A curated top-1000 table for ``--targets``, written before the report's own.
 
     The staged ``top1000.tsv`` is written AFTER the HTML, and the scoped companion has
     to exist BEFORE it so the page cannot claim a file that was never made. Rather than
     reorder the report's own writes, this puts the same curated frame in a scratch file
     the scoped build reads and nothing else sees.
+
+    BOTH TABLES. The observed-haplotypes companion covers the CRISPR-Bulge-ranked
+    top-1000 as well as the CFD-ranked one, and the verdicts joined onto it come from
+    the scorer run over THESE targets. Staging only the CFD frame left every site that
+    is in the CRISPR-Bulge table alone reading ``not-in-scored-companion`` -- honest,
+    but a verdict we could have had. The rows are concatenated and de-duplicated on
+    the frame's own index, so a site in both tables is scored once.
     """
     try:
         path = os.path.join(staging, ".targets_for_scores.tsv")
-        write_top1000_tsv(top_df, cols, has_crispr_bulge, path)
+        _frame = top_df
+        if top_df_cb is not None and len(top_df_cb):
+            try:
+                import pandas as _pd
+                _frame = _pd.concat([top_df, top_df_cb])
+                _frame = _frame[~_frame.index.duplicated(keep="first")]
+            except Exception:       # noqa: BLE001 - fall back to the CFD frame alone
+                _frame = top_df
+        write_top1000_tsv(_frame, cols, has_crispr_bulge, path)
         return path
     except Exception as exc:  # noqa: BLE001 - no targets -> no scoped companion
         # SAY WHY. Returning "" silently meant the scored columns were simply absent
@@ -6473,6 +6488,7 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
         # exploded memory; the full download (--report-full) still keeps every site.
         import bisect as _bisect
         _top_index = None
+        _top_exact = None
         # THE SCOPE IS BOTH TABLES. ``top_df`` is the CFD-ranked top-1000; the report
         # also shows a CRISPR-Bulge-ranked top-1000 over the SAME search, and this
         # file's own header says it "serves the CFD-ranked AND the CRISPR-Bulge-ranked
@@ -6494,6 +6510,9 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                      str(_oh_get(_tr, _OH_SPACER, "NA"))), []).append(_ts)
             for _k in _top_index:
                 _top_index[_k].sort()
+            # exact-membership twin of _top_index: _keep_site wants the sorted list for
+            # its bisect, the site anchor wants O(1) "is this start a table row's".
+            _top_exact = {_k: set(_v) for _k, _v in _top_index.items()}
         _top_chroms = {_k[0] for _k in _top_index} if _top_index is not None else None
 
         def _keep_site(chrom, strand, spacer, start, tol=50):
@@ -6724,15 +6743,33 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
             # Falls back to the old leftmost member when the cluster has no CFD-axis
             # observation at all (a CRISPR-Bulge-only site): there is no table
             # coordinate to agree with, and a site still needs one key.
-            _anchor, _anchor_cfd = None, None
+            # PREFER A COORDINATE A TABLE ROW ACTUALLY SHOWS. The cluster also holds
+            # alt-ALIGNMENT observations, which never become table rows, so "the
+            # highest-CFD observation" alone still named a coordinate appearing in
+            # neither table on 68 of 1,144 sites. Among the observations whose start
+            # IS a top-table start, take the highest-CFD one; fall back to the
+            # highest-CFD observation of the cluster, and to its leftmost member when
+            # there is no CFD axis at all (a CRISPR-Bulge-only site), because a site
+            # still needs a key.
+            _anchor = _anchor_cfd = None
+            _shown = _shown_cfd = None
             for o in cluster:
-                if o.get("axis") != "cfd":
-                    continue
                 _v = _score_val(o.get("cfd"))
                 _v = _v if _v is not None else float("-inf")
-                if _anchor is None or _v > _anchor_cfd:
+                _is_cfd = o.get("axis") == "cfd"
+                if _is_cfd and (_anchor is None or _v > _anchor_cfd):
                     _anchor, _anchor_cfd = o["start"], _v
-            site_start = _anchor if _anchor is not None else min(o["start"] for o in cluster)
+                if _top_exact is not None:
+                    _arr = _top_exact.get((o["chrom"], o["strand"], o["spacer"]))
+                    if _arr and o["start"] in _arr and (
+                            _shown is None or (_is_cfd and _v > _shown_cfd)):
+                        _shown, _shown_cfd = o["start"], _v
+            if _shown is not None:
+                site_start = _shown
+            elif _anchor is not None:
+                site_start = _anchor
+            else:
+                site_start = min(o["start"] for o in cluster)
             by_varset = {}  # normalized varset -> merged record
             for obs in cluster:
                 vs = obs["varset"]
@@ -7723,7 +7760,8 @@ def build_report(
     # same shape the observed-haplotypes companion already uses.
     _scoped_scores_path = _bundle_scoped_haplotype_scores(
         staging, result_dir, _staged_targets_for_scores(staging, top_df, cols,
-                                                        has_crispr_bulge))
+                                                        has_crispr_bulge,
+                                                        top_df_cb=top_crispr_bulge_df))
     # ONE FILE, NOT TWO. The scored companion is built for its verdicts and then
     # FOLDED INTO the observed-haplotypes companion rather than bundled beside it:
     # both were one row per site x haplotype over the same top-ranked sites, and two
