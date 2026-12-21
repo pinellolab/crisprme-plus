@@ -164,6 +164,29 @@ and the `release-crisprme` skill.
   download will raise rather than silently read the wrong thing. The `--no-maf` flag
   keeps its name. The legend and footnotes say "alternate" and state that the value
   can exceed 0.5.
+- **The flag under-called a score the row itself shows.** An inconsistency sweep of
+  the re-rendered bundle found **15 rows** displaying a CRISPR-Bulge at or above the
+  sensitive operating point while `above_threshold` read `unknown` or
+  `not-in-scored-companion`. Each verdict was honest about the *scorer* — `unknown` is
+  its word for "the frame I harvested carries no CRISPR-Bulge column", and 9 of the 15
+  are neighbour sites the companion keeps within 50 bp of a shown site, which the
+  scorer's `--targets` cannot cover — and silent about the *haplotype*. Since this
+  release tells readers to trust the flag over the score, that is the 2.10.2 blocker's
+  failure class in the opposite and worse polarity. Where the scorer cannot speak and
+  the row carries a score, the operating point is applied to that score; the threshold
+  still comes from `cb_operating_point.py`, the one source the scorer reads, and
+  `score_status` records the different provenance as `derived-from-search-score`. A
+  `yes`/`no` the scorer did give is never overwritten, so the two cannot disagree on a
+  row. After it: **0 rows under-called, 0 over-called**, and all 126 above-point
+  haplotypes flagged.
+- **`Mismatches`/`Bulges` are the CFD alignment's, and the file now says so.** A row
+  reading `Bulges=2` beside a CRISPR-Bulge score looks impossible — the model refuses
+  more than one gap column — but the 2 belongs to the *other* alignment, the one those
+  two columns describe. Measured on a real run, the CRISPR-Bulge alignment's gap count
+  is 0 (526 rows) or 1 (700) and **never 2**, and it differs from the displayed
+  `Bulges` on 40% of rows and `Mismatches` on 20%. Both are derivable from the
+  CRISPR-Bulge alignment string in the next column, so this is documented in the
+  file's header rather than given two more columns.
 - **`score_status` said `not-scored` beside a printed score.** One value covered two
   different absences: "no scored companion was built for this run" and "one was built
   and holds no row for this haplotype". On a real run **22 rows** read `not-scored`
