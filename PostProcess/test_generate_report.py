@@ -5494,3 +5494,79 @@ class TheModalAgreesWithTheRowThatOpensIt(unittest.TestCase):
         self.assertIn("<th>Phase</th>", modal)
         self.assertIn("CONFIRMED", modal)
         self.assertIn("PUTATIVE", modal)
+
+
+class AVariantSetKeepsItsHighestScore(unittest.TestCase):
+    """The companion must agree with the row that links to it.
+
+    Observations are sorted by COORDINATE before the varset merge, so taking the first
+    non-None score took the LEFTMOST alignment's, while the integrated row keeps the
+    highest-CFD one. Measured on a real 2.10.2 run before this fix: two rows of
+    observed_haplotypes.tsv carried `above_threshold=yes` beside a displayed
+    CRISPR-Bulge of 1.77e-09 and 2.26e-18 -- the verdict, which _enrich_with_scores
+    computes on the BEST alignment, contradicting the score printed next to it. A
+    reader who filters that file on the score instead of the flag drops a flagged risk.
+
+    Driven through the real build_observed_haplotypes_companion, not a copy of its
+    merge loop: a re-implementation here would pass whatever the test itself did.
+    """
+
+    _HEADER = [
+        "Chromosome", "Spacer+PAM",
+        "Start_coordinate_(highest_CFD)", "Strand_(highest_CFD)",
+        "REF/ALT_origin_(highest_CFD)", "Variant_info_genome_(highest_CFD)",
+        "Variant_rsID_(highest_CFD)", "Variant_MAF_(highest_CFD)",
+        "Variant_samples_(highest_CFD)", "Mismatches_(highest_CFD)",
+        "Bulges_(highest_CFD)", "Bulge_type_(highest_CFD)",
+        "CFD_score_(highest_CFD)",
+        "Aligned_protospacer+PAM_ALT_(highest_CFD)",
+        "REF/ALT_origin_(highest_CRISPR_BULGE)",
+        "Variant_info_genome_(highest_CRISPR_BULGE)",
+        "Variant_samples_(highest_CRISPR_BULGE)",
+        "Variant_MAF_(highest_CRISPR_BULGE)",
+        "CRISPR_BULGE_score_(highest_CRISPR_BULGE)",
+        "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)",
+    ]
+
+    def _row(self, start, cfd, cb, varset, aln):
+        return ["chrX", _GUIDE, str(start), "+",
+                "alt", varset, "rs1", "0.01", "HG00096", "2", "0", "NA",
+                cfd, aln,
+                "alt", varset, "HG00096", "0.01", cb, aln]
+
+    def _companion(self, rows):
+        import pandas as pd
+        from generate_report import build_observed_haplotypes_companion
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        staging = os.path.join(tmp, "staging"); os.makedirs(staging)
+        df = pd.DataFrame(rows, columns=self._HEADER)
+        name, oh_rows, _site_map = build_observed_haplotypes_companion(
+            df, os.path.join(tmp, "x_integrated_results.tsv"), tmp, staging,
+            merge_window=3)
+        return {r["Variant_info_genome"]: r for r in oh_rows}
+
+    def test_the_leftmost_alignment_does_not_win_on_score(self):
+        """Two alignments of ONE variant set inside the merge window, the weak one
+        leftmost -- exactly the shape that produced 2.26e-18 beside above_threshold=yes."""
+        by_vs = self._companion([
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "ACGTACGTACGTACGTAAAGG"),
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "ACGTACGTACGTACGTCCCGG"),
+            # a second variant set so the site has >=2 and is emitted
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "ACGTACGTACGTACGTGGGGG"),
+        ])
+        rec = by_vs["chrX_400_T_A"]
+        self.assertEqual(rec["CFD"], "0.7470", rec)
+        self.assertEqual(rec["CRISPR_Bulge"], "0.16747", rec)
+
+    def test_order_does_not_change_the_answer(self):
+        a = self._companion([
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "AAA"),
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "CCC"),
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "GGG")])["chrX_400_T_A"]
+        b = self._companion([
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "CCC"),
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "AAA"),
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "GGG")])["chrX_400_T_A"]
+        self.assertEqual((a["CFD"], a["CRISPR_Bulge"]),
+                         (b["CFD"], b["CRISPR_Bulge"]))

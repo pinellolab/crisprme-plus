@@ -6584,6 +6584,9 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                         "mm": "NA", "bulges": "NA", "bulge_type": "NA",
                         "aligned": "NA",
                         "_has_cfd_axis": False,
+                        # BEST-wins, not first-wins: the numeric high-water marks that
+                        # decide which observation's score and geometry the record keeps
+                        "_cfd_num": None, "_cb_num": None, "_cfd_axis_num": None,
                     }
                     by_varset[vs] = rec
                 # One phase key PER CONTRIBUTING OBSERVATION, not one per record. The
@@ -6598,14 +6601,32 @@ def build_observed_haplotypes_companion(df, integrated_tsv, result_dir, staging,
                     obs.get("key_start") or obs.get("start", ""),
                     obs.get("key_strand") or obs["strand"],
                     obs.get("aln_spacer", "NA"), obs.get("aligned", "NA"), vs))
-                # prefer a non-None CFD / CRISPR-Bulge from whichever obs carries it
-                if rec["cfd"] is None and _score_val(obs.get("cfd")) is not None:
-                    rec["cfd"] = obs["cfd"]
-                if rec["crispr_bulge"] is None and _score_val(obs.get("crispr_bulge")) is not None:
-                    rec["crispr_bulge"] = obs["crispr_bulge"]
+                # KEEP THE HIGHEST SCORE OF THE VARIANT SET, not the first one seen.
+                # The observations were sorted by coordinate above, so "first" meant
+                # LEFTMOST: a site whose alignments span the merge window kept the
+                # leftmost alignment's score while the table row kept the highest-CFD
+                # one. On a real 2.10.2 run that printed CRISPR-Bulge 2.26e-18 beside
+                # above_threshold=yes on the same row -- the verdict (computed on the
+                # best alignment by _enrich_with_scores) contradicting the score next
+                # to it, so a reader filtering on the score discarded a flagged risk.
+                _cfd_v = _score_val(obs.get("cfd"))
+                if _cfd_v is not None and (rec["_cfd_num"] is None
+                                           or _cfd_v > rec["_cfd_num"]):
+                    rec["cfd"], rec["_cfd_num"] = obs["cfd"], _cfd_v
+                _cb_v = _score_val(obs.get("crispr_bulge"))
+                if _cb_v is not None and (rec["_cb_num"] is None
+                                          or _cb_v > rec["_cb_num"]):
+                    rec["crispr_bulge"], rec["_cb_num"] = obs["crispr_bulge"], _cb_v
                 # carriers/maf/rsids/mm/bulges/bulge_type from the CFD-axis obs if
                 # present, else the CB-axis obs (don't let a CB obs clobber CFD data)
-                if obs["axis"] == "cfd" and not rec["_has_cfd_axis"]:
+                # the geometry travels with the score it belongs to: take the CFD-axis
+                # observation with the HIGHEST CFD, so the alignment shown is the one
+                # whose number is shown. An unscored CFD-axis obs still seeds the record
+                # (it is better than "NA"), and a later scored one replaces it.
+                _cfd_axis_v = _cfd_v if _cfd_v is not None else float("-inf")
+                if obs["axis"] == "cfd" and (not rec["_has_cfd_axis"]
+                                             or _cfd_axis_v > rec["_cfd_axis_num"]):
+                    rec["_cfd_axis_num"] = _cfd_axis_v
                     rec["rsids"] = obs["rsids"]
                     rec["maf"] = obs["maf"]
                     rec["samples"] = obs["samples"]
