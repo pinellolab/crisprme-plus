@@ -5415,6 +5415,25 @@ _ANNOTATION_LEGEND = [
 # tables means, with a primary citation AND a plain-language rule of thumb -- so a
 # bench scientist can judge HOW risky a site is and a reviewer can trace provenance.
 _SCORE_LEGEND = [
+    # STATED ONCE, FOR BOTH SCORERS, and first: a reader who does not know this will
+    # try to reproduce a score from the alignment printed beside it, fail on the rows
+    # where the reference alignment is the higher one, and conclude the report is
+    # wrong. (resultIntegrator.py writes both headline scores as max(ALT, REF); the
+    # per-alignment values are kept in the _REF/_ALT columns.)
+    ("Score shown (CFD, CRISPR-Bulge)",
+     "Both headline scores are the <b>worst case of the two alignments at the "
+     "site</b> &mdash; the higher of the REFERENCE sequence&rsquo;s score and the "
+     "VARIANT sequence&rsquo;s &mdash; and not, in general, the score of the alignment "
+     "printed beside them. This is deliberate and conservative: a site is reported at "
+     "its most dangerous reading, so a variant that makes a site WORSE cannot be "
+     "hidden by the reference alignment scoring low, and vice versa. The two "
+     "alignments&rsquo; own scores are the <code>CFD_ref</code> / "
+     "<code>CRISPR-Bulge_ref</code> columns here, and the "
+     "<code>_REF</code>/<code>_ALT</code> pairs in the raw "
+     "<code>integrated_results.tsv</code>. On a real genome-wide run the reference "
+     "alignment is the higher one on <b>0.19% of rows</b> (340 of 182,158), so the two "
+     "agree almost everywhere &mdash; but where they do not, re-scoring the displayed "
+     "alignment will not reproduce the displayed number, and that is expected."),
     ("CFD",
      "<b>Cutting Frequency Determination</b> score (Doench <i>et al.</i>, "
      "<i>Nat. Biotechnol.</i> 2016) &mdash; a 0&ndash;1 estimate of how efficiently "

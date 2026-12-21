@@ -2552,6 +2552,17 @@ is under `data/`). Reading top to bottom:
   It is coherent with `Gene_distance_kb` — `intergenic` iff the distance is `> 0`.
   Present in the curated report table, all download TSVs, and the raw
   `integrated_results.tsv`.
+- **`CFD` and `CRISPR-Bulge` columns — the WORST CASE of the site's two alignments.**
+  Each candidate is scored twice, against the **reference** sequence and against the
+  **variant** sequence, and the column carries the **higher of the two** — not,
+  in general, the score of the alignment printed beside it. Deliberate and
+  conservative: the site is reported at its most dangerous reading, so a variant that
+  makes a site worse cannot be hidden by a low-scoring reference alignment, nor the
+  converse. Each alignment's own value is kept: `CFD_ref` / `CRISPR-Bulge_ref` in the
+  curated downloads, and the `_REF`/`_ALT` pairs in `integrated_results.tsv`. On a real
+  genome-wide run the reference alignment is the higher one on **0.19% of rows** (340 of
+  182,158) — so the two agree almost everywhere, but where they do not, **re-scoring the
+  displayed alignment will not reproduce the displayed number**, and that is expected.
 - **`AF` column** (named `MAF` up to 2.10.1 — **renamed in 2.10.2**, because it is the
   ALTERNATE-allele frequency and can exceed 0.5, which a minor-allele frequency cannot;
   `observed_haplotypes.tsv` already called the same quantity `AF`, so the two files now

@@ -2934,6 +2934,21 @@ is bundled into the shareable report (§ 7), the change is visible there.
 
 ## 8. Off-target scoring, assumptions and limitations
 
+**The score reported for a site is the WORST CASE of its two alignments.** Each
+candidate is scored twice — once against the **reference** sequence and once against
+the **variant** sequence — and the headline `CFD` / `CRISPR-Bulge` column carries the
+**higher of the two**, not the score of the alignment printed beside it
+(`resultIntegrator.py`, one line per scorer). This is deliberate and conservative: a
+site is reported at its most dangerous reading, so a variant that makes a site worse
+cannot be hidden by a low-scoring reference alignment, nor the converse. The two
+alignments' own values are kept and published as `CFD_score_REF`/`_ALT` and
+`CRISPR_BULGE_score_REF`/`_ALT` in `integrated_results.tsv`, and as the `_ref` columns
+of the report's curated downloads. Measured on a real genome-wide run (ACTGAAATCTGTAAGCAGGC,
+NRG, 4+1+1, HGDP+1kGP): the rule holds on **182,158 of 182,158 rows** with no
+exception, and the reference alignment is the higher one on **340 of them (0.19%)**.
+Where it is, **re-scoring the displayed alignment will not reproduce the displayed
+number** — that is expected, not an error.
+
 **Scoring models.** Candidate off-targets are scored with two independent,
 previously published models, used **unchanged** from their original definitions:
 **CFD** (Cutting Frequency Determination; Doench *et al.*, *Nat. Biotechnol.*
