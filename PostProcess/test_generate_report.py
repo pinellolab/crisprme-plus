@@ -6005,6 +6005,62 @@ class TheLimitationsBlockFitsTheRun(unittest.TestCase):
         self.assertIn("at most 9 total", html)
 
 
+class TheTwoAfColumnsAreDistinguished(unittest.TestCase):
+    """`AF` names two different shapes in one bundle, and every surface must say so.
+
+    The 2.10.2 rename MAF -> AF was right (it is the ALTERNATE-allele frequency; a real
+    run reaches 0.93, which a minor-allele frequency cannot) but it created a
+    collision: in the curated downloads `AF` is a SINGLE number, the minimum over the
+    row's variants, while in observed_haplotypes.tsv it is ONE VALUE PER VARIANT,
+    comma-joined parallel to Variant_info_genome -- verified parallel on 1,675 of 1,675
+    rows of a real run, with the curated value equal to the minimum of the companion's
+    list for the same haplotype. The README had claimed the two files "already called
+    the same quantity AF", which invited a reader to treat them as interchangeable.
+    """
+
+    def _read(self, *parts):
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(gr.__file__)))
+        with open(os.path.join(repo, *parts), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_the_companion_header_says_it_is_one_value_per_variant(self):
+        import observed_haplotypes_companion as ohc
+        tmp = tempfile.mkdtemp(prefix="af_hdr_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "observed_haplotypes.tsv")
+        ohc.write_companion(out, [{"Chromosome": "chr1", "Site_start": "1"}])
+        head = "".join(l for l in open(out) if l.startswith("#"))
+        self.assertIn("ONE PER VARIANT", head)
+        self.assertIn("Variant_info_genome", head)
+        self.assertIn("MINIMUM", head,
+                      "the header must say how the curated AF relates to this one")
+
+    def test_the_readme_no_longer_calls_them_the_same_quantity(self):
+        readme = self._read("README.md")
+        self.assertNotIn("already called the same quantity", readme,
+                         "they are the same KIND of quantity with different "
+                         "aggregation; the columns are not interchangeable")
+        self.assertIn("Two columns are called `AF` and they are not the same shape",
+                      readme)
+
+    def test_the_minor_allele_frequency_is_defined_where_af_is(self):
+        """Chosen over a MAF column: it would equal AF on 98.9% of rows."""
+        legend = dict(gr._SCORE_LEGEND)
+        self.assertIn("AF", legend)
+        text = legend["AF"]
+        self.assertIn("minor-allele frequency is", text)
+        self.assertIn("1.1%", text, "the measured scale belongs with the claim")
+        self.assertIn("843 of 76,891", text)
+
+    def test_the_no_maf_flag_does_not_name_a_column_that_is_gone(self):
+        parser = gr._build_arg_parser()
+        helps = {a.dest: (a.help or "") for a in parser._actions}
+        self.assertIn("no_maf", helps)
+        self.assertNotIn("Omit the MAF column", helps["no_maf"],
+                         "the column it drops is called AF since 2.10.2")
+        self.assertIn("Omit the AF column", helps["no_maf"])
+
+
 class TheReportSaysItsScoreIsTheWorstCase(unittest.TestCase):
     """The headline CFD / CRISPR-Bulge is max(ALT, REF), and every surface says so.
 

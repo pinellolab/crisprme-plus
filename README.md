@@ -2564,11 +2564,22 @@ is under `data/`). Reading top to bottom:
   182,158) — so the two agree almost everywhere, but where they do not, **re-scoring the
   displayed alignment will not reproduce the displayed number**, and that is expected.
 - **`AF` column** (named `MAF` up to 2.10.1 — **renamed in 2.10.2**, because it is the
-  ALTERNATE-allele frequency and can exceed 0.5, which a minor-allele frequency cannot;
-  `observed_haplotypes.tsv` already called the same quantity `AF`, so the two files now
-  agree. A script reading `MAF` off a curated download will raise rather than silently read
-  the wrong column) — the allele frequency of the variant behind a variant off-target; on a row of
-  several variants, the lowest of their frequencies. An indel's frequency is the `AF` of the
+  ALTERNATE-allele frequency and can exceed 0.5, which a minor-allele frequency cannot.
+  A script reading `MAF` off a curated download will raise rather than silently read the
+  wrong column. The **minor**-allele frequency is `1 − AF` wherever `AF > 0.5`, which on
+  a real genome-wide run is 1.1% of the rows carrying one — 843 of 76,891; there the
+  *reference* genome carries the minor allele, so the off-target sits on most of the
+  panel's chromosomes.) — the allele frequency of the variant behind a variant
+  off-target; on a row of several variants, the lowest of their frequencies.
+
+  **Two columns are called `AF` and they are not the same shape.** In the curated table
+  and its downloads it is a **single number**, the minimum over the row's variants. In
+  `observed_haplotypes.tsv` it is **one value per variant**, comma-joined in the same
+  order as that row's `Variant_info_genome` (verified parallel on 1,675 of 1,675 rows).
+  The curated value is the minimum of the companion's list for the same haplotype. The
+  raw `integrated_results.tsv` still calls the per-variant list `Variant_MAF_(...)`: that
+  name is the misnomer the 2.10.2 rename corrected downstream, and it is left alone
+  because renaming a search-written column is a change to the search. An indel's frequency is the `AF` of the
   index's indel log, which CRISPRitz `add-variants` copied from the VCF's `INFO/AF` when the
   index was built, as rounded there (the allele-frequency registry holds SNPs only). A variant
   whose allele frequency is 0 or missing (e.g. an allele that no individual of the panel
