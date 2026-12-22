@@ -188,10 +188,49 @@ class TestTheBarcodes(LibraryFixture):
         bcs = [r["barcode"] for r in body]
         self.assertEqual(len(set(bcs)), len(bcs))
 
-    def test_they_are_the_papers_length(self):
-        self.assertEqual(al.DEFAULT_BARCODE_LENGTH, 9)
+    def test_they_are_the_length_the_lab_asked_for(self):
+        """14 nt, not the paper's 9.
+
+        The paper used 9. The lab raised it for this use (van Bauer, Slack
+        2026-12-21) and the reason is capacity, not taste: at 9 nt there are only
+        ~134 barcodes at Hamming >= 5 and ~2-3k at Hamming >= 3 once the GC and
+        homopolymer filters apply, which cannot carry a 10k-100k pool.
+        """
+        self.assertEqual(al.DEFAULT_BARCODE_LENGTH, 14)
         _res, body, _m, _t = self._run([_flank()], {"r1_hap1": INTEGRANT})
-        self.assertEqual(len(body[0]["barcode"]), 9)
+        self.assertEqual(len(body[0]["barcode"]), 14)
+
+    def test_they_meet_every_constraint_the_assay_asked_for(self):
+        """Checked against the SPEC, not against the generator that made them."""
+        names = ["cand_%d" % i for i in range(300)]
+        bcs = al.barcodes(300, 14, al.DEFAULT_AVOID, names)
+        self.assertEqual(len(set(bcs)), 300)
+        for bc in bcs:
+            self.assertEqual(len(bc), 14)
+            gc = (bc.count("G") + bc.count("C")) / 14.0
+            self.assertTrue(al.DEFAULT_GC_LO <= gc <= al.DEFAULT_GC_HI,
+                            "GC %.2f outside [%.2f, %.2f] for %s"
+                            % (gc, al.DEFAULT_GC_LO, al.DEFAULT_GC_HI, bc))
+            self.assertLessEqual(al._homopolymer(bc), al.DEFAULT_MAX_HOMOPOLYMER)
+        worst = min(al._hamming(bcs[i], bcs[j])
+                    for i in range(len(bcs)) for j in range(i + 1, len(bcs)))
+        self.assertGreaterEqual(worst, al.DEFAULT_MIN_DISTANCE)
+
+    def test_a_restriction_site_is_refused_on_EITHER_strand(self):
+        """BsmBI reads CGTCTC; a GAGACG in the sense strand IS that site to the
+        enzyme coming the other way, and cuts the insert the barcode labels. Checking
+        one strand would pass it."""
+        self.assertIn("GAGACG", set(al.DEFAULT_AVOID.values()),
+                      "the reverse complement of BsmBI must be avoided too")
+        self.assertTrue(al._hits_site("AAACGTCTCAAA", {"BsmBI": "CGTCTC"}))
+        self.assertTrue(al._hits_site("AAAGAGACGAAA", {"BsmBI": "CGTCTC"}),
+                        "the reverse-strand site must be caught by the forward entry")
+        self.assertFalse(al._hits_site("AAAACCAGGTTA", {"BsmBI": "CGTCTC"}))
+        bcs = al.barcodes(200, 14, al.DEFAULT_AVOID,
+                          ["c%d" % i for i in range(200)])
+        for bc in bcs:
+            self.assertNotIn("CGTCTC", bc)
+            self.assertNotIn("GAGACG", bc)
 
     def test_they_are_deterministic_across_runs(self):
         """A counter would relabel every candidate on a second synthesis order and
@@ -374,7 +413,7 @@ class TestTheToolIsAssayAgnostic(LibraryFixture):
         head = "\n".join(l for l in text.splitlines() if l.startswith("#"))
         self.assertIn("Assay preset: absolve-seq", head)
         self.assertIn("Shape AS USED", head)
-        self.assertIn("oligo 32 nt, barcode 9 nt, UMI 16 nt", head)
+        self.assertIn("oligo 32 nt, barcode 14 nt, UMI 16 nt", head)
 
 
 if __name__ == "__main__":

@@ -73,13 +73,34 @@ PRESETS = {
         # Methods: the reverse oligo's handle and fixed tail.
         "reverse_head": "AGACGTGTGCTCTTCCGATCT",
         "reverse_tail": "GGATGAGTGTTCTATGAGGTTGG",
-        # Methods: a 9 nt per-candidate barcode, PAM-distal in the reverse oligo.
-        "barcode_length": 9,
-        # The insert is cloned into the vector's BsmBI site by Gibson assembly, and
-        # Supplementary Figure 1 names XhoI. A GENERATED barcode containing one would
-        # cut the insert it labels -- the paper does not say so because the paper did
-        # not generate barcodes programmatically.
-        "avoid": {"BsmBI": "CGTCTC", "XhoI": "CTCGAG"},
+        # The TARGET BARCODE (tBC), PAM-distal in the reverse oligo. The paper's is
+        # 9 nt; the lab raised it to 14 for this use (van Bauer, Slack 2026-12-21:
+        # "Let's extend the tBC length to 14 nt"). The reason is capacity, not taste:
+        # at 9 nt there are only ~134 barcodes at Hamming >= 5 and ~2-3k at Hamming
+        # >= 3 once GC and homopolymer filters apply, which cannot carry the 10k-100k
+        # pools this is for (Lin, same thread).
+        "barcode_length": 14,
+        # CLONING IS BsmBI TYPE IIS GOLDEN GATE, not Gibson (van Bauer, same thread --
+        # our earlier reading of the paper had this wrong). So BsmBI is the site a
+        # generated barcode must never contain, on EITHER strand: GAGACG is CGTCTC
+        # read from the other side and cuts just the same.
+        #
+        # The BsmBI recognition sites and the 4 nt cloning overhangs are added by the
+        # OUTER PCR PRIMERS and must NOT be built into the ordered oligos (van Bauer:
+        # "we do NOT need to build them into these oligos", as Supp. Fig. 1) -- which
+        # is why the oligos this writes end exactly at the handles below.
+        #
+        # XhoI is kept from Supplementary Figure 1 but is UNCONFIRMED by the lab for
+        # this design: neither van Bauer nor Lin named it. It only ever DROPS candidate
+        # barcodes, so keeping it is the conservative error; drop it with --avoid.
+        "avoid": {"BsmBI": "CGTCTC", "BsmBI_rc": "GAGACG", "XhoI": "CTCGAG"},
+        # tBC quality, as asked for (Lin, same thread): balanced GC, homopolymer runs
+        # no longer than 2, and maximised pairwise Hamming distance. 3 is one-error
+        # correcting; --min-distance 5 buys two-error correction at 14 nt.
+        "min_distance": 3,
+        "gc_lo": 0.40,
+        "gc_hi": 0.60,
+        "max_homopolymer": 2,
     },
     "generic": {
         "description": "no assay assumptions; supply the shape through the flags",
@@ -89,8 +110,12 @@ PRESETS = {
         "forward_tail": "",
         "reverse_head": "",
         "reverse_tail": "",
-        "barcode_length": 9,
+        "barcode_length": 14,
         "avoid": {},
+        "min_distance": 3,
+        "gc_lo": 0.40,
+        "gc_hi": 0.60,
+        "max_homopolymer": 2,
     },
 }
 
@@ -107,6 +132,10 @@ DEFAULT_REVERSE_TAIL = _P["reverse_tail"]
 DEFAULT_BARCODE_LENGTH = _P["barcode_length"]
 DEFAULT_INTEGRANT_LENGTH = _P["integrant_length"]
 DEFAULT_AVOID = dict(_P["avoid"])
+DEFAULT_MIN_DISTANCE = _P["min_distance"]
+DEFAULT_GC_LO = _P["gc_lo"]
+DEFAULT_GC_HI = _P["gc_hi"]
+DEFAULT_MAX_HOMOPOLYMER = _P["max_homopolymer"]
 
 
 _DNA = re.compile(r"^[ACGTN]+$")
@@ -166,42 +195,98 @@ def read_fasta(path):
     return out
 
 
-def barcodes(n, length, avoid, seed_names):
-    """``n`` distinct barcodes of ``length``, deterministic and free of ``avoid``.
+def barcodes(n, length, avoid, seed_names, min_distance=DEFAULT_MIN_DISTANCE,
+             gc_lo=DEFAULT_GC_LO, gc_hi=DEFAULT_GC_HI,
+             max_homopolymer=DEFAULT_MAX_HOMOPOLYMER):
+    """``n`` distinct target barcodes (tBCs) of ``length``, to the lab's constraints.
 
     DETERMINISTIC ON PURPOSE: the same library re-generated must give the same barcode
     to the same candidate, or a second synthesis order silently relabels everything and
     the first run's sequencing data can no longer be matched to it. The barcode is
     derived from the candidate's own identity, not from a counter or a random source.
+    That is also what makes a tBC an IDENTIFIER OF THE TARGET rather than of the
+    molecule -- it survives the target being edited, which is the point of it.
 
-    Collisions are resolved by extending the derivation, never by falling back to a
-    counter, so the mapping stays a pure function of the candidate.
+    THE CONSTRAINTS, and who asked for them (Slack, 2026-12-21, van Bauer / Lin):
+
+      * ``min_distance`` -- minimum pairwise HAMMING distance, for error correction:
+        a barcode read with up to ``(min_distance - 1) // 2`` substitutions still
+        resolves to exactly one member. 3 corrects one error, 5 corrects two. This is
+        the constraint that sets the length: 9 nt cannot carry a 10k pool at distance
+        5, which is why the tBC went 9 -> 14.
+      * ``gc_lo``/``gc_hi`` -- GC fraction bounds, for synthesis and amplification.
+      * ``max_homopolymer`` -- longest run of one base (2 was asked for), because long
+        runs mis-synthesise and mis-read.
+      * ``avoid`` -- restriction sites, checked on BOTH STRANDS. Golden Gate assembly
+        cuts at BsmBI (CGTCTC) and its reverse complement GAGACG is the same enzyme
+        reading the other way: a barcode carrying either cuts the insert it labels.
+
+    Distance is enforced greedily against everything already accepted, which gives a
+    valid code (every pair is checked) though not a maximal one. Raising the length is
+    the cure for exhaustion, and the error says so rather than quietly relaxing a
+    constraint the wet lab asked for.
     """
     import hashlib
 
     alphabet = "ACGT"
-    used, out = set(), []
+    accepted, out = [], []
     for name in seed_names:
         bc = None
-        for salt in range(1 << 20):
+        for salt in range(1 << 22):
             h = hashlib.sha256(("%s|%d" % (name, salt)).encode("utf-8")).digest()
-            cand = "".join(alphabet[b & 3] for b in h[:length])
-            if cand in used:
+            # sha256 gives 32 bytes; rehash with the salt rolled in for longer barcodes
+            raw = h
+            while len(raw) < length:
+                raw += hashlib.sha256(raw).digest()
+            cand = "".join(alphabet[b & 3] for b in raw[:length])
+            if not _barcode_ok(cand, avoid, gc_lo, gc_hi, max_homopolymer):
                 continue
-            if any(site in cand for site in avoid.values()):
+            if any(_hamming(cand, prev) < min_distance for prev in accepted):
                 continue
-            if _homopolymer(cand) > 4:
-                continue      # a long run misreads and mis-synthesises
             bc = cand
             break
         if bc is None:
             raise LibraryError(
-                "could not find a %d nt barcode for %r that is unique, free of %s and "
-                "without a homopolymer run over 4. Raise --barcode-length."
-                % (length, name, "/".join(sorted(avoid))))
-        used.add(bc)
+                "could not find a %d nt barcode for %r meeting every constraint "
+                "(Hamming >= %d from the %d already chosen, GC in [%.2f, %.2f], no "
+                "homopolymer over %d, free of %s on either strand). A longer barcode "
+                "is the cure: --barcode-length. Nothing here is relaxed silently, "
+                "because each of these was asked for by the assay."
+                % (length, name, min_distance, len(accepted), gc_lo, gc_hi,
+                   max_homopolymer, "/".join(sorted(avoid)) or "nothing"))
+        accepted.append(bc)
         out.append(bc)
     return out
+
+
+def _barcode_ok(bc, avoid, gc_lo, gc_hi, max_homopolymer):
+    """Every per-barcode constraint, so one place decides what a legal tBC is."""
+    if _homopolymer(bc) > max_homopolymer:
+        return False
+    gc = (bc.count("G") + bc.count("C")) / float(len(bc))
+    if not (gc_lo <= gc <= gc_hi):
+        return False
+    return not _hits_site(bc, avoid)
+
+
+def _hits_site(seq, avoid):
+    """``seq`` carries one of ``avoid`` on EITHER strand.
+
+    A recognition site on the reverse strand is the same enzyme: BsmBI reads CGTCTC,
+    and a GAGACG in the sense strand IS a CGTCTC to the enzyme coming the other way.
+    Checking one strand only would pass barcodes that cut.
+    """
+    up = seq.upper()
+    for site in avoid.values():
+        site = site.upper()
+        if site in up or _revcomp(site) in up:
+            return True
+    return False
+
+
+def _hamming(a, b):
+    """Substitutions between two equal-length strings (they always are here)."""
+    return sum(1 for x, y in zip(a, b) if x != y)
 
 
 def _homopolymer(seq):
@@ -261,7 +346,9 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
           forward_tail=DEFAULT_FORWARD_TAIL,
           reverse_head=DEFAULT_REVERSE_HEAD, reverse_tail=DEFAULT_REVERSE_TAIL,
           avoid=None, min_score=None, bearing_only=True, length_policy="variable",
-          pad_with="A", preset_name=None, log=None):
+          pad_with="A", preset_name=None, log=None,
+          min_distance=DEFAULT_MIN_DISTANCE, gc_lo=DEFAULT_GC_LO,
+          gc_hi=DEFAULT_GC_HI, max_homopolymer=DEFAULT_MAX_HOMOPOLYMER):
     """Write the library. Returns ``(n_members, n_sites)``."""
     say = log or (lambda m: print(m, file=sys.stderr))
     avoid = DEFAULT_AVOID if avoid is None else avoid
@@ -423,7 +510,10 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                                       first["allele"], first["variants"]))
         rows.append(first)
 
-    for row, bc in zip(rows, barcodes(len(rows), barcode_length, avoid, names)):
+    for row, bc in zip(rows, barcodes(len(rows), barcode_length, avoid, names,
+                                      min_distance=min_distance, gc_lo=gc_lo,
+                                      gc_hi=gc_hi,
+                                      max_homopolymer=max_homopolymer)):
         row["barcode"] = bc
         row["candidate_id"] = "%s_%s_%s" % (row["chrom"], row["target_start"],
                                             "alt" if row["allele"] == "alternative"
@@ -438,7 +528,9 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         out.write(header_text(flanks, fasta, scores_path, roster_path, rows,
                               integrant_length, barcode_length, avoid, min_score,
                               preset_name, five_prime, umi_length, forward_tail,
-                              reverse_head, reverse_tail, length_policy))
+                              reverse_head, reverse_tail, length_policy,
+                              min_distance=min_distance, gc_lo=gc_lo, gc_hi=gc_hi,
+                              max_homopolymer=max_homopolymer))
         writer = csv.DictWriter(out, fieldnames=COLUMNS, delimiter="\t",
                                 lineterminator="\n", extrasaction="ignore",
                                 quoting=csv.QUOTE_NONE, quotechar=None)
@@ -484,7 +576,9 @@ def _check(rows, avoid, say):
 def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
                 barcode_length, avoid, min_score, preset_name=None, five_prime="",
                 umi_length=0, forward_tail="", reverse_head="", reverse_tail="",
-                length_policy="variable"):
+                length_policy="variable",
+                min_distance=DEFAULT_MIN_DISTANCE, gc_lo=DEFAULT_GC_LO,
+                gc_hi=DEFAULT_GC_HI, max_homopolymer=DEFAULT_MAX_HOMOPOLYMER):
     """The preconditions travel WITH the order."""
     alt = sum(1 for r in rows if r["allele"] == "alternative")
     out = []
@@ -532,12 +626,20 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
     line("# BARCODES ARE DERIVED, NOT COUNTED. Each is a function of the candidate's")
     line("#   own identity, so re-generating this library gives the same candidate the")
     line("#   same barcode -- a counter would silently relabel everything on the")
-    line("#   second order and orphan the first run's data. They are %d nt, free of"
+    line("#   second order and orphan the first run's data. They are %d nt, pairwise"
          % barcode_length)
-    line("#   %s, and carry no homopolymer run over 4."
+    line("#   Hamming distance >= %d (so a read with up to %d substitution%s still"
+         % (min_distance, (min_distance - 1) // 2,
+            "" if (min_distance - 1) // 2 == 1 else "s"))
+    line("#   resolves to one member), GC in [%.2f, %.2f], no homopolymer run over %d,"
+         % (gc_lo, gc_hi, max_homopolymer))
+    line("#   and free of %s on EITHER strand."
          % ", ".join("%s (%s)" % (k, v) for k, v in sorted(avoid.items())))
-    line("#   Those sites are avoided because the insert is cloned at BsmBI: a barcode")
-    line("#   containing one would cut the insert it labels.")
+    line("#   Those sites are avoided because the insert is cloned at BsmBI by Type")
+    line("#   IIS Golden Gate assembly: a barcode containing one cuts the insert it")
+    line("#   labels, and a site on the reverse strand is the same enzyme. The BsmBI")
+    line("#   recognition sites and 4 nt cloning overhangs are added by the OUTER PCR")
+    line("#   PRIMERS and are deliberately NOT in these oligos.")
     line("#")
     line("# LENGTH POLICY: %s." % length_policy)
     line("#   An indel or a bulge MOVES the target span, so a haplotype's oligo is")
@@ -627,6 +729,17 @@ def main(argv=None):
     p.add_argument("--forward-tail", default=None)
     p.add_argument("--reverse-head", default=None)
     p.add_argument("--reverse-tail", default=None)
+    p.add_argument("--min-distance", type=int, default=None,
+                   help="minimum pairwise Hamming distance between target barcodes "
+                        "(default %d). It corrects (d-1)//2 read errors: 3 corrects "
+                        "one, 5 corrects two. This is what sets the barcode length."
+                        % DEFAULT_MIN_DISTANCE)
+    p.add_argument("--gc-bounds", default=None, metavar="LO,HI",
+                   help="GC fraction a target barcode must fall in (default %.2f,%.2f)"
+                        % (DEFAULT_GC_LO, DEFAULT_GC_HI))
+    p.add_argument("--max-homopolymer", type=int, default=None,
+                   help="longest run of one base allowed in a target barcode "
+                        "(default %d)" % DEFAULT_MAX_HOMOPOLYMER)
     p.add_argument("--avoid", default=None,
                    help="restriction sites a generated barcode must not contain, as "
                         "NAME=SEQ pairs. Default: the vector's cloning sites.")
@@ -673,6 +786,21 @@ def main(argv=None):
         k, v = pair.split("=", 1)
         avoid[k.strip()] = v.strip().upper()
 
+    gc_lo = pick(None, "gc_lo")
+    gc_hi = pick(None, "gc_hi")
+    if args.gc_bounds:
+        try:
+            lo_s, hi_s = args.gc_bounds.split(",")
+            gc_lo, gc_hi = float(lo_s), float(hi_s)
+        except ValueError:
+            print("Error: --gc-bounds wants LO,HI as fractions, e.g. 0.40,0.60, "
+                  "got %r" % args.gc_bounds, file=sys.stderr)
+            return 2
+        if not 0.0 <= gc_lo <= gc_hi <= 1.0:
+            print("Error: --gc-bounds needs 0 <= LO <= HI <= 1, got %r"
+                  % args.gc_bounds, file=sys.stderr)
+            return 2
+
     try:
         build(args.flanks, args.fasta, args.out, scores_path=args.scores,
               roster_path=args.roster,
@@ -686,7 +814,10 @@ def main(argv=None):
               avoid=avoid, min_score=args.min_score,
               bearing_only=not args.include_non_bearing,
               length_policy=args.length_policy, pad_with=args.pad_with,
-              preset_name=args.preset)
+              preset_name=args.preset,
+              min_distance=pick(args.min_distance, "min_distance"),
+              gc_lo=gc_lo, gc_hi=gc_hi,
+              max_homopolymer=pick(args.max_homopolymer, "max_homopolymer"))
     except LibraryError as exc:
         print("Error: %s" % exc, file=sys.stderr)
         return 2
