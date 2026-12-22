@@ -330,6 +330,27 @@ def _ref_scores(path):
     return out
 
 
+def _ref_lookup(ref_scores, chrom, target_start):
+    """The REF score for a site, across the two coordinate conventions in play.
+
+    ``extract-flanks`` writes ``target_start`` 1-BASED; the integrated table's
+    ``Start_coordinate_(...)`` is 0-BASED. Joining them naively misses EVERY row --
+    on a real run that silently turned the reference gate into "drop all reference
+    members", which looks exactly like "they all scored low". So both are tried, and
+    a site that matches under neither returns None and is counted as unjoined rather
+    than as failing the gate.
+    """
+    try:
+        pos = int(str(target_start).strip())
+    except (TypeError, ValueError):
+        return None
+    for p in (pos, pos - 1, pos + 1):
+        hit = ref_scores.get((chrom, str(p)))
+        if hit is not None:
+            return hit
+    return None
+
+
 def _first_col(cols, names):
     for n in names:
         if n in cols:
@@ -527,7 +548,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         # The ON-TARGET is exempt: it is a control, and a control that drops out when
         # it scores low is not a control.
         if (allele == "reference" and ref_min and not _on_target):
-            rs = ref_scores.get((chrom, str(rec.get("target_start", "")).strip()))
+            rs = _ref_lookup(ref_scores, chrom, rec.get("target_start", ""))
             if rs is None:
                 skipped["reference-no-ref-score"] += 1
                 continue
