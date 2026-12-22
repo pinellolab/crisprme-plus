@@ -137,6 +137,12 @@ DEFAULT_GC_LO = _P["gc_lo"]
 DEFAULT_GC_HI = _P["gc_hi"]
 DEFAULT_MAX_HOMOPOLYMER = _P["max_homopolymer"]
 
+# A reference counterpart earns its place only when the REFERENCE alignment is itself
+# nominated (van Bauer, Slack 2026-12-21). The number is the operating point the rest
+# of the pipeline nominates on; it gates ONLY reference members, and never the
+# on-target, which is a control and belongs in the pool whatever it scores.
+DEFAULT_REF_MIN_SCORE = 0.0002
+
 
 _DNA = re.compile(r"^[ACGTN]+$")
 
@@ -146,7 +152,7 @@ COLUMNS = [
     "forward_oligo", "reverse_oligo",
     "chrom", "target_start", "target_strand", "guide",
     "variants", "haplotype", "target_found",
-    "crispr_bulge", "above_threshold",
+    "crispr_bulge", "above_threshold", "is_control",
     "n_carriers", "has_orderable_carrier",
     "row_id", "fasta_id", "notes",
 ]
@@ -259,6 +265,78 @@ def barcodes(n, length, avoid, seed_names, min_distance=DEFAULT_MIN_DISTANCE,
     return out
 
 
+def is_on_target(integrant, guide, offset, length):
+    """Does this member's protospacer match the guide exactly (the ON-TARGET)?
+
+    The on-target is a CONTROL and must be in the pool (van Bauer, Slack
+    2026-12-21: "The on-target site is a control"). It is identified from the member
+    itself rather than from a flag, so it cannot be lost by a filter upstream: the
+    protospacer the integrant carries is compared to the guide, PAM excluded, and a
+    perfect match IS the on-target by definition.
+
+    Returns False rather than guessing when the offset/length are unusable.
+    """
+    try:
+        off, ln = int(offset), int(length)
+    except (TypeError, ValueError):
+        return False
+    if off < 0 or ln <= 0 or off + ln > len(integrant):
+        return False
+    proto = integrant[off:off + ln].upper()
+    g = (guide or "").upper()
+    # the guide carries its PAM as Ns (ACTGAAATCTGTAAGCAGGCNNN); compare the spacer
+    spacer = g.rstrip("N")
+    if not spacer or len(proto) < len(spacer):
+        return False
+    return proto[:len(spacer)] == spacer
+
+
+def _ref_scores(path):
+    """``{(chrom, start): float}`` of the REFERENCE alignment's CRISPR-Bulge score.
+
+    Dan's rule is that a reference counterpart earns its place in the pool only when
+    the REFERENCE itself is nominated -- "only included if the reference version is
+    nominated at CRISPR-Bulge threshold score >0.0002". The number that decides it is
+    the REF column, not the headline score, which is max(ALT, REF) and so passes a
+    site on the strength of its variant alignment.
+
+    Reads any TSV carrying a chromosome, a position and a CRISPR-Bulge REF column --
+    the report's top1000.tsv, or the raw integrated_results.tsv.
+    """
+    if not path:
+        return {}
+    out = {}
+    with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
+        rows = csv.DictReader((l for l in fh if not l.startswith("##")),
+                              delimiter="\t")
+        cols = rows.fieldnames or []
+        chrom_c = _first_col(cols, ("Chromosome", "chrom", "#Chromosome"))
+        pos_c = _first_col(cols, ("Position", "Start_coordinate_(highest_CRISPR_BULGE)",
+                                  "Start_coordinate_(highest_CFD)", "target_start",
+                                  "Site_start"))
+        ref_c = _first_col(cols, ("CRISPR-Bulge_ref",
+                                  "CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)"))
+        if not (chrom_c and pos_c and ref_c):
+            raise LibraryError(
+                "--ref-scores %s has no (chromosome, position, CRISPR-Bulge REF) "
+                "columns I recognise. It wants the report's top1000.tsv or the run's "
+                "integrated_results.tsv; found: %s"
+                % (path, ", ".join(cols[:8]) or "nothing"))
+        for r in rows:
+            try:
+                out[(str(r[chrom_c]).strip(), str(r[pos_c]).strip())] = float(r[ref_c])
+            except (TypeError, ValueError, KeyError):
+                continue
+    return out
+
+
+def _first_col(cols, names):
+    for n in names:
+        if n in cols:
+            return n
+    return None
+
+
 def _barcode_ok(bc, avoid, gc_lo, gc_hi, max_homopolymer):
     """Every per-barcode constraint, so one place decides what a legal tBC is."""
     if _homopolymer(bc) > max_homopolymer:
@@ -348,7 +426,8 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
           avoid=None, min_score=None, bearing_only=True, length_policy="variable",
           pad_with="A", preset_name=None, log=None,
           min_distance=DEFAULT_MIN_DISTANCE, gc_lo=DEFAULT_GC_LO,
-          gc_hi=DEFAULT_GC_HI, max_homopolymer=DEFAULT_MAX_HOMOPOLYMER):
+          gc_hi=DEFAULT_GC_HI, max_homopolymer=DEFAULT_MAX_HOMOPOLYMER,
+          ref_scores_path=None, ref_min_score=DEFAULT_REF_MIN_SCORE):
     """Write the library. Returns ``(n_members, n_sites)``."""
     say = log or (lambda m: print(m, file=sys.stderr))
     avoid = DEFAULT_AVOID if avoid is None else avoid
@@ -367,6 +446,10 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     if length_policy not in ("variable", "drop", "pad"):
         raise LibraryError("--length-policy must be variable, drop or pad, not %r"
                            % length_policy)
+    ref_scores = _ref_scores(ref_scores_path)
+    # No table, no gate: reference members are then kept unconditionally, and the
+    # header says so, because a gate that silently did not run is worse than none.
+    ref_min = ref_min_score if ref_scores_path else None
     members, sites, skipped = [], set(), collections.Counter()
     off_length = collections.Counter()
     padded = collections.Counter()
@@ -423,6 +506,8 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         chrom = rec.get("chrom", "")
         variants = rec.get("variants", "")
         key = (chrom, _norm_variants(variants))
+        _on_target = is_on_target(seq, rec.get("guide", ""),
+                                  rec.get("target_offset"), rec.get("target_len"))
         srow = scores.get(key) or {}
         if min_score is not None:
             try:
@@ -435,6 +520,20 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
 
         hap = rec.get("haplotype", "") or "-"
         allele = "reference" if hap.lower() in ("ref", "reference") else "alternative"
+
+        # THE REFERENCE GATE. A reference counterpart is in the pool only where the
+        # REFERENCE alignment is itself nominated -- the headline score would pass it
+        # on the strength of the variant alignment, since that score is max(ALT, REF).
+        # The ON-TARGET is exempt: it is a control, and a control that drops out when
+        # it scores low is not a control.
+        if (allele == "reference" and ref_min and not _on_target):
+            rs = ref_scores.get((chrom, str(rec.get("target_start", "")).strip()))
+            if rs is None:
+                skipped["reference-no-ref-score"] += 1
+                continue
+            if rs <= ref_min:
+                skipped["reference-below-%g" % ref_min] += 1
+                continue
         sites.add((chrom, rec.get("target_start", ""), rec.get("target_strand", ""),
                    rec.get("guide", "")))
         members.append({
@@ -453,6 +552,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                 "not-joined" if scores_path else "no-scores-file"),
             "above_threshold": srow.get("above_threshold", "unknown") if srow else (
                 "unknown(not-joined)" if scores_path else "unknown(no-scores-file)"),
+            "is_control": "on-target" if _on_target else "-",
             "n_carriers": rec.get("n_carriers", "") or "0",
             "has_orderable_carrier": "yes" if key in orderable else (
                 "no" if roster_path else "unknown(no-roster)"),
@@ -729,6 +829,18 @@ def main(argv=None):
     p.add_argument("--forward-tail", default=None)
     p.add_argument("--reverse-head", default=None)
     p.add_argument("--reverse-tail", default=None)
+    p.add_argument("--ref-scores", default=None, metavar="TSV",
+                   help="a table carrying the REFERENCE alignment's CRISPR-Bulge "
+                        "score -- the report's top1000.tsv or the run's "
+                        "integrated_results.tsv. Without it, reference members are "
+                        "kept unconditionally and the header says the gate did not "
+                        "run.")
+    p.add_argument("--ref-min-score", type=float, default=DEFAULT_REF_MIN_SCORE,
+                   help="a reference counterpart is kept only where the REFERENCE "
+                        "alignment scores above this (default %g). The headline score "
+                        "cannot be used: it is max(ALT, REF) and would pass a site on "
+                        "its variant alignment. The on-target is exempt -- it is a "
+                        "control." % DEFAULT_REF_MIN_SCORE)
     p.add_argument("--min-distance", type=int, default=None,
                    help="minimum pairwise Hamming distance between target barcodes "
                         "(default %d). It corrects (d-1)//2 read errors: 3 corrects "
@@ -817,7 +929,8 @@ def main(argv=None):
               preset_name=args.preset,
               min_distance=pick(args.min_distance, "min_distance"),
               gc_lo=gc_lo, gc_hi=gc_hi,
-              max_homopolymer=pick(args.max_homopolymer, "max_homopolymer"))
+              max_homopolymer=pick(args.max_homopolymer, "max_homopolymer"),
+              ref_scores_path=args.ref_scores, ref_min_score=args.ref_min_score)
     except LibraryError as exc:
         print("Error: %s" % exc, file=sys.stderr)
         return 2
