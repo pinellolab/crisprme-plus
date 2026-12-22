@@ -6005,6 +6005,37 @@ class TheLimitationsBlockFitsTheRun(unittest.TestCase):
         self.assertIn("at most 9 total", html)
 
 
+class TheCfdFourthDecimalIsPaddingNotPrecision(unittest.TestCase):
+    """The report prints CFD to 4 places; the search writes it at 3.
+
+    METHODS said "CFD keeps its 4 decimals", which reads as four significant places.
+    It is three: new_simple_analysis.py formats CFD with "{:.3f}", so the fourth is
+    always zero -- measured on a real genome-wide run, 0 of the 1,000 top-1000 rows
+    have a non-zero fourth decimal. The width is for column alignment. Claiming
+    precision the data does not carry is the kind of thing an investigator reconciling
+    two numbers would waste an afternoon on.
+    """
+
+    def _read(self, *parts):
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(gr.__file__)))
+        with open(os.path.join(repo, *parts), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_the_search_really_writes_three_decimals(self):
+        """Pins the BEHAVIOUR the docs describe, so a change to it breaks this rather
+        than silently making them wrong."""
+        src = self._read("PostProcess", "new_simple_analysis.py")
+        self.assertIn('"{:.3f}".format(cfd_score)', src,
+                      "the docs say the search writes CFD at 3 decimals; if that "
+                      "changes, METHODS section 8 and the report comment must change "
+                      "with it")
+
+    def test_methods_does_not_claim_four_significant_decimals(self):
+        m = self._read("METHODS.md")
+        self.assertNotIn("CFD keeps its 4 decimals", m)
+        self.assertIn("padding, not precision", m)
+
+
 class TheTwoAfColumnsAreDistinguished(unittest.TestCase):
     """`AF` names two different shapes in one bundle, and every surface must say so.
 
