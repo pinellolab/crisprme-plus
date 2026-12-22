@@ -1371,9 +1371,13 @@ def _curated_cell(kind, row, cols, gate_prefix="_gate_cfd"):
     elif kind == "mmb":
         v = _get("mmb")
     elif kind == "cfd":
-        # CFD stays at 4 decimals: it is a CALIBRATED score that uses the whole 0-1 range
-        # (its own thresholds are 0.05 / 0.2 / 0.5), so 4 decimals separate every value a
-        # reader acts on. CRISPR-Bulge, below, is a ranking number whose operating point
+        # CFD is PRINTED to 4 decimals: it is a CALIBRATED score that uses the whole
+        # 0-1 range (its own thresholds are 0.05 / 0.2 / 0.5), so the width separates
+        # every value a reader acts on. The 4th place is PADDING, not precision -- the
+        # search writes CFD at "{:.3f}" (new_simple_analysis.py), so it is always 0:
+        # measured on a real run, 0 of 1000 top-1000 rows have a non-zero 4th decimal.
+        # Kept at 4 for column alignment; a reader must not read the 4th place as
+        # information, and METHODS section 8 says so too. CRISPR-Bulge, below, is a ranking number whose operating point
         # is 1.9e-4 -- hence the different format there, not an oversight here.
         num = _scored(pd.to_numeric(_get("cfd"), errors="coerce")) if "cfd" in cols else None
         return f"{num:.4f}" if num is not None else CURATED_MISSING

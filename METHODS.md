@@ -2548,8 +2548,12 @@ search's own tables. Fixed decimals cannot work here: the sensitive operating po
 `1.9e-4` (§3.5 of `docs/offtarget_risk_summary_METHODS.md`; `PostProcess/cb_operating_point.py`
 is the single source of both the threshold and this text, so the two cannot drift), 4
 decimals print the same `0.0002` on either side of it, and a whole genome-wide run reads
-`0.0000`. CFD keeps its 4 decimals: it is calibrated, uses the whole 0–1 range, and its own
-thresholds (0.05 / 0.2 / 0.5) are far from any display floor. *Both alignments:* the curated
+`0.0000`. CFD is PRINTED to 4 decimals: it is calibrated, uses the whole 0–1 range, and its own
+thresholds (0.05 / 0.2 / 0.5) are far from any display floor. The fourth place is
+padding, not precision — the search writes CFD at `"{:.3f}"`
+(`new_simple_analysis.py`), so on a real genome-wide run **0 of the top-1000 rows have a
+non-zero fourth decimal**. The width is kept for column alignment; do not read the
+fourth place as information. *Both alignments:* the curated
 tables carry `Aligned_spacer+PAM`, `Aligned_protospacer+PAM_REF` and
 `Aligned_protospacer+PAM` (the variant sequence, the reference one on a row no variant
 creates) as three adjacent columns, so the site reads as an alignment and the base a variant
@@ -2948,6 +2952,21 @@ NRG, 4+1+1, HGDP+1kGP): the rule holds on **182,158 of 182,158 rows** with no
 exception, and the reference alignment is the higher one on **340 of them (0.19%)**.
 Where it is, **re-scoring the displayed alignment will not reproduce the displayed
 number** — that is expected, not an error.
+
+**What has been independently re-derived, and what has not.** CFD was re-implemented
+from the published Doench tables alone — no call into the pipeline's scoring code — and
+compared against a real genome-wide run. The mismatch-only score and the RNA-bulge
+correction reproduce exactly: **57 of 57** gapless top-1000 rows, and **7,224 of 7,230
+(99.9%)** single-RNA-bulge rows. The **DNA-bulge** correction does *not* reproduce from
+the tables alone (505 of 1,830), and that is by design rather than a defect: CRISPRme's
+DNA-bulge path trims the looped-out base, realigns to 20 nt and applies a positional
+correction *multiplier* (`PostProcess/bulge_cfd_penalty.py`), which is a different
+computation from applying the gap key at the displayed column. Confirming it needs that
+two-step replicated, not the published table, so it is recorded here as **not
+independently verified** rather than claimed. Rows needing two or more gaps are outside
+the model's domain in any case (see below). The CRISPR-Bulge model cannot be
+re-derived — it *is* the model — so what was checked there is the plumbing: 299 of 300
+rows re-score exactly from the alignment the report displays.
 
 **Scoring models.** Candidate off-targets are scored with two independent,
 previously published models, used **unchanged** from their original definitions:
