@@ -13,16 +13,59 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
+## [2.10.2] - 2026-12-21
+
 ### Added
 
+- **The CRISPR-Bulge model is served from HuggingFace**, the same repo the indexes
+  come from, instead of only from the third-party GitHub repo it is published in.
+  It was the one artifact of an install not fetched from HF — and it is the model the
+  whole report ranks on, so a new install's ML score depended on someone else's
+  repository staying up, reachable and un-force-pushed. The mirror is the tree at the
+  pinned commit, verified file-by-file against a clone (310 files, 21 `.h5` weights,
+  every checksum equal), MIT, © 2024 Orenstein Lab, its LICENSE beside it. The SHA-256
+  is pinned in `scorer_env.py`, not read from the download: a tree that does not match
+  is refused and nothing is unpacked, because wrong weights would score *silently* —
+  the numbers would merely be different. Any miss falls back to the upstream clone, so
+  the mirror can only make an install more likely to succeed. Verified in CI's clean
+  container: the mirrored model computes scores bit-identical to the clone's.
+
+- **`observed_haplotypes.tsv` is now the single per-haplotype file the report
+  carries**, and it gained the scorer's `above_threshold`, a never-blank
+  `score_status`, and the haplotype's rank within its own site — joined from
+  `haplotype_scores.py`, never recomputed, so the risk and the people who carry it
+  are on one row. The separately bundled `haplotype_scores_top1000.tsv` is gone: it
+  was the same rows over the same sites under another name. The whole-run scored
+  companion still goes beside the results, where it covers the genome (130,034 sites)
+  rather than what the report shows.
+- **`observed_haplotypes.tsv` now holds every observed haplotype**, including the
+  sites that have only one. It used to skip any site with a single observed
+  haplotype — on the shipped example report that was **471 of its 646 sites**, each a
+  real haplotype carried by real people and present in no download at all, while the
+  button offering it read "Download all observed haplotypes". The per-site modal and
+  its "N other observed haplotypes" link still require two, because a lone haplotype
+  has no *others* to compare; the file does not.
+- **The per-haplotype scored companion is written for every run**, and the shareable
+  report folds a top-1000-scoped copy of it into `observed_haplotypes.tsv` rather than
+  bundling it separately. Neither existing product answered "every
+  ALT haplotype, with a score and a reason where there is none": `integrated_results`
+  keeps one representative per site per axis, and the observed-haplotypes companion
+  expanded a site only where it carried ≥ 2 haplotypes **and** it was among the report's
+  top-1000 (both limits are gone, see below), where the scored companion covers 130,034
+  sites. The copy folded into the report is scoped because the
+  whole-run file is 627 MB against a ~5 MB report. Best-effort like every
+  supplementary artifact here (a finished search is never failed by a companion, and a
+  partial file is removed rather than left to read as complete);
+  `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` turns the whole-run file off, which costs about
+  1.9 GB peak and two minutes for one guide genome-wide.
 - `scripts/haplotype_scores.py`: a per-haplotype scored companion — one row per
   site × haplotype × alignment frame, each carrying a score and a never-blank
   `score_status`. Answers "give me every ALT above a threshold, not one
   representative per site": each of the existing per-site products collapses the
   observed haplotypes by a different key (score per axis, variant set, carrier
   count); the observed-haplotypes companion does carry both scores per haplotype
-  but only at sites with two or more distinct haplotypes, and none of them
-  carries a never-blank status, a roll-up computed before a cap, or a
+  but (before 2.10.2) only at sites with two or more distinct haplotypes, and none of
+  them carries a never-blank status, a roll-up computed before a cap, or a
   reconciliation against the site's own reported alignment. Written as a companion
   file rather than extra columns because both scorers address the results row by
   negative index, so a trailing column silently corrupts every variant row's score.
@@ -34,6 +77,264 @@ and the `release-crisprme` skill.
   companion the scan already writes instead of recomputing it. CONFIRMED means a
   real phased same-phase-set cis relationship; PUTATIVE means unphased or
   cross-phase-set. The column previously read `NA` on every row.
+- `scripts/validation_panel.py`: one file with everything a site needs to be
+  tested — one row per site × haplotype, carrying the score and `above_threshold`,
+  the variant set, CONFIRMED/PUTATIVE phase, the carriers with their denominator
+  and the ones whose ID a repository can be searched by, the flanking sequence,
+  gene/COSMIC/regulatory context, and a `suggested_assay` that states what each
+  row is eligible for rather than which assay to run. It composes the tools that
+  own each number and never recomputes them, so it cannot disagree with them.
+  Three kinds of absence are distinguished and none of them is blank: an input you
+  did not give, an input with no matching row, and a reference flank that carries
+  no variants for a variant-keyed table to match.
+- `scripts/carrier_roster.py`: which named individuals carry a haplotype that
+  BEARS an off-target, so a cell line can be bought rather than engineered.
+  Zygosity is reported, never ranked — a heterozygous carrier is as usable as a
+  homozygous one — and every count is quoted against the panel size.
+- `extract-flanks` reads genotypes from the run's own Tier-1 phased genotype
+  store and phased indel store when the dataset's VCFs are not on disk. The
+  documented install ships a prebuilt index and not the VCFs, so the whole
+  validation path — flanks, roster, panel — now runs on what the
+  download gives you, with no second download. Verified against the VCFs it
+  stands in for on a real panel of 4,091 samples: the FASTA byte-identical, and
+  every TSV column but `notes` identical. The stores keep no FILTER column, so a
+  window's non-PASS records are reported as unknown rather than as an empty list,
+  and `--include-filtered` is refused against a store instead of quietly writing
+  a PASS-only sequence under a flag that promises otherwise.
+- `carrier_zygosity` companion: the per-haplotype carrier zygosity the enumerator
+  already computed, which was collapsed before it could be written — two
+  identical slots of a homozygous carrier became one.
+- **`observed_haplotypes.tsv` carries BOTH alignments, one per scorer** —
+  `Aligned_protospacer+PAM_CRISPR_Bulge` joins the existing
+  `Aligned_protospacer+PAM`, inserted beside it rather than appended, so the
+  schema goes **21 to 22 columns**. The file held two scores and one alignment,
+  the CFD one, so the CRISPR-Bulge number sat next to an alignment that did not
+  produce it whenever the two aligners placed the haplotype differently —
+  measured on a real genome-wide run, 624 of 992 rows carry both scores and the
+  two alignments genuinely differ on **256 of them (41%)**, and the best
+  CRISPR-Bulge observation's alignment was discarded outright whenever a CFD
+  axis existed. The existing column keeps its name and its meaning, so anything
+  reading by name is unaffected; nothing in the tree reads the alignment by
+  position (`validation_panel` and `carrier_roster` were both checked). The
+  per-site modal shows both the same way, each beside its own score and both in
+  monospace.
+- **A "Limitations of this analysis" block in the inputs card**, generated from
+  the run's own `.Params.txt` budget rather than hardcoded: the enumeration
+  bound actually searched, the variant classes out of scope (SV/CNV/somatic),
+  that panel allele frequencies are not the patient population's, and that this
+  is not a patient-specific analysis. A reference-only run gets the statement
+  that applies to it instead — it read no variant data, so a variant-only
+  off-target is not represented — rather than being told about a panel it never
+  had.
+
+### Fixed
+
+- **`Site_start` in `observed_haplotypes.tsv` was a coordinate no table row shows.**
+  It was `min(start)` over the merge window while the top-1000 tables key a site on
+  the highest-CFD alignment's start — differing on **184 of 905 rows** on a real run,
+  so a reader joining the companion to `top1000.tsv` on `(Chromosome, Position)`
+  silently lost **97 of its 453** variant rows. It is the same defect the per-site
+  modal's heading was fixed for in this release; it survived in the FILE because the
+  heading takes the clicked row's coordinate and this column did not. Found by an
+  independent verification of the shipped bundle against the reference FASTA and the
+  population VCFs. (The companion merges a site within the merge window and the tables
+  do not, so two table rows can still share one companion cluster — an exact 1:1 join
+  was never possible. What is guaranteed now is that the column never names a
+  coordinate that appears nowhere, and it prefers a coordinate a table row actually
+  SHOWS — the cluster also holds alt-alignment observations that never become rows,
+  which is why "its highest-CFD observation" was not enough on its own.) Measured on
+  the re-rendered example: **453/453** variant rows of `top1000.tsv` and **440/440**
+  of `top1000_crispr_bulge.tsv` now join on `(Chromosome, Position)`, against 356/453
+  and 96/440 before.
+- **The companion did not cover the CRISPR-Bulge table.** Its own header says it
+  "serves the CFD-ranked AND the CRISPR-Bulge-ranked report views", but it was scoped
+  to the CFD top-1000 alone: on a real run it covered 453/453 of that table's variant
+  sites and only **96 of the CRISPR-Bulge table's 440**, so two thirds of that table's
+  `Observed` links had no haplotypes behind them. The scope is the union of both
+  tables now, and so is the `--targets` the scored companion is built over — scoring
+  only the CFD frame would have left every CRISPR-Bulge-only site with a stated
+  absence where a verdict was available. On the example run the companion goes 905 to
+  1,675 rows, scored rows 835 to 1,538, and the haplotypes above the operating point
+  41 to 111: those 70 were always there and simply had no row.
+- **`MAF` is renamed `AF` in the curated table and every download.** It is the
+  **alternate**-allele frequency — 7 of the top-1000 rows of a real run exceed 0.5, up
+  to 0.93, which a minor-allele frequency cannot do by definition — and
+  `observed_haplotypes.tsv` already called the same quantity `AF`, so the two files
+  now agree. **This renames a published column**: a script reading `MAF` off a curated
+  download will raise rather than silently read the wrong thing. The `--no-maf` flag
+  keeps its name. The legend and footnotes say "alternate" and state that the value
+  can exceed 0.5.
+- **The report never said its headline score is the WORST CASE of two alignments.**
+  Every candidate is scored twice — against the reference sequence and against the
+  variant sequence — and the `CFD` / `CRISPR-Bulge` column carries the **higher of the
+  two**, not the score of the alignment printed beside it. The behaviour is correct,
+  deliberate and conservative (a site is reported at its most dangerous reading, so a
+  variant that worsens a site cannot be hidden by a low-scoring reference alignment,
+  nor the converse), identical for both scorers, and long-standing — but it was
+  documented nowhere, so re-scoring the displayed alignment does not reproduce the
+  displayed number on the rows where the reference alignment wins. Found by an
+  independent verification that re-scored the bundle with the CRISPR-Bulge model and
+  a from-scratch CFD implementation: 299 of 300 rows reproduced exactly, and chasing
+  the one that did not led here. The rule is now stated in the report's score legend,
+  METHODS §8 and the README, each with the measured scale: on a real genome-wide run
+  it holds on **182,158 of 182,158 rows**, and the reference alignment is the higher
+  one on **340 (0.19%)**. Each alignment's own value was always kept and published —
+  `CFD_ref` / `CRISPR-Bulge_ref` in the curated downloads, the `_REF`/`_ALT` pairs in
+  `integrated_results.tsv`.
+- **The flag under-called a score the row itself shows.** An inconsistency sweep of
+  the re-rendered bundle found **15 rows** displaying a CRISPR-Bulge at or above the
+  sensitive operating point while `above_threshold` read `unknown` or
+  `not-in-scored-companion`. Each verdict was honest about the *scorer* — `unknown` is
+  its word for "the frame I harvested carries no CRISPR-Bulge column", and 9 of the 15
+  are neighbour sites the companion keeps within 50 bp of a shown site, which the
+  scorer's `--targets` cannot cover — and silent about the *haplotype*. Since this
+  release tells readers to trust the flag over the score, that is the 2.10.2 blocker's
+  failure class in the opposite and worse polarity. Where the scorer cannot speak and
+  the row carries a score, the operating point is applied to that score; the threshold
+  still comes from `cb_operating_point.py`, the one source the scorer reads, and
+  `score_status` records the different provenance as `derived-from-search-score`. A
+  `yes`/`no` the scorer did give is never overwritten, so the two cannot disagree on a
+  row. After it: **0 rows under-called, 0 over-called**, and all 126 above-point
+  haplotypes flagged.
+- **`Mismatches`/`Bulges` are the CFD alignment's, and the file now says so.** A row
+  reading `Bulges=2` beside a CRISPR-Bulge score looks impossible — the model refuses
+  more than one gap column — but the 2 belongs to the *other* alignment, the one those
+  two columns describe. Measured on a real run, the CRISPR-Bulge alignment's gap count
+  is 0 (526 rows) or 1 (700) and **never 2**, and it differs from the displayed
+  `Bulges` on 40% of rows and `Mismatches` on 20%. Both are derivable from the
+  CRISPR-Bulge alignment string in the next column, so this is documented in the
+  file's header rather than given two more columns.
+- **`score_status` said `not-scored` beside a printed score.** One value covered two
+  different absences: "no scored companion was built for this run" and "one was built
+  and holds no row for this haplotype". On a real run **22 rows** read `not-scored`
+  while displaying a CRISPR-Bulge number — true by the value's own definition, since
+  the number comes from the search's table and only the scorer's verdict was missing,
+  but a status denying a score printed on the same row is the exact contradiction this
+  release spent its time removing. The second case now reads
+  `not-in-scored-companion`. Anything testing `== "scored"` is unaffected.
+- **A variant set kept its LEFTMOST score, not its highest.** The per-site
+  companion merged a variant set's alignments by taking the first non-`None`
+  score, and observations are sorted by coordinate, while the integrated row
+  that links to it keeps the highest-CFD alignment. The two disagreed whenever a
+  site's alignments spanned the merge window. On the shipped example report
+  `chr8:25178138` showed **CFD 0.7470 in the table and 0.005 in the modal it
+  opens** — same variant `rs111245518`, same 39 carriers, a 149x gap, in the
+  under-call direction. Worse, within one row of `observed_haplotypes.tsv`:
+  `above_threshold` is computed on the BEST alignment, so a real 2.10.2 run
+  printed CRISPR-Bulge `2.26e-18` beside `above_threshold=yes`, and a reader
+  filtering that file on the score instead of the flag would discard a flagged
+  risk. Each score is now maximised independently and the alignment and geometry
+  travel with the score they belong to. Re-measured on the example run against
+  the same search: **143 of 905 rows had their displayed score corrected**
+  (CFD `0.0` to `0.711` on the largest), the row set is identical, and **no
+  verdict moved** — the flags were already right; only the number printed beside
+  them was wrong.
+- **The CRISPR-Bulge table was rendered with the CFD alignment.** The table
+  ranked by CRISPR-Bulge took its alignment, mismatches and bulges from the CFD
+  projection, beside a score the other aligner produced — an investigator
+  ordering primers from that table was reading an alignment that is not the one
+  the row was ranked on. It reads its own axis now: on a real genome-wide run the
+  alignment changes on **606 of 1000 rows** and `Mismatches` on 251. This also
+  resolves, in the data rather than in prose, the rows showing `Bulges=2`
+  alongside a CRISPR-Bulge score: **208 to 0**, because the count shown is now
+  the scored alignment's, which is never greater than 1. The `CFD` column, the
+  coordinate and the strand deliberately stay the CFD axis's — the integrator
+  writes no CFD score on the CRISPR-Bulge projection, and the coordinate is the
+  site identity the modal and the companion are keyed on — and the caption says
+  so rather than leaving it to be assumed.
+- **The per-site modal was headed with the wrong coordinate and hid the phase.**
+  The heading read the merge window's leftmost member while the link is keyed on
+  `Start_coordinate_(highest_CFD)`, so `chr8:25178138` opened a modal headed
+  `chr8:25178136` — **55 modals in the shipped report were titled at a
+  coordinate no row shows**, which reads as a different site. And `Phase`, which
+  the inputs card points a reader at, appeared as a column **zero times**: the
+  report asserted a per-haplotype cis phase and showed it nowhere it could be
+  checked.
+- **The CRISPR-Bulge table excluded on the wrong axis**, so rows whose
+  CRISPR-Bulge alignment needs 0 or 1 edits reached a table whose own note says
+  those are excluded, showing `Perfect_match = Yes`. Likewise its `Observed`
+  cell carried the CFD axis's carrier-gate verdict beside CRISPR-Bulge-axis
+  variants — on a real run the two axes name a **different variant set on 16% of
+  CRISPR-Bulge-scored rows**, so that cell could say "no haplotype carries them
+  together" about variants the row does not show.
+- Report text that contradicted the report's own tables: the legend said an
+  off-target needing two or more bulges is "never scored or ranked" while
+  hundreds of rows showed `Bulges=2` with a score (both true — the scorer nulls
+  on more than one gap column, and the `Bulges` column was the other aligner's);
+  the inputs card claimed "Every per-sample haplotype is reported with CONFIRMED
+  cis phasing" when the code emits four states and a real run gave
+  `not-recorded` on 93 of 905; and the summary said perfect matches and dense
+  windows are "flagged in the tables", where those columns are blank in all
+  2,000 displayed rows because the tables exclude them. Each now says what the
+  code does and names the file that has the data.
+- The index rows of the rendered page printed the library's **absolute path** — in
+  the shipped example report, a maintainer's `/srv/local/...`. The index name
+  already identifies the build and the path tells a reader nothing, so it is
+  stripped at render time. The bundled `data/indexes_searched.txt` is deliberately
+  left byte-identical to the run's own record, which still holds the path: the web
+  interface compares that record byte for byte to reuse a job, and a bundle that
+  disagreed with the run would be a worse artifact than one carrying a directory
+  name.
+- **`scripts/haplotype_scores.py` lost the WHOLE file to one over-long variant
+  list.** `csv.reader` raises past Python's 131,072-character default rather than
+  returning a short row, so a single long field cost every row. On the HPRC
+  pangenome panel, with the README's own guide at the default 4/1/1 budget,
+  `Variant_info_genome` reaches **190,645 characters**: the report bundled 607
+  haplotypes every one of which read `not-scored`, the whole-run companion was
+  never written at all, and the job exited 0 with one line on stderr — a report
+  whose every risk verdict was blank, and no reason to doubt it. This is not panel
+  size: HGDP's 4,091 samples stay under the cap and scored normally on the same
+  guide, which is why no HGDP run ever surfaced it. `haplotype_scores.py` was the
+  only script reading these tables that never raised the limit; `carrier_roster`,
+  `validation_panel` and `extract_flanks` all did. Found by installing 2.10.2 from
+  source on a clean machine and running the three documented search paths.
+- `extract-flanks` reading a genotype store — because the install ships no VCFs,
+  which it announces correctly on three separate lines — then reported the contigs
+  no panel covers as being "in none of the **0 VCF(s) read**". On HPRC that was 21
+  of 45 contigs, every one an `_alt` scaffold the panel genuinely does not cover:
+  the ordinary case the line exists to explain, stated as though no file had been
+  opened. It now names the source it actually read.
+- `assembly-search` printed a pandas `DtypeWarning` naming seven columns to the
+  console at the end of a three-hour job, with the report already written. The
+  columns hold mixed types because some sites have no hg38 equivalent — the
+  combined table's whole purpose — and the warning was really about per-chunk dtype
+  inference. The reader now infers over the whole file: quieter, and the more
+  correct of the two readings.
+- Docs: the README described `samples_with_a_record_here` as `extract-flanks`'s
+  per-window column, in the very sentence meant to stop two numbers being confused.
+  `extract-flanks` writes `n_samples`; `samples_with_a_record_here` is
+  `carrier_roster`'s name for it. Both names are now given, with which tool writes
+  which.
+- Docs: `list_vcf.txt` and `list_samplesID.txt` gain a line per index downloaded,
+  so the README's copy-paste CLI search — described in its own comment as an HGDP +
+  1000 Genomes search — quietly became a **two-panel** search for anyone who
+  followed more than one of the Quickstart's four download commands. Supported
+  (`--vcf` takes a list), but not what the prose said, as slow as the extra panel
+  costs, and its report mixes the panels. Said now at the CLI example, the Docker
+  quickstart and the `download` reference, each with the one-line per-panel file
+  that searches a single panel.
+- `scripts/haplotype_scores.py` enumerated only the NON-best alignments. Both of
+  its sources were the altMerge dump and a row filter over it, so a site whose
+  only alignment is its best one was in neither, by construction — 83% of the
+  ALT-origin sites the report lists on a real 4/1/1 run, dominated by the
+  off-targets that exist only on a variant haplotype. It was invisible because a
+  missing site produces no row, so the file still looked complete. The sources are
+  now read as a union with `integrated_results`, which carries the best
+  alignments; observations are deduped across sources and the duplicate count is
+  reported. A run with only an integrated table — which a population-level search
+  produces — used to refuse outright and now works.
+- `pool_index_indels.py` and `pool_search_indels.py` read `sys.argv` and opened a
+  multiprocessing `Pool` at import time. Under `spawn` (macOS, Windows) a child
+  re-executes the parent module, so it spawned again without bound: 172 GB of
+  stderr from two runs, part of filling a machine to zero bytes free. Linux uses
+  `fork`, where a child never re-imports, so it was invisible there. The parent
+  now publishes one complete configuration instead of holding part of it in a
+  local — an asymmetry that had also silently disabled the fake-indel window
+  warning.
+- `extract-flanks` looked for the genotype store under the run's recorded working
+  directory and beside the results folder, but not in the working directory the
+  user is standing in — so it refused with "no genotype store under
+  Dictionaries/" while `./Dictionaries` sat beside it.
 
 ## [2.10.1] - 2026-11-25
 
@@ -11034,7 +11335,8 @@ below for the full history); the entries here are the changes since `alpha.30`.
 ### Changed
 - Upgraded the DockerHub image with the latest fixes.
 
-[Unreleased]: https://github.com/pinellolab/crisprme-plus/compare/v2.10.1...HEAD
+[Unreleased]: https://github.com/pinellolab/crisprme-plus/compare/v2.10.2...HEAD
+[2.10.2]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.2
 [2.10.1]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.1
 [2.10.0]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.0
 [2.8.1]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.8.1

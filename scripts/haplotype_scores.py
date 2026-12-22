@@ -52,21 +52,33 @@ TWO INVARIANTS.
      any cap, so a cap may hide a sequence but never a number.
 
 Stdlib only. Importable: the eventual home is ``extract-flanks --score``, so the logic
-lives in functions and nothing runs at import.
+lives in functions; the only import-time work is raising csv's field-size
+limit (see below), which the sibling scripts reading these tables do too.
 """
 
 from __future__ import print_function
 
 import argparse
 import collections
+import contextlib
 import csv
 import glob
 import io
+import itertools
 import os
 import re
 import sys
 import zipfile
 import zlib
+
+# A variant list can be longer than Python's 131,072-char default csv field cap, and the
+# reader raises _csv.Error rather than returning a short row -- so hitting it loses the
+# WHOLE file, not one cell. HPRC, a pangenome panel, reaches 190,645 characters in
+# Variant_info_genome on the README's own guide at the default 4/1/1 budget; HGDP's
+# 4,091 samples stay under it, which is why this went unseen. Raised here as every
+# sibling that reads these same tables already does (carrier_roster, validation_panel,
+# extract_flanks). 2**31-1 because the limit is a C long on some builds.
+csv.field_size_limit(min(sys.maxsize, 2 ** 31 - 1))
 
 # --------------------------------------------------------------------------- #
 # score_status -- the vocabulary. A cell is NEVER blank and NEVER -1.0.
@@ -160,12 +172,25 @@ def read_budget(results_dir):
     Deliberately NOT a flag: a budget wider than the search's produces alignments, and so
     numbers, the report could never have produced. Unreadable means refuse.
     """
-    path = os.path.join(results_dir, ".Params.txt")
-    if not os.path.isfile(path):
+    # EITHER NAME, because the run has both at different moments of its life.
+    # crisprme.py writes `Params.txt` when the job starts and it becomes `.Params.txt`
+    # only after the pipeline shell returns -- so anything running INSIDE that shell,
+    # which is where the pipeline builds this companion, sees the undotted one and
+    # nothing else. Looking only for the dotted name meant the automatic step could
+    # never succeed on a real run: it failed on every search, non-fatally and in a log
+    # nobody reads. generate_report has read both names for exactly this reason.
+    path = ""
+    for name in (".Params.txt", "Params.txt"):
+        candidate = os.path.join(results_dir, name)
+        if os.path.isfile(candidate):
+            path = candidate
+            break
+    if not path:
         raise HaplotypeScoreError(
-            "no .Params.txt in %s: the search's own budget (mismatches, bulges, PAM) is "
-            "read from the run, never passed as a flag, because a different budget "
-            "produces numbers the report could not have produced." % results_dir)
+            "no .Params.txt or Params.txt in %s: the search's own budget (mismatches, "
+            "bulges, PAM) is read from the run, never passed as a flag, because a "
+            "different budget produces numbers the report could not have "
+            "produced." % results_dir)
     raw = {}
     with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -536,6 +561,75 @@ def _panel_text(per):
 
 RAW_SIDECAR_RE = re.compile(r"_observed_haplotypes_raw\.(tsv|zip)$")
 ALT_TABLE_RE = re.compile(r"_all_results_with_alternative_alignments\.(tsv|zip)$")
+# THE BEST ALIGNMENT OF EACH LOCUS CLUSTER. The two sources above are the altMerge dump
+# and a row filter over it, and crisprme.py says what that dump is: "the NON-best
+# alignments per locus cluster". So a site whose only alignment is its best one is in
+# NEITHER -- by construction, not by accident. Measured on a real 4/1/1 run: 65,283 of
+# 79,026 ALT-origin sites (83%) absent from both, and the class that dominates the gap
+# is Not_found_in_REF=y, the off-targets that exist ONLY on a variant haplotype, which
+# is what this tool is for. integrated_results carries the best alignments, in the SAME
+# per-block schema, so it harvests through the same code path.
+INTEGRATED_RE = re.compile(r"_integrated_results\.(tsv|zip)$")
+
+
+def probe_sources(results_dir, say=None):
+    """Every per-haplotype source this run has, as ``[(path, kind), ...]``.
+
+    A UNION, NOT A FALLBACK. The alt-derived source and integrated_results are
+    COMPLEMENTS: the first holds the non-best alignments of each locus cluster, the
+    second holds the best one. Reading either alone answers a different question from
+    the one asked. Reading the first alone -- which is what this tool did -- lost 83%
+    of the variant off-target sites the report lists, silently, because a site missing
+    from the source produces no row at all and the file still looks complete.
+
+    Order is alt-derived first, integrated second, so the richer per-haplotype
+    enumeration establishes a site before the single best-alignment row for it arrives.
+
+    Refuses only when there is NO source. "Neither present" is not "nothing found": it
+    means this run cannot answer the question, and saying so loudly is the point.
+    """
+    sources = []
+    try:
+        sources.append(probe_source(results_dir, say))
+    except HaplotypeScoreError as exc:
+        first_error = exc
+    else:
+        first_error = None
+    integrated = []
+    for name in sorted(os.listdir(results_dir)):
+        full = os.path.join(results_dir, name)
+        if os.path.isfile(full) and INTEGRATED_RE.search(name):
+            integrated.append(full)
+    for path in integrated:
+        try:
+            if has_data_row(path):
+                sources.append((path, "integrated_results"))
+                break
+        except (OSError, IOError, zipfile.BadZipFile, EOFError):
+            # An unreadable integrated table costs ITS OWN turn, not the alt source's:
+            # the companion is still writable from the other, with less coverage.
+            if say:
+                say("haplotype-scores: %s could not be read, so the BEST alignment of "
+                    "each locus is not enumerated and sites whose only alignment is "
+                    "their best one will be absent" % os.path.basename(path))
+    if not sources:
+        raise first_error
+    if first_error is not None and all(k == "integrated_results" for _p, k in sources):
+        # THE REFUSAL STILL APPLIES, IT JUST NO LONGER STOPS THE FILE. probe_source
+        # refuses at length when no per-haplotype source is there, and integrated
+        # results are "NOT a substitute: one row per site holding each axis's single
+        # best representative, not every haplotype". Swallowing that silently wrote
+        # exactly the file the refusal exists to prevent -- and since the pipeline now
+        # builds this companion on EVERY run, it would ship on precisely the runs it
+        # was written to refuse for. So it is written, and the reason is shouted.
+        if say:
+            say("haplotype-scores: WARNING this run has NO per-haplotype source -- "
+                "only integrated_results, which holds ONE representative per site per "
+                "axis, not every haplotype. The rows below are those representatives, "
+                "so this file is NOT the enumeration its name suggests and must not be "
+                "read as 'every ALT haplotype'. The refusal this replaces said: %s"
+                % first_error)
+    return sources
 
 
 def probe_source(results_dir, say=None):
@@ -1097,7 +1191,7 @@ ZERO_MARKER = ("# ZERO ALT HAPLOTYPES, MEASURED. The source was read and holds n
                "variant haplotype at all")
 
 
-def file_header(source_path, source_kind, budget, threshold, recall, cap, strict,
+def file_header(sources, budget, threshold, recall, cap, strict,
                 measured_zero=False):
     lines = [
         "# CRISPRme+ per-haplotype scores. One row per SITE x HAPLOTYPE x FRAME.",
@@ -1112,7 +1206,17 @@ def file_header(source_path, source_kind, budget, threshold, recall, cap, strict
         "# count). This attaches a score to each haplotype so 'everything above a threshold'",
         "# is a filter you write, not a column we guessed.",
         "#",
-        "# score_source=%s (%s)" % (source_kind, os.path.basename(source_path)),
+        "# score_source=%s" % ", ".join(
+            "%s (%s)" % (k, os.path.basename(p)) for p, k in sources),
+        ("#   NO PER-HAPLOTYPE SOURCE IN THIS RUN: the rows below are "
+         "integrated_results'\n#   single best representative per site per axis, NOT "
+         "every haplotype. Do not read\n#   this file as 'every ALT haplotype'."
+         if all(k == "integrated_results" for _p, k in sources) else
+         "#   READ AS A UNION. The alt-derived table holds the NON-best alignment of"),
+        "#   each locus cluster and integrated_results holds the best one: complements,",
+        "#   not alternatives. Reading only the first lost 83% of the variant",
+        "#   off-target sites the report lists -- silently, because a site missing from",
+        "#   the source produces no row and the file still looks complete.",
         "# budget=%s (read from the run's .Params.txt, never a flag: a wider budget" % budget_text(budget),
         "#   produces numbers the report could not have produced)",
         "# pam=%s scorer=%s" % (budget.get("pam", "?"), budget.get("scorer", "?")),
@@ -1425,7 +1529,8 @@ def build(results_dir, out_path, cap=0, strict=False,
             "CRISPRme); writing every haplotype." % cap)
         cap = 0
     budget = read_budget(results_dir)
-    source_path, source_kind = probe_source(results_dir, say)
+    sources = probe_sources(results_dir, say)
+    source_path, source_kind = sources[0]
     reported = read_reported(targets, say) if targets else {}
     if targets and not reported:
         # Branching on the truthiness of `reported` made a table that parsed to zero
@@ -1454,7 +1559,14 @@ def build(results_dir, out_path, cap=0, strict=False,
     else:
         say("haplotype-scores: no --targets given, so row_reported_alignment_found "
             "is 'unknown' on every row (never 'yes')")
-    say("haplotype-scores: source %s (%s)" % (source_kind, os.path.basename(source_path)))
+    for _p, _k in sources:
+        say("haplotype-scores: source %s (%s)" % (_k, os.path.basename(_p)))
+    if not any(k == "integrated_results" for _p, k in sources):
+        say("haplotype-scores: WARNING no *_integrated_results table in this run, so "
+            "only the NON-best alignments are enumerated and every site whose single "
+            "alignment is its best one is ABSENT from this file -- not scored low, "
+            "absent. On a real 4/1/1 run that was 83%% of the variant off-target "
+            "sites the report lists.")
     if source_kind == "observed_haplotypes_raw":
         say("haplotype-scores: NOTE this source is filtered on TWO of the three "
             "alignment axes -- make_oh_sidecar._keep ORs the highest_CFD and "
@@ -1503,8 +1615,27 @@ def build(results_dir, out_path, cap=0, strict=False,
     if wanted is not None:
         say("haplotype-scores: restricted to the %d site(s) --targets names" % len(wanted))
 
-    with open_table(source_path) as stream:
-        for obs in harvest_rows(stream):
+    # ONE PASS PER SOURCE, DEDUPED. The sources are complements by construction, so an
+    # observation in both is not expected -- but "not expected" is not "cannot happen",
+    # and counting one haplotype twice would inflate n_carriers and the per-site
+    # counters silently. The duplicate count is reported, so if the two ever do overlap
+    # that becomes a number someone can see rather than a quiet drift.
+    seen_obs = set()
+    duplicates = 0
+    with contextlib.ExitStack() as stack:
+        streams = [stack.enter_context(open_table(p)) for p, _k in sources]
+        # THE KIND TRAVELS WITH THE OBSERVATION. scope_reason used to be stamped from
+        # sources[0] on every row, so rows harvested from the SECOND source wore the
+        # first one's name -- and the header's caveat about that source (filtered on
+        # two of three alignment axes) was then attached to rows it is false for.
+        for obs, obs_kind in itertools.chain.from_iterable(
+                ((o, k) for o in harvest_rows(st))
+                for st, (_p, k) in zip(streams, sources)):
+            dedup_key = (obs.site, obs.block, obs.variants, obs.aligned_alt)
+            if dedup_key in seen_obs:
+                duplicates += 1
+                continue
+            seen_obs.add(dedup_key)
             is_ref = bool(obs.origin) and obs.origin.lower() == "ref"
             obs_key = obs_target_key(reported, obs) if wanted is not None else None
             if (wanted is not None and coarse_key(obs_key) in wanted_coarse
@@ -1610,7 +1741,7 @@ def build(results_dir, out_path, cap=0, strict=False,
                     v for v in obs.variants.split(",")
                     if v.strip() and v.strip().upper() not in ("NA", "N", "-", ".")])),
                 "max_af": _max_af(obs.maf),
-                "scope_reason": source_kind,
+                "scope_reason": obs_kind,
             }
             hap_key = obs.variants or obs.aligned_alt or "-"
             # Carried, not reconstructed. _hap() used to rebuild this from the WRITTEN
@@ -1799,6 +1930,15 @@ def build(results_dir, out_path, cap=0, strict=False,
     # the worse error -- so below MIN_SITES_FOR_MISKEY we report what we measured.
     MIN_SITES_FOR_MISKEY = 10
     MATCH_RATE_FLOOR = 5          # fewer than 1 in 5 matching means the key, not the data
+    if duplicates:
+        # The sources are complements by construction, so this should be 0. A non-zero
+        # here is worth seeing: it means one of them holds a row the other does too,
+        # and the assumption behind reading both needs re-checking.
+        say("haplotype-scores: %d observation(s) appeared in more than one source and "
+            "were counted once. The sources are meant to be complements (best vs "
+            "non-best alignments), so a non-zero count here is worth a look."
+            % duplicates)
+
     checked = [s for s in sites.values() if s.reported_alignments]
     matched = [s for s in checked if s.reported_alignments & s.seen_alignments]
     mis_keyed = False
@@ -1833,7 +1973,7 @@ def build(results_dir, out_path, cap=0, strict=False,
     n_rows = 0
     unreconciled = []
     with io.open(out_path, "w", encoding="utf-8", newline="") as out:
-        out.write(file_header(source_path, source_kind, budget, threshold, recall,
+        out.write(file_header(sources, budget, threshold, recall,
                               cap, strict, measured_zero=not sites))
         # THE WRITER MATCHES THE READER. With the default dialect a cell holding a
         # double quote came back out as ""a""b,c"" -- a file written as CSV while every

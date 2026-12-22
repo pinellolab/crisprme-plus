@@ -2124,5 +2124,203 @@ class TestZygosityFromTheRunsOwnCompanion(HaplotypeScoresMixin, unittest.TestCas
         self.assertEqual(self._parse(text)[0]["carriers_homozygous"], "1")
 
 
+class TestTheBestAlignmentsAreReadToo(HaplotypeScoresMixin, unittest.TestCase):
+    """The #130 regression: both old sources were the NON-best alignments.
+
+    crisprme.py calls the altMerge dump "the NON-best alignments per locus cluster",
+    and the raw sidecar is a row filter over that same file. So a site whose only
+    alignment is its best one was in NEITHER -- by construction. It produced no row at
+    all, so the companion still looked complete and its own self-check still passed.
+    Measured on a real 4/1/1 run: 65,283 of 79,026 ALT-origin sites absent, 83%, and
+    the class that dominated the gap was the off-targets that exist ONLY on a variant
+    haplotype -- what this tool is for.
+    """
+
+    def _write(self, name, rows):
+        path = os.path.join(self.dir, name)
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(_header()) + "\n")
+            for r in rows:
+                fh.write("\t".join(r) + "\n")
+        return path
+
+    def test_a_site_only_in_the_integrated_table_is_written(self):
+        """THE BUG. Before the fix this produced no row for chr2 at all."""
+        self._write("x_observed_haplotypes_raw.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        self._write("x_integrated_results.tsv",
+                    [_row("chr2", 200, HAP_TWO, 0.5, 0.8, "chr2_200_G_T")])
+        out = os.path.join(self.dir, "out.tsv")
+        n_rows, n_sites, _u = hs.build(self.dir, out, log=lambda m: None)
+        self.assertEqual(n_sites, 2, "the integrated table's site was not enumerated")
+        text = io.open(out, encoding="utf-8").read()
+        self.assertIn("chr2_200_G_T", text)
+        self.assertIn("chr1_100_A_C", text)
+
+    def test_both_sources_are_named_in_the_log(self):
+        self._write("x_observed_haplotypes_raw.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        self._write("x_integrated_results.tsv",
+                    [_row("chr2", 200, HAP_TWO, 0.5, 0.8, "chr2_200_G_T")])
+        said = []
+        hs.build(self.dir, os.path.join(self.dir, "out.tsv"), log=said.append)
+        kinds = [m for m in said if m.startswith("haplotype-scores: source ")]
+        self.assertEqual(len(kinds), 2, said)
+        self.assertTrue(any("integrated_results" in m for m in kinds), kinds)
+
+    def test_probe_sources_returns_the_alt_derived_source_first(self):
+        """Order matters: the richer per-haplotype enumeration should establish a site
+        before the single best-alignment row for it arrives."""
+        self._write("x_observed_haplotypes_raw.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        self._write("x_integrated_results.tsv",
+                    [_row("chr1", 100, HAP_TWO, 0.5, 0.8, "chr1_100_A_G")])
+        got = hs.probe_sources(self.dir)
+        self.assertEqual([k for _p, k in got],
+                         ["observed_haplotypes_raw", "integrated_results"])
+
+    def test_an_integrated_table_alone_is_a_usable_source(self):
+        """A run with no alt dump at all -- emit_alt is OFF for a population-level
+        search -- used to refuse outright. Its best alignments are still real."""
+        self._write("x_integrated_results.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        n_rows, n_sites, _u = hs.build(self.dir, os.path.join(self.dir, "o.tsv"),
+                                       log=lambda m: None)
+        self.assertEqual((n_rows > 0, n_sites), (True, 1))
+
+    def test_no_integrated_table_warns_that_best_alignments_are_absent(self):
+        """Not scored low -- ABSENT. The warning must say which, because a missing row
+        has no status column to carry a reason."""
+        self._write("x_observed_haplotypes_raw.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        said = []
+        hs.build(self.dir, os.path.join(self.dir, "o.tsv"), log=said.append)
+        warn = [m for m in said if "WARNING" in m and "integrated_results" in m]
+        self.assertTrue(warn, said)
+        self.assertIn("absent", warn[0])
+
+    def test_an_observation_in_both_sources_is_counted_once(self):
+        """The sources are complements by construction, so this should not happen --
+        but counting one haplotype twice would inflate every per-site counter, and
+        'should not happen' is not a guarantee."""
+        row = _row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")
+        # the control: that row from ONE source (a row names each alignment block, so
+        # it is several observations -- the point is that two sources give no more)
+        self._write("x_observed_haplotypes_raw.tsv", [row])
+        alone, _s, _u = hs.build(self.dir, os.path.join(self.dir, "alone.tsv"),
+                                 log=lambda m: None)
+        self._write("x_integrated_results.tsv", [row])
+        said = []
+        n_rows, n_sites, _u = hs.build(self.dir, os.path.join(self.dir, "o.tsv"),
+                                       log=said.append)
+        self.assertEqual(n_sites, 1)
+        self.assertEqual(n_rows, alone,
+                         "the same haplotype was written twice (%d vs %d alone)"
+                         % (n_rows, alone))
+        self.assertTrue(any("counted once" in m for m in said), said)
+
+    def test_scope_reason_names_the_source_each_row_came_from(self):
+        """It was stamped from sources[0] on EVERY row, so rows from the second source
+        wore the first one's name -- and the header's caveat about that source (it is
+        filtered on two of three alignment axes) was attached to rows it is false for."""
+        self._write("x_all_results_with_alternative_alignments.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        self._write("x_integrated_results.tsv",
+                    [_row("chr2", 200, HAP_TWO, 0.5, 0.8, "chr2_200_G_T")])
+        out = os.path.join(self.dir, "scope.tsv")
+        hs.build(self.dir, out, log=lambda m: None)
+        got = {}
+        hdr = None
+        for line in io.open(out, encoding="utf-8"):
+            if line.startswith("#"):
+                continue
+            f = line.rstrip("\n").split("\t")
+            if hdr is None:
+                hdr = f
+                continue
+            r = dict(zip(hdr, f))
+            got[r["chrom"]] = r["scope_reason"]
+        self.assertEqual(got.get("chr1"), "all_results_with_alternative_alignments")
+        self.assertEqual(got.get("chr2"), "integrated_results")
+
+    def test_only_an_integrated_table_warns_that_it_is_not_an_enumeration(self):
+        """probe_source refuses at length when there is no per-haplotype source --
+        integrated_results holds ONE representative per site per axis. Swallowing that
+        wrote the very file the refusal exists to prevent, and the pipeline now builds
+        this companion on every run, so it would ship on exactly those runs."""
+        self._write("x_integrated_results.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        said = []
+        hs.build(self.dir, os.path.join(self.dir, "o.tsv"), log=said.append)
+        warn = [m for m in said if "WARNING" in m and "NO per-haplotype source" in m]
+        self.assertTrue(warn, said)
+        self.assertIn("NOT the enumeration", warn[0])
+        header = io.open(os.path.join(self.dir, "o.tsv"), encoding="utf-8").read()
+        self.assertIn("NO PER-HAPLOTYPE SOURCE IN THIS RUN", header)
+
+    def test_the_budget_is_read_from_either_params_name(self):
+        """crisprme.py writes `Params.txt` at job start; it becomes `.Params.txt` only
+        after the pipeline shell returns. The automatic step runs INSIDE that shell, so
+        it only ever sees the undotted name -- and looking for the dotted one alone
+        meant it failed on every real search, non-fatally, in a log nobody reads.
+        Caught by running it for real, not by a test."""
+        import shutil as _sh
+        dotted = os.path.join(self.dir, ".Params.txt")
+        undotted = os.path.join(self.dir, "Params.txt")
+        self.assertTrue(os.path.isfile(dotted), "fixture has no .Params.txt")
+        _sh.move(dotted, undotted)
+        self._write("x_integrated_results.tsv",
+                    [_row("chr1", 100, HAP_ONE, 0.4, 0.9, "chr1_100_A_C")])
+        n_rows, _s, _u = hs.build(self.dir, os.path.join(self.dir, "o.tsv"),
+                                  log=lambda m: None)
+        self.assertTrue(n_rows > 0, "the undotted Params.txt was not read")
+
+    def test_still_refuses_when_there_is_no_source_at_all(self):
+        with self.assertRaises(hs.HaplotypeScoreError):
+            hs.probe_sources(self.dir)
+
+
+class TestAVariantListOverTheCsvDefaultCap(HaplotypeScoresMixin, unittest.TestCase):
+    """A field past Python's 131,072-char csv default must not lose the whole file.
+
+    Found on a cold 2.10.2 install, searching the HPRC pangenome panel with the README's
+    own guide at the default 4/1/1 budget: Variant_info_genome reached 190,645 characters
+    and csv.reader raised ``field larger than field limit (131072)``. csv raises rather
+    than truncating, so ONE long row cost every row -- the report bundled 607 haplotypes
+    all reading not-scored, and the whole-run companion was never written at all. Exit
+    code 0, one line on stderr.
+
+    HGDP's 4,091 samples stay under the cap, which is why a year of HGDP runs never saw
+    it: the trigger is dense pangenome VARIATION, not panel size. Every sibling that
+    reads these same tables already raises the limit (carrier_roster, validation_panel,
+    extract_flanks); haplotype_scores was the one that did not.
+    """
+
+    def test_a_long_variant_field_still_scores_every_row(self):
+        # comfortably past the 131,072 default, as HPRC's real 190,645 is
+        huge = ",".join("chr1_%d_A_C" % i for i in range(1, 12000))
+        self.assertGreater(len(huge), 131072, "the fixture must actually exceed the cap")
+        rows = [_row("chr1", 100, HAP_ONE, 0.5, 0.004, huge),
+                _row("chr1", 200, HAP_TWO, 0.4, 0.003, "chr1_200_A_G")]
+        (n, _s, _u), text, _msgs = self._run(rows)
+        self.assertTrue(n, "a field over the cap must not empty the file")
+        body = self._parse(text)
+        # BOTH sites, not just the short one: csv raises on the long field rather than
+        # truncating it, so before the fix neither survived.
+        self.assertEqual({r["site_start"] for r in body}, {"100", "200"},
+                         "the long row must not take the short one with it: %r"
+                         % sorted({r["site_start"] for r in body}))
+        self.assertTrue(all(r["score_status"] != "not-scored" for r in body),
+                        "a readable row must not be reported as never scored: %r"
+                        % sorted({r["score_status"] for r in body}))
+        self.assertTrue(any(len(r["variant_set"]) > 131072 for r in body),
+                        "the oversized field must be CARRIED, not quietly shortened")
+
+    def test_the_limit_is_raised_at_import(self):
+        """Pin the mechanism: a later import must not silently drop it back."""
+        import csv as _csv
+        self.assertGreater(_csv.field_size_limit(), 131072)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

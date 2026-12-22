@@ -51,6 +51,7 @@ import inspect
 import shutil
 import unittest.mock as mock
 import builtins
+import csv
 import io
 import json
 import os
@@ -285,10 +286,10 @@ class TestGenerateReport(unittest.TestCase):
         # export, and that the default keeps it.
         _, _, extract = self._build_and_extract()
         default_hdr = self._read(self._dpath(extract, "top1000.tsv")).splitlines()[0].split("\t")
-        self.assertIn("MAF", default_hdr)  # default: MAF present
+        self.assertIn("AF", default_hdr)   # default: the AF column is present
         _, _, extract2 = self._build_and_extract(drop_maf=True)
         drop_hdr = self._read(self._dpath(extract2, "top1000.tsv")).splitlines()[0].split("\t")
-        self.assertNotIn("MAF", drop_hdr)  # --no-maf: MAF gone everywhere
+        self.assertNotIn("AF", drop_hdr)   # --no-maf: the AF column is gone
 
     def test_zip_layout_report_at_root_rest_under_data(self):
         # DEFAULT is the SLIM report: report.html at the top level, the summary layer
@@ -303,6 +304,10 @@ class TestGenerateReport(unittest.TestCase):
             sorted(names),
             sorted([
                 "report.html",
+                # the fixture's sites each carry ONE observed haplotype, which the
+                # companion used to skip -- so this bundle gained a file when the
+                # ">=2 to be interesting" gate went
+                "data/observed_haplotypes.tsv",
                 "data/run_manifest.json",  # IND traceability manifest
                 "data/top1000.tsv",
                 "data/top1000_crispr_bulge.tsv",  # CRISPR-Bulge-ranked companion
@@ -456,7 +461,7 @@ class TestGenerateReport(unittest.TestCase):
                 "Mismatches+bulges", "Perfect_match", "CFD", "CFD_ref",
                 "CRISPR-Bulge", "CRISPR-Bulge_ref",
                 "REF/ALT_origin",
-                "PAM_creation", "Variant", "Observed", "MAF", "Gene", "Gene_distance_kb",
+                "PAM_creation", "Variant", "Observed", "AF", "Gene", "Gene_distance_kb",
                 "Gene_region", "GENCODE", "ENCODE", "DHS", "COSMIC_cancer_gene",
                 "IntOGen_cancer_driver",
                 "High_complexity_region",
@@ -1237,11 +1242,18 @@ class TestGenerateReport(unittest.TestCase):
             html = gr.render_inputs_criteria(meta)
             return re.search(r'Search mode</td><td>(.*?)</td>', html, re.S).group(1)
 
+        # NOT "Every ... CONFIRMED": a real run emits four phase states, and one of
+        # ours gave not-recorded on 93 of 905 haplotypes. The card points at the per-
+        # haplotype Phase column instead of asserting one value for all of them.
         with_tiers = (
             "<strong>Per-sample</strong> &mdash; per-sample genotypes resolved into observed "
-            "haplotypes. Every per-sample haplotype is reported with CONFIRMED cis phasing, named "
-            "carrier samples and exact joint allele frequency (the per-sample resolution "
-            "genotyped panels are built for).")
+            "haplotypes, with named carrier samples and exact joint allele frequency (the "
+            "per-sample resolution genotyped panels are built for). Each haplotype carries its "
+            "own cis phase in the <code>Phase</code> column of "
+            "<code>observed_haplotypes.tsv</code>: <code>CONFIRMED</code> (seen in cis on one "
+            "real phased haplotype), <code>PUTATIVE</code> (not resolvable), "
+            "<code>not-recorded</code>, or <code>not-computed-on-this-path</code> &mdash; the "
+            "last two being facts about the RUN, not about the haplotype.")
         for meta in (base, {**base, "untiered": []}):
             self.assertEqual(row(meta), with_tiers)
         self.assertEqual(
@@ -1310,7 +1322,7 @@ class TestGenerateReport(unittest.TestCase):
             "classic per-sample dictionaries (an indel's, of the index's indel log), which "
             "<code>add-variants</code> copied from its VCF, as rounded there (a rare variant can "
             "read 0). A variant whose <code>AF</code> they give as 0, or not at all, has no "
-            "frequency, and its MAF is then blank. "))
+            "frequency, and its AF is then blank. "))
         self.assertIn("<code>hg38_&lt;x&gt;</code>, which have no dict-less tiers, it is instead "
                       "the <code>AF</code> of their classic per-sample dictionaries (an indel's, of "
                       "the index's indel log), which <code>add-variants</code> copied from their "
@@ -1318,7 +1330,7 @@ class TestGenerateReport(unittest.TestCase):
 
         # the MAF footnote under the top-1000 tables (Section 6)
         foot = gr.maf_footnote("hg38+1000G")
-        self.assertTrue(foot.startswith("MAF = combined-panel minor/alternate allele frequency. "))
+        self.assertTrue(foot.startswith("AF = combined-panel ALTERNATE-allele frequency. "))
         self.assertTrue(foot.endswith("No floor is applied: a frequency below "
                                       "1&times;10<sup>&minus;5</sup> is shown as it is."))
         self.assertEqual(gr.maf_footnote("hg38+1000G", untiered=[]), foot)
@@ -1331,7 +1343,7 @@ class TestGenerateReport(unittest.TestCase):
             " For " + named + ", a SNP's frequency is instead the <code>AF</code> of its classic "
             "per-sample dictionaries, which <code>add-variants</code> also copied from its VCF, "
             "as rounded there: a SNP whose <code>AF</code> they give as 0, or not at all, has no "
-            "frequency, and its MAF is blank."))
+            "frequency, and its AF is blank."))
         # (and leans on no 1e-5 display floor: the integrator has given an AF of 0 as NA
         # since 2.4.0, and the report prints a smaller value as it is)
         self.assertNotIn("floor", clause)
@@ -1361,7 +1373,7 @@ class TestGenerateReport(unittest.TestCase):
                 "every variant in it, so a row of two or more SNPs flagged there reads "
                 "<code>N&nbsp;carriers (&gt;=1 of K vars, poss. chimera)</code>, as in a "
                 "population-level search."),
-            "MAF": (
+            "AF": (
                 " For " + named + ", no joint allele frequency is computed, and each variant's "
                 "frequency is the <code>AF</code> of its classic per-sample dictionaries (an "
                 "indel's, of the index's indel log), which CRISPRitz <code>add-variants</code> "
@@ -1486,7 +1498,7 @@ class TestGenerateReport(unittest.TestCase):
             "Observed": (" On " + named + ", <code>--per-sample</code> can still report a dense "
                          "window by its greedy worst-case alignment, which lists the carriers of "
                          "any of its variants rather than its exact cis carriers."),
-            "MAF": (" For " + named + ", no joint allele frequency is computed under "
+            "AF": (" For " + named + ", no joint allele frequency is computed under "
                     "<code>--per-sample</code> either, and each variant's frequency is the "
                     "<code>AF</code> of its classic per-sample dictionaries (an indel's, of the "
                     "index's indel log), which CRISPRitz <code>add-variants</code> copied from its "
@@ -1534,9 +1546,13 @@ class TestGenerateReport(unittest.TestCase):
             with zipfile.ZipFile(out) as zf:
                 return zf.read("report.html").decode("utf-8")
 
-        confirmed = "Every per-sample haplotype is reported with CONFIRMED cis phasing"
         html = report("tiered")
-        self.assertIn(confirmed, html)
+        # the card must NOT claim one phase for every haplotype -- it names the column
+        # and all four states it can take
+        self.assertNotIn("Every per-sample haplotype", html)
+        for state in ("CONFIRMED", "PUTATIVE", "not-recorded",
+                      "not-computed-on-this-path"):
+            self.assertIn(state, html, state)
         self.assertNotIn("dict-less tiers", html)
         with open(os.path.join(rd, ".untiered_datasets"), "w") as h:
             h.write("hg38_1000G_HGDP\n")
@@ -1551,7 +1567,8 @@ class TestGenerateReport(unittest.TestCase):
                      "On " + named + ", a dense window flagged in",
                      "For " + named + ", no joint allele frequency is computed"):
             self.assertIn(said, html)
-        self.assertNotIn(confirmed, html)
+        # the untiered run must not get the fully-tiered per-sample sentence
+        self.assertNotIn("Each haplotype carries its own cis phase", html)
         # a population-level search records them too: its report qualifies the AF texts the
         # same way, and says what --per-sample gives there
         with open(os.path.join(rd, ".search_mode"), "w") as h:
@@ -1612,7 +1629,12 @@ class TestGenerateReport(unittest.TestCase):
         with open(os.path.join(rd, ".variant_datasets"), "w") as h:
             h.write("hg38_1000G_HGDP\n")
         untiered = report("untiered")
-        tsvs = [n for n in tiered if n.endswith(".tsv")]
+        # THE CURATED TABLES ONLY. This compared every bundled .tsv, which worked
+        # while they all shared the curated schema; the observed-haplotypes companion
+        # is bundled too now (it has its own #Chromosome header and no Observed
+        # column), and it is not a rendering of the table this test is about.
+        tsvs = [n for n in tiered
+                if n.endswith(".tsv") and "observed_haplotypes" not in n]
         self.assertIn("data/top1000.tsv", tsvs)
         self.assertIn("data/top1000_crispr_bulge.tsv", tsvs)
         self.assertEqual(sorted(untiered), sorted(tiered))
@@ -2034,7 +2056,7 @@ class TestGenerateReport(unittest.TestCase):
         # E) MAF FOOTNOTE (the v2.4 blank-MAF explanation; an indel has the AF of the index's
         #    indel log, test_an_indels_maf_is_the_af_of_the_indexs_indel_log)
         self.assertIn(
-            "MAF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
+            "AF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
             "frequency panel, or an indel whose <code>AF</code> the index's indel log gives as "
             "0, or not at all", html,
         )
@@ -2623,10 +2645,10 @@ class TestGenerateReport(unittest.TestCase):
             "hold, has the <code>AF</code> of the index's indel log, which CRISPRitz "
             "<code>add-variants</code> copied from the VCF's <code>INFO/AF</code>, as rounded "
             "there. A variant whose allele frequency is 0 or missing (e.g. an allele that no "
-            "individual of the panel carries) has no frequency: it is left out of a row's MAF, "
+            "individual of the panel carries) has no frequency: it is left out of a row's AF, "
             "the lowest frequency of the row's variants, which is blank when none of them has "
             "one. " + said), note)
-        maf = dict(gr._SCORE_LEGEND)["MAF"]
+        maf = dict(gr._SCORE_LEGEND)["AF"]
         self.assertTrue(maf.endswith(
             "computed from the actual carriers instead. A variant whose allele frequency is 0 "
             "or missing has none and is left out of the minimum, and the value is blank when "
@@ -2763,7 +2785,7 @@ class TestGenerateReport(unittest.TestCase):
                 "<code>add-variants</code> copied from the VCF's <code>INFO/AF</code>, as "
                 "rounded there.")
         note = gr.maf_footnote("hg38+1000G")
-        self.assertIn("MAF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
+        self.assertIn("AF blank (&mdash;) = reference off-target (no variant), a SNP not in the "
                       "frequency panel, or an indel whose <code>AF</code> the index's indel log "
                       "gives as 0, or not at all; for SNP variant off-targets", note)
         self.assertIn(" not a single ancestry. " + said + " A variant whose", note)
@@ -3039,7 +3061,7 @@ class TestGenerateReport(unittest.TestCase):
         self.assertIn("CRISPRitz 2.10.0 finds each record's `AF` by its key.", readme)
         self.assertIn("it names the carrier samples only, with the `AF` of the classic per-sample "
                       "dictionaries (an indel's, of the index's indel log), which CRISPRitz "
-                      "`add-variants` copied from the VCF (see the MAF column below)", readme)
+                      "`add-variants` copied from the VCF (see the `AF` column below)", readme)
         self.assertIn("`add-variants` up to CRISPRitz 2.9.1 also looks for the `AF` key in the "
                       "VCF's first record only, and reads every record's `AF` at that place in "
                       "`INFO`: a record that has it at another place gets none, in the index's "
@@ -3631,8 +3653,9 @@ class TestGenerateReport(unittest.TestCase):
              "alt", "chrX_402_C_G", "rs2", "0.02", "NA18525", "3", "0", "NA",
              "0.55", "ACGTACGTACGTACGTGGGGG",
              "ref", "NA", "NA", "NA", "0.50", "NA"],
-            # a FAR-AWAY single-haplotype site (same identity, start 9000): only one
-            # variant set -> contributes NO companion rows
+            # a FAR-AWAY single-haplotype site (same identity, start 9000): one
+            # variant set -> ONE companion row. It used to contribute none, which
+            # made "Download all observed haplotypes" a false promise.
             ["chrX", _GUIDE, "9000", "+",
              "alt", "chrX_9000_A_T", "rs9", "0.03", "HGDP00001", "1", "0", "NA",
              "0.40", "ACGTACGTACGTACGTTTTTT",
@@ -3655,17 +3678,22 @@ class TestGenerateReport(unittest.TestCase):
         self.assertEqual(len(header_line), 1)
         self.assertEqual(header_line[0], oh.COMPANION_HEADER)
         data = [ln for ln in all_lines if not ln.startswith("#")]
-        # (b) exactly 2 data rows (the 2 distinct haplotypes of the multi-hap site;
-        #     the single-haplotype far site emits none)
-        self.assertEqual(len(data), 2)
+        # (b) 3 data rows: the 2 distinct haplotypes of the multi-hap site AND the
+        #     lone haplotype of the far site. A site with one haplotype is less
+        #     INTERESTING to compare; it is not less real, and a reader filtering for
+        #     carriers or phase needs it. On the shipped example the old gate served
+        #     175 of the 1,000 sites the table shows.
+        self.assertEqual(len(data), 3)
         cols = oh.COMPANION_HEADER.lstrip("#").split("\t")
         recs = [dict(zip(cols, ln.split("\t"))) for ln in data]
         varsets = {r["Variant_info_genome"] for r in recs}
-        self.assertEqual(varsets, {"chrX_400_T_A", "chrX_402_C_G"})
-        # the far single-haplotype site never appears
-        self.assertNotIn("chrX_9000_A_T", {r["Variant_info_genome"] for r in recs})
-        # site-clustered start is the cluster min (400), for BOTH rows
-        self.assertEqual({r["Site_start"] for r in recs}, {"400"})
+        self.assertEqual(varsets,
+                         {"chrX_400_T_A", "chrX_402_C_G", "chrX_9000_A_T"})
+        # the far single-haplotype site IS there now
+        self.assertIn("chrX_9000_A_T", varsets)
+        # site-clustered start is the cluster min (400) for the two clustered rows
+        self.assertEqual({r["Site_start"] for r in recs}, {"400", "9000"})
+        recs = [r for r in recs if r["Site_start"] == "400"]   # the clustered site
         by_vs = {r["Variant_info_genome"]: r for r in recs}
         # (c) every row carries a real CFD; the A-haplotype ALSO carries a real
         #     CRISPR_Bulge (it was a CB rep), the B-haplotype's CRISPR_Bulge is NA
@@ -3693,25 +3721,32 @@ class TestGenerateReport(unittest.TestCase):
             by_vs["chrX_402_C_G"]["Aligned_protospacer+PAM"], "ACGTACGTACGTACGTGGGGG")
         # (c3) site_map keys every constituent observation's (chrom, start) to the SAME
         #      list of this site's 2 haplotype dicts (so a table row at start 400 OR 402
-        #      can reach the modal), and the far single-haplotype site is absent
+        #      can reach the modal). The far single-haplotype site is in the map too
+        #      now, with its one row -- the MODAL is what needs two, and the row
+        #      builder gates on len(haps) >= 2, so a lone haplotype still gets no
+        #      "N other observed haplotypes" link.
         self.assertIsInstance(_oh_site_map, dict)
         self.assertEqual(len(_oh_site_map[("chrX", "400")]), 2)
         self.assertEqual(len(_oh_site_map[("chrX", "402")]), 2)
-        self.assertNotIn(("chrX", "9000"), _oh_site_map)
+        self.assertEqual(len(_oh_site_map[("chrX", "9000")]), 1)
         self.assertEqual(
             {h["Variant_info_genome"] for h in _oh_site_map[("chrX", "400")]},
             {"chrX_400_T_A", "chrX_402_C_G"})
 
-        # (d) a 1-haplotype-only input yields None (file removed, no bundle)
+        # (d) a 1-haplotype-only input now yields that haplotype. It used to yield
+        #     None -- no file, no bundle -- so a run whose every site carried one
+        #     observed haplotype produced NO companion at all, and the report offered
+        #     nothing to download for haplotypes it had found in real people.
         staging2 = os.path.join(self.tmp, "oh_staging_single")
         os.makedirs(staging2)
         df_single = pd.DataFrame([rows[2]], columns=header)
         name2, _oh_rows2, _oh_site_map2 = build_observed_haplotypes_companion(
             df_single, itsv, self.tmp, staging2, merge_window=3
         )
-        self.assertIsNone(name2)
-        self.assertEqual(_oh_site_map2, {})  # empty 3-tuple on a single-haplotype run
-        self.assertFalse(
+        self.assertEqual(name2, "observed_haplotypes.tsv")
+        self.assertEqual(len(_oh_rows2), 1)
+        self.assertEqual(_oh_rows2[0]["Variant_info_genome"], "chrX_9000_A_T")
+        self.assertTrue(
             os.path.isfile(os.path.join(staging2, "observed_haplotypes.tsv"))
         )
 
@@ -3966,6 +4001,20 @@ class TestGenerateReport(unittest.TestCase):
         # exactly one modal emitted, keyed by the stable id
         self.assertEqual(list(oh_modals), ["ohm-chrX-400"])
         self.assertIn('class="oh-modal"', oh_modals["ohm-chrX-400"])
+        # WIRING: the modal must be headed with the coordinate of the ROW that opens
+        # it, not the cluster's Site_start. Re-run with haps whose Site_start differs
+        # from the row's start -- the real case, where a site's alignments span the
+        # merge window -- so that a heading of 398 proves build_table_html stopped
+        # passing row_start through and the reader is looking at a modal titled as
+        # another site.
+        shifted = [{**h, "Site_start": "398"} for h in haps]
+        oh_modals2 = {}
+        gr.build_table_html(
+            top_df, cols, has_crispr_bulge=False, site_map={("chrX", "400"): shifted},
+            oh_modals=oh_modals2, oh_download_name="observed_haplotypes.tsv",
+        )
+        self.assertIn("chrX:400", oh_modals2["ohm-chrX-400"])
+        self.assertNotIn("chrX:398", oh_modals2["ohm-chrX-400"])
 
         # ---- (3) a single-haplotype site adds NO link / NO modal -------------
         oh_modals2 = {}
@@ -4154,6 +4203,258 @@ class TestGenerateReport(unittest.TestCase):
         # the CRISPR-Bulge-ranked table is present (both scorers shown)
         self.assertIn("top1000_crispr_bulge.tsv", html)
 
+    def test_the_manifest_names_the_axis_of_each_curated_download(self):
+        """The two top-1000 TSVs share a header but not an axis.
+
+        A reader joining them offline on (Chromosome, Position) gets two mismatch
+        counts and two variant sets for one site, and until this the only explanation
+        lived in the HTML caption -- which nobody reading the TSVs has open. A `#`
+        provenance block cannot carry it: extract_flanks.read_rows keys its outputs on
+        the RAW row index of this file and does not skip comments, so a comment line
+        would shift every join. The manifest is the one place in the bundle that can
+        say it without touching a byte a consumer parses.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        out_zip = os.path.join(rd, "oh_manifest_report.zip")
+        gr.build_report(result_dir=rd, integrated_tsv=itsv, out_zip=out_zip,
+                        samplesid_dir=self.sid_dir)
+        with zipfile.ZipFile(out_zip) as zf:
+            man = json.loads(zf.read("data/run_manifest.json").decode("utf-8"))
+            names = zf.namelist()
+        self.assertIn("downloads", man,
+                      "run_manifest.json must say which alignment each curated "
+                      "download is on")
+        dl = man["downloads"]
+        for fname, axis in (("top1000.tsv", "highest_CFD"),
+                            ("top1000_crispr_bulge.tsv", "highest_CRISPR_BULGE")):
+            self.assertIn(fname, dl)
+            self.assertEqual(dl[fname]["alignment"], axis)
+            self.assertTrue(dl[fname]["note"].strip())
+            # the file it describes is actually in the bundle
+            self.assertIn("data/" + fname, names)
+        self.assertNotEqual(dl["top1000.tsv"]["ranked_by"],
+                            dl["top1000_crispr_bulge.tsv"]["ranked_by"])
+        # the CRISPR-Bulge note must warn about the CFD column it does NOT own, which
+        # is the one cell of that row that comes from the other alignment
+        self.assertIn("CFD", dl["top1000_crispr_bulge.tsv"]["note"])
+        self.assertIn("CFD_ref", dl["top1000_crispr_bulge.tsv"]["note"])
+
+    def test_the_exclusion_note_sits_under_the_table_it_speaks_for(self):
+        """"Not in this table" needs a referent on the PAGE, not just in the string.
+
+        The note is computed on the CFD axis and names top1000.tsv, but it was
+        interpolated at the top of Section 6, above BOTH the "Ranked by CFD score" and
+        "Ranked by CRISPR-Bulge" subsections -- so "this table" pointed at two tables,
+        one of which excludes on a different axis entirely.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        _names, html = self._oh_build(rd, itsv)
+        i_head = html.index("6. Top 1000 putative off-targets")
+        i_cfd = html.index("Ranked by CFD score", i_head)
+        i_cb = html.index("Ranked by", i_cfd + 1)
+        note = html.find("Not in this table", i_head)
+        if note == -1:          # the fixture may exclude nothing at all
+            self.skipTest("this fixture has no excluded rows, so no note is rendered")
+        self.assertGreater(note, i_cfd,
+                           "the exclusion note must follow the CFD heading, not "
+                           "precede both tables")
+        self.assertLess(note, i_cb,
+                        "the exclusion note must stay inside the CFD subsection")
+
+    def test_site_start_is_the_coordinate_the_table_keys_the_site_on(self):
+        """THE REAL BUILDER, not a copy of its anchor rule.
+
+        `Site_start` was `min(start)` over the merge window while the top-1000 tables
+        show the highest-CFD alignment's start. On a real run the two differed on 184
+        of 905 rows, so joining the companion to top1000.tsv on (Chromosome, Position)
+        silently lost 97 of its 453 variant rows, and the column named a coordinate no
+        row anywhere shows. Same defect as the modal heading's, which was fixed in
+        2.10.2 -- it survived in the FILE because the heading takes the clicked row's
+        coordinate and this column did not.
+
+        The fixture puts a SECOND, lower-CFD alignment of the same site two bases to
+        the LEFT, so the old rule and the new one give different answers.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        with open(itsv) as fh:
+            lines = fh.read().rstrip("\n").split("\n")
+        head = lines[0].split("\t")
+        # clone the variant row, move it 2 bp left, and give it a WORSE CFD so it is
+        # the cluster minimum but never the table's representative
+        row = dict(zip(head, lines[1].split("\t")))
+        left = dict(row)
+        left["Start_coordinate_(highest_CFD)"] = "398"
+        left["CFD_score_(highest_CFD)"] = "0.10"
+        left["CFD_score_ALT_(highest_CFD)"] = "0.10"
+        left["Variant_info_genome_(highest_CFD)"] = "chr5_398_G_T"
+        left["CRISPR_BULGE_score_(highest_CRISPR_BULGE)"] = "0.01"
+        left["Variant_info_genome_(highest_CRISPR_BULGE)"] = "chr5_399_A_T"
+        with open(itsv, "w") as fh:
+            fh.write("\t".join(head) + "\n")
+            fh.write("\t".join(str(left.get(h, "NA")) for h in head) + "\n")
+            for ln in lines[1:]:
+                fh.write(ln + "\n")
+
+        out_zip = os.path.join(rd, "oh_anchor_report.zip")
+        gr.build_report(result_dir=rd, integrated_tsv=itsv, out_zip=out_zip,
+                        samplesid_dir=self.sid_dir)
+        with zipfile.ZipFile(out_zip) as zf:
+            comp = zf.read("data/observed_haplotypes.tsv").decode("utf-8")
+            top = zf.read("data/top1000.tsv").decode("utf-8")
+
+        hdr = [l for l in comp.splitlines() if l.startswith("#")][-1].lstrip("#").split("\t")
+        crows = [dict(zip(hdr, l.split("\t")))
+                 for l in comp.splitlines() if not l.startswith("#")]
+        trows = list(csv.DictReader(io.StringIO(top), delimiter="\t"))
+
+        starts = {r["Site_start"] for r in crows if r["Chromosome"] == "chr5"}
+        self.assertNotIn("398", starts,
+                         "Site_start took the cluster's leftmost member, which is a "
+                         "lower-CFD alignment the tables never show")
+        self.assertIn("400", starts)
+
+        # THE GUARANTEE, stated as what it actually is -- neither containment holds in
+        # general. The companion MERGES a site within merge_window and the tables do
+        # not, so two table rows can share one cluster (this fixture's do), and the
+        # companion also keeps sites NEAR a top-1000 one that are in no table at all
+        # (57 of 1,144 on a real run). What must hold, and did not, is that the
+        # coordinate it does write is one the tables SHOW rather than a cluster
+        # minimum appearing nowhere.
+        tpos = {(r["Chromosome"], r["Position"]) for r in trows}
+        cpos = {(r["Chromosome"], r["Site_start"]) for r in crows}
+        self.assertIn(("chr5", "400"), tpos,
+                      "fixture precondition: 400 is a coordinate the table shows")
+        self.assertTrue(cpos & tpos,
+                        f"Site_start named only coordinates no table row shows: "
+                        f"{sorted(cpos)}")
+        # measured on the real run after this fix: 453/453 variant rows of top1000.tsv
+        # and 440/440 of top1000_crispr_bulge.tsv join on (Chromosome, Position),
+        # against 356/453 and 96/440 before it.
+
+    def test_the_anchor_prefers_a_coordinate_a_table_actually_shows(self):
+        """The highest-CFD OBSERVATION is not always a row a reader can see.
+
+        A cluster also holds alt-ALIGNMENT observations, which never become table
+        rows, so picking the highest-CFD one still named a coordinate in neither
+        table on 68 of 1,144 sites of a real run. Driven at the seam, because that
+        case needs a top-N frame that excludes the cluster's best alignment -- which
+        a whole-report fixture small enough for a unit test cannot produce.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        import pandas as _pd
+        with open(itsv) as fh:
+            lines = fh.read().rstrip("\n").split("\n")
+        head = lines[0].split("\t")
+        row = dict(zip(head, lines[1].split("\t")))
+        # a SECOND alignment of the same site, 2 bp left and with a LOWER CFD: it is
+        # the one the (deliberately restricted) table shows.
+        left = dict(row)
+        left["Start_coordinate_(highest_CFD)"] = "398"
+        left["CFD_score_(highest_CFD)"] = "0.10"
+        left["CFD_score_ALT_(highest_CFD)"] = "0.10"
+        left["Variant_info_genome_(highest_CFD)"] = "chr5_398_G_T"
+        left["Variant_info_genome_(highest_CRISPR_BULGE)"] = "chr5_399_A_T"
+        with open(itsv, "w") as fh:
+            fh.write("\t".join(head) + "\n")
+            fh.write("\t".join(str(left.get(h, "NA")) for h in head) + "\n")
+            for ln in lines[1:]:
+                fh.write(ln + "\n")
+
+        df = _pd.read_csv(itsv, sep="\t", dtype=str).fillna("NA")
+        shown = df[df["Start_coordinate_(highest_CFD)"].astype(str) == "398"]
+        self.assertFalse(shown.empty)
+        staging = tempfile.mkdtemp(prefix="oh_anchor_", dir=self.tmp)
+        _name, rows, _m = gr.build_observed_haplotypes_companion(
+            df, itsv, rd, staging, 5, top_df=shown,
+        )
+        starts = {str(r["Site_start"]) for r in rows if r["Chromosome"] == "chr5"}
+        self.assertEqual(
+            starts, {"398"},
+            "the anchor must prefer the coordinate the table SHOWS (398) over the "
+            f"cluster's highest-CFD observation (400); got {sorted(starts)}")
+
+    def test_the_companion_covers_the_crispr_bulge_table_too(self):
+        """Its header claims it serves BOTH top-1000 views; scoped to the CFD frame
+        alone it covered 96 of the CRISPR-Bulge table's 440 variant sites on a real
+        run, so two thirds of that table's Observed links had nothing behind them.
+
+        Driven at the SEAM, not through build_report: on a fixture small enough to run
+        in a unit test every site is in both top-1000s, so an end-to-end version would
+        pass with the fix reverted -- it could not fail, which is worse than no test.
+        Here the CFD frame deliberately EXCLUDES the site and only the CRISPR-Bulge
+        frame carries it, which is the case the scope widening exists for.
+        """
+        rd, itsv = self._oh_e2e_result_dir()
+        df = gr.load_integrated(itsv) if hasattr(gr, "load_integrated") else None
+        if df is None:
+            import pandas as _pd
+            df = _pd.read_csv(itsv, sep="\t", dtype=str).fillna("NA")
+        site = df[df["Chromosome"].astype(str) == "chr5"]
+        self.assertFalse(site.empty, "fixture must carry the chr5 site")
+        elsewhere = df[df["Chromosome"].astype(str) != "chr5"]
+
+        staging = tempfile.mkdtemp(prefix="oh_scope_", dir=self.tmp)
+        name, rows, _site_map = gr.build_observed_haplotypes_companion(
+            df, itsv, rd, staging, 3, top_df=elsewhere, top_df_cb=site,
+        )
+        self.assertTrue(name, "the companion should have been written")
+        self.assertTrue(
+            any(str(r.get("Chromosome")) == "chr5" for r in rows),
+            "a site carried ONLY by the CRISPR-Bulge top-1000 must still get its "
+            "haplotypes: the file's own header says it serves that view too",
+        )
+
+    def test_build_report_threads_the_cb_axis_into_its_table_and_tsv(self):
+        """THE SEAM, not the helpers.
+
+        cb_axis_cols and gate_prefix were each covered by a direct unit test, so
+        removing either from build_report's two CRISPR-Bulge call sites left the whole
+        suite green -- helper correct, wiring silent. This records what those two
+        callees actually receive, which is what the mutation takes away.
+        """
+        rd = os.path.join(self.tmp, "seam_rd")
+        os.makedirs(rd)
+        shutil.copy(self.tsv, os.path.join(rd, os.path.basename(self.tsv)))
+        seen = {"table": [], "tsv": []}
+        real_table, real_tsv = gr.build_table_html, gr.write_top1000_tsv
+
+        def spy_table(top_df, cols, *a, **kw):
+            if kw.get("gate_prefix") == "_gate_cb":
+                self._seam_cb_frame = top_df
+            seen["table"].append((dict(cols), kw.get("gate_prefix", "_gate_cfd")))
+            return real_table(top_df, cols, *a, **kw)
+
+        def spy_tsv(top_df, cols, has_cb, path, **kw):
+            seen["tsv"].append((dict(cols), kw.get("gate_prefix", "_gate_cfd"),
+                                os.path.basename(path)))
+            return real_tsv(top_df, cols, has_cb, path, **kw)
+
+        with mock.patch.object(gr, "build_table_html", spy_table), \
+             mock.patch.object(gr, "write_top1000_tsv", spy_tsv):
+            gr.build_report(result_dir=rd, samplesid_dir=self.sid_dir,
+                            out_zip=os.path.join(self.tmp, "seam_report.zip"))
+
+        cb_tsv = [x for x in seen["tsv"] if "crispr_bulge" in x[2]]
+        self.assertTrue(cb_tsv, "build_report wrote no CRISPR-Bulge TSV")
+        cols, prefix, _name = cb_tsv[0]
+        self.assertEqual(prefix, "_gate_cb",
+                         "the CRISPR-Bulge TSV was written with the CFD gate")
+        # the CFD table must keep its own gate
+        cfd_tsv = [x for x in seen["tsv"] if "crispr_bulge" not in x[2]]
+        self.assertTrue(cfd_tsv)
+        self.assertEqual(cfd_tsv[0][1], "_gate_cfd")
+        # the rendered table, not only the download
+        cb_tables = [x for x in seen["table"] if x[1] == "_gate_cb"]
+        self.assertTrue(cb_tables, "no table was rendered with the CRISPR-Bulge gate")
+        # The COLUMN repointing cannot be asserted on this fixture: it carries no
+        # (highest_CRISPR_BULGE) columns, so cb_axis_cols is correctly a no-op here.
+        # What CAN be checked is that the cols handed to the CRISPR-Bulge table are
+        # whatever cb_axis_cols makes of that frame -- which fails if the call site
+        # stops applying it to a frame that does have them.
+        cb_frames = [x for x in seen["table"] if x[1] == "_gate_cb"]
+        self.assertEqual(cb_frames[0][0], gr.cb_axis_cols(
+            self._seam_cb_frame, cfd_tsv[0][0]))
+
     def test_oh_small_companion_bundled_in_slim(self):
         """(a) A small companion ships in the slim bundle with a working download
         link + callout + table note, and the inline per-site modals carry the
@@ -4163,7 +4464,12 @@ class TestGenerateReport(unittest.TestCase):
         self.assertIn("data/observed_haplotypes.tsv", names)      # bundled
         self._assert_both_axis_modals_intact(html)
         # top-level link + callout + modal download button all present
-        self.assertIn("Observed haplotypes at multi-haplotype sites", html)
+        # THE HEADING MUST AGREE WITH ITS OWN BODY. It read "Observed haplotypes at
+        # multi-haplotype sites" while the paragraph under it said "including a site
+        # that has only one" -- and the heading is what a reader trusts.
+        self.assertIn("Every observed haplotype of these sites", html)
+        self.assertNotIn("multi-haplotype sites", html)
+        self.assertIn("including a site that has only one", html)
         self.assertIn("Download all variant combinations", html)
         # no "omitted" degradation note when the companion is bundled
         self.assertNotIn("omitted from this slim report", html)
@@ -4374,7 +4680,7 @@ class TestGenerateReport(unittest.TestCase):
                     f"Sites in the genome searched ({genome}) that differ from the guide by "
                     "up to 6 mismatches",
                     # every MAF is blank; the note says why instead of naming a panel
-                    "This search used no variant dataset, so every MAF is blank.",
+                    "This search used no variant dataset, so every AF is blank.",
                 ):
                     self.assertTrue(present in html, f"{present!r} not in the {name} report")
                 for absent in ("Search mode", "Population-level", "NOT computed",
@@ -4534,6 +4840,163 @@ class TestGenerateReport(unittest.TestCase):
         # no file-name VCF (an older caller): the token match, as before
         vc = gr._registry_variant_count(rd, {"datasets": "1000G+HGDP"})
         self.assertEqual(vc["databases"], {"1000G_HGDP": 3477})
+
+
+
+class TheScopedHaplotypeScoresCompanion(unittest.TestCase):
+    """The report bundles the per-haplotype view OF THE SITES IT SHOWS.
+
+    integrated_results keeps one representative per site per axis, and
+    observed_haplotypes expands a site only where it carries >=2 haplotypes AND it is
+    among the top-1000 -- 200 sites of 130,034 on a real 4/1/1 run. So a reader of the
+    report could not see a top-1000 site's other haplotypes, nor whether any of them is
+    above the operating point.
+
+    SCOPED, not whole: --targets takes the report's own top1000.tsv. The unscoped file
+    for that run is 627 MB against a 4.4 MB report, which is why the full one is written
+    beside the results by the pipeline and only the scoped copy is bundled.
+    """
+
+    def test_it_is_named_and_scoped_to_the_top1000(self):
+        self.assertEqual(gr.SCOPED_SCORES_NAME, "haplotype_scores_top1000.tsv")
+
+    def test_a_failure_never_aborts_the_report(self):
+        """A supplementary companion that raises must not cost the whole report --
+        the same posture as the bundled TSVs beside it."""
+        d = tempfile.mkdtemp()
+        targets = os.path.join(d, "top1000.tsv")
+        with io.open(targets, "w", encoding="utf-8") as fh:
+            fh.write("rank\tChromosome\tPosition\n1\tchr1\t100\n")
+        with mock.patch.dict(sys.modules, {"haplotype_scores": mock.MagicMock()}):
+            sys.modules["haplotype_scores"].build.side_effect = RuntimeError("boom")
+            got = gr._bundle_scoped_haplotype_scores(d, d, targets)
+        self.assertEqual(got, "")
+
+    def test_a_partial_file_is_never_bundled(self):
+        """On failure the half-written file is removed, so the bundle cannot carry a
+        truncated companion that reads as a complete one."""
+        d = tempfile.mkdtemp()
+        targets = os.path.join(d, "top1000.tsv")
+        with io.open(targets, "w", encoding="utf-8") as fh:
+            fh.write("rank\tChromosome\tPosition\n1\tchr1\t100\n")
+        out = os.path.join(d, gr.SCOPED_SCORES_NAME)
+
+        def _half(*_a, **_k):
+            with io.open(out, "w", encoding="utf-8") as fh:
+                fh.write("partial")
+            raise RuntimeError("boom")
+
+        with mock.patch.dict(sys.modules, {"haplotype_scores": mock.MagicMock()}):
+            sys.modules["haplotype_scores"].build.side_effect = _half
+            got = gr._bundle_scoped_haplotype_scores(d, d, targets)
+        self.assertEqual(got, "")
+        self.assertFalse(os.path.exists(out), "a partial companion was left behind")
+
+    def test_no_result_dir_means_no_companion_not_a_crash(self):
+        d = tempfile.mkdtemp()
+        self.assertEqual(gr._bundle_scoped_haplotype_scores(d, "", ""), "")
+
+    def test_it_passes_the_top1000_as_targets(self):
+        d = tempfile.mkdtemp()
+        targets = os.path.join(d, "top1000.tsv")
+        with io.open(targets, "w", encoding="utf-8") as fh:
+            fh.write("rank\tChromosome\tPosition\n1\tchr1\t100\n")
+        out = os.path.join(d, gr.SCOPED_SCORES_NAME)
+        with mock.patch.dict(sys.modules, {"haplotype_scores": mock.MagicMock()}):
+            m = sys.modules["haplotype_scores"]
+            m.build.side_effect = lambda *a, **k: io.open(out, "w").write("x")
+            gr._bundle_scoped_haplotype_scores(d, d, targets)
+            _args, kwargs = m.build.call_args
+        self.assertEqual(kwargs.get("targets"), targets,
+                         "the companion was not scoped to the report's top-1000")
+
+
+
+class TheCompanionCarriesTheScorersVerdict(unittest.TestCase):
+    """One file, not two: the scored companion is folded in rather than bundled beside.
+
+    Both were one row per site x haplotype over the same top-ranked sites. Two files of
+    the same rows under different names is how a reader ends up comparing a number with
+    itself.
+    """
+
+    def _scores(self, d, rows):
+        p = os.path.join(d, "scores.tsv")
+        hdr = ("site_key\tchrom\tsite_start\tstrand\tspacer\thaplotype_id\t"
+               "variant_set\tcrispr_bulge\tabove_threshold\tscore_status\t"
+               "rank_in_site_by_score\trank_score_axis")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("# a comment line the parser must skip\n")
+            fh.write(hdr + "\n")
+            for r in rows:
+                fh.write("\t".join(r) + "\n")
+        return p
+
+    def test_the_verdict_and_ranks_are_carried_onto_the_haplotype(self):
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [["k", "chr1", "99", "+", "G", "h1",
+                              "chr1_100_A_C", "0.9", "yes", "scored", "2",
+                              "crispr_bulge"]])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        self.assertEqual(gr._enrich_with_scores(rows, p), 1)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["score_status"], "scored")
+        self.assertEqual(rows[0]["rank_in_site_by_score"], "2")
+
+    def test_blocks_collapse_to_the_highest_crispr_bulge(self):
+        """The scored file is one row per site x haplotype x alignment BLOCK -- 575
+        haplotypes have three rows on a real report. above_threshold is a CRISPR-Bulge
+        operating point, so the best-CB row is the one the verdict turns on and the
+        collapse cannot change an answer."""
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [
+            ["k", "chr1", "99", "+", "G", "h1", "chr1_100_A_C", "0.1", "no",
+             "scored", "9", "cfd"],
+            ["k", "chr1", "99", "+", "G", "h1", "chr1_100_A_C", "0.9", "yes",
+             "scored", "1", "crispr_bulge"],
+        ])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        gr._enrich_with_scores(rows, p)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["rank_score_axis"], "crispr_bulge")
+
+    def test_an_empty_variant_set_is_not_a_key(self):
+        """The same hole the validation panel had: ("chr1", "") is a truthy tuple, and
+        a haplotype whose variants are all in the padding would collect whatever sat
+        in that bucket."""
+        d = tempfile.mkdtemp()
+        p = self._scores(d, [["k", "chr1", "99", "+", "G", "h1", "-", "0.9",
+                              "yes", "scored", "1", "crispr_bulge"]])
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "NA"}]
+        self.assertEqual(gr._enrich_with_scores(rows, p), 0)
+        # It must not COLLECT that bucket's verdict -- which is the hole. It does now
+        # get the stated absence ("the scored companion holds no row for this"), which
+        # is true of it and is not a verdict: assert it is never the bucket's.
+        import observed_haplotypes_companion as _ohc
+        self.assertEqual(rows[0]["above_threshold"], _ohc.NOT_IN_SCORED_COMPANION)
+        self.assertEqual(rows[0]["score_status"], _ohc.NOT_IN_SCORED_COMPANION)
+        self.assertNotIn(rows[0]["above_threshold"], ("yes", "no"))
+        self.assertNotEqual(rows[0]["score_status"], "scored")
+        self.assertNotIn("rank_in_site_by_score", rows[0])
+
+    def test_no_scores_file_leaves_the_rows_alone(self):
+        rows = [{"Chromosome": "chr1", "Variant_info_genome": "chr1_100_A_C"}]
+        self.assertEqual(gr._enrich_with_scores(rows, ""), 0)
+        self.assertEqual(gr._enrich_with_scores(rows, "/nope/missing.tsv"), 0)
+        self.assertNotIn("above_threshold", rows[0])
+
+    def test_a_row_the_scorer_cannot_speak_for_says_so_never_blank(self):
+        """The writer supplies the stated reason, so the column is never empty."""
+        import observed_haplotypes_companion as ohc
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "oh.tsv")
+        ohc.write_companion(out, [{"Chromosome": "chr1", "Site_start": "1",
+                                   "Variant_info_genome": "chr1_1_A_G"}])
+        data = [l for l in io.open(out, encoding="utf-8") if not l.startswith("#")]
+        self.assertEqual(len(data), 1)
+        cells = data[0].rstrip("\n").split("\t")
+        self.assertEqual(cells[-4:], [ohc.NOT_SCORED] * 4)
+        self.assertNotIn("", cells)
 
 
 if __name__ == "__main__":
@@ -5264,3 +5727,516 @@ class TestPhaseEndToEnd(unittest.TestCase):
             fh.write(b"#Chromosome\tPosition\n\xff\xfe not a table \x00\x00\n")
         rows = self._build(d)
         self.assertTrue(rows, "the companion bundle still builds")
+
+
+class TheModalAgreesWithTheRowThatOpensIt(unittest.TestCase):
+    """A reader clicks a row to ask "is this real in a person, and who?".
+
+    Found by an FDA-lens review of the shipped report: the modal was headed with the
+    CLUSTER's leftmost coordinate (`min(start)` over the merge window) while the link
+    is keyed on the row's own `Start_coordinate_(highest_CFD)`. On the real report
+    chr8:25178138 opened a modal headed chr8:25178136 -- 55 of its modals were titled
+    at a coordinate no row showed, which reads as a different site.
+    """
+
+    @staticmethod
+    def _haps():
+        base = {"Chromosome": "chr8", "Site_start": "25178136", "Strand": "+",
+                "Variant_info_genome": "chr8_25178153_G_C",
+                "Aligned_protospacer+PAM": "ACGTACGTACGTACGTAAAGG",
+                "Mismatches": "4", "Bulges": "1", "Bulge_type": "RNA",
+                "CFD": "0.005", "CRISPR_Bulge": "3.39e-14", "Origin": "alt",
+                "AF": "0.0049", "Phase": "CONFIRMED", "rsIDs": "rs111245518",
+                "N_carriers": "39", "Carriers": "HG02334"}
+        return [base, {**base, "Variant_info_genome": "chr8_25178154_A_G",
+                       "CFD": "0.052", "Phase": "PUTATIVE"}]
+
+    def test_the_heading_is_the_rows_coordinate_not_the_clusters(self):
+        modal = gr._oh_modal_html("ohm-chr8-25178138", self._haps(),
+                                  "observed_haplotypes.tsv", row_start="25178138")
+        self.assertIn("chr8:25178138 (+)", modal)
+        self.assertNotIn("chr8:25178136 (+)", modal)
+
+    def test_without_a_row_coordinate_it_still_renders(self):
+        """The helper is called directly in tests and must not require the new arg."""
+        modal = gr._oh_modal_html("ohm-x", self._haps(), "observed_haplotypes.tsv")
+        self.assertIn("chr8:25178136 (+)", modal)
+
+    def test_the_modal_shows_each_haplotypes_phase(self):
+        """The inputs card points the reader at the Phase column; a phase asserted in
+        prose and shown nowhere is a claim with no evidence on screen."""
+        modal = gr._oh_modal_html("ohm-x", self._haps(), "observed_haplotypes.tsv")
+        self.assertIn("<th>Phase</th>", modal)
+        self.assertIn("CONFIRMED", modal)
+        self.assertIn("PUTATIVE", modal)
+
+
+class AVariantSetKeepsItsHighestScore(unittest.TestCase):
+    """The companion must agree with the row that links to it.
+
+    Observations are sorted by COORDINATE before the varset merge, so taking the first
+    non-None score took the LEFTMOST alignment's, while the integrated row keeps the
+    highest-CFD one. Measured on a real 2.10.2 run before this fix: two rows of
+    observed_haplotypes.tsv carried `above_threshold=yes` beside a displayed
+    CRISPR-Bulge of 1.77e-09 and 2.26e-18 -- the verdict, which _enrich_with_scores
+    computes on the BEST alignment, contradicting the score printed next to it. A
+    reader who filters that file on the score instead of the flag drops a flagged risk.
+
+    Driven through the real build_observed_haplotypes_companion, not a copy of its
+    merge loop: a re-implementation here would pass whatever the test itself did.
+    """
+
+    _HEADER = [
+        "Chromosome", "Spacer+PAM",
+        "Start_coordinate_(highest_CFD)", "Strand_(highest_CFD)",
+        "REF/ALT_origin_(highest_CFD)", "Variant_info_genome_(highest_CFD)",
+        "Variant_rsID_(highest_CFD)", "Variant_MAF_(highest_CFD)",
+        "Variant_samples_(highest_CFD)", "Mismatches_(highest_CFD)",
+        "Bulges_(highest_CFD)", "Bulge_type_(highest_CFD)",
+        "CFD_score_(highest_CFD)",
+        "Aligned_protospacer+PAM_ALT_(highest_CFD)",
+        "REF/ALT_origin_(highest_CRISPR_BULGE)",
+        "Variant_info_genome_(highest_CRISPR_BULGE)",
+        "Variant_samples_(highest_CRISPR_BULGE)",
+        "Variant_MAF_(highest_CRISPR_BULGE)",
+        "CRISPR_BULGE_score_(highest_CRISPR_BULGE)",
+        "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)",
+    ]
+
+    def _row(self, start, cfd, cb, varset, aln):
+        return ["chrX", _GUIDE, str(start), "+",
+                "alt", varset, "rs1", "0.01", "HG00096", "2", "0", "NA",
+                cfd, aln,
+                "alt", varset, "HG00096", "0.01", cb, aln]
+
+    def _companion(self, rows):
+        import pandas as pd
+        from generate_report import build_observed_haplotypes_companion
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        staging = os.path.join(tmp, "staging"); os.makedirs(staging)
+        df = pd.DataFrame(rows, columns=self._HEADER)
+        name, oh_rows, _site_map = build_observed_haplotypes_companion(
+            df, os.path.join(tmp, "x_integrated_results.tsv"), tmp, staging,
+            merge_window=3)
+        return {r["Variant_info_genome"]: r for r in oh_rows}
+
+    def test_the_leftmost_alignment_does_not_win_on_score(self):
+        """Two alignments of ONE variant set inside the merge window, the weak one
+        leftmost -- exactly the shape that produced 2.26e-18 beside above_threshold=yes."""
+        by_vs = self._companion([
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "ACGTACGTACGTACGTAAAGG"),
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "ACGTACGTACGTACGTCCCGG"),
+            # a second variant set so the site has >=2 and is emitted
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "ACGTACGTACGTACGTGGGGG"),
+        ])
+        rec = by_vs["chrX_400_T_A"]
+        self.assertEqual(rec["CFD"], "0.7470", rec)
+        self.assertEqual(rec["CRISPR_Bulge"], "0.16747", rec)
+        # the geometry must travel with the score: a number beside the alignment that
+        # cannot produce it is the same defect in a different place
+        self.assertEqual(rec["Aligned_protospacer+PAM"], "ACGTACGTACGTACGTCCCGG", rec)
+
+    def test_order_does_not_change_the_answer(self):
+        a = self._companion([
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "AAA"),
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "CCC"),
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "GGG")])["chrX_400_T_A"]
+        b = self._companion([
+            self._row(402, "0.7470", "0.16747", "chrX_400_T_A", "CCC"),
+            self._row(400, "0.005", "3.39e-14", "chrX_400_T_A", "AAA"),
+            self._row(401, "0.30", "0.01", "chrX_401_C_G", "GGG")])["chrX_400_T_A"]
+        self.assertEqual((a["CFD"], a["CRISPR_Bulge"]),
+                         (b["CFD"], b["CRISPR_Bulge"]))
+
+
+class ACbOnlyVariantSetAlsoKeepsItsBestAlignment(unittest.TestCase):
+    """A variant set the CFD axis never names must not show a score its alignment
+    cannot produce.
+
+    Maxing the score while leaving the geometry at the leftmost observation printed
+    CRISPR-Bulge 0.90 beside a 6-mismatch alignment whose own score was 1e-10 --
+    introduced while fixing the same defect on the CFD axis, and caught in review.
+    """
+
+    def test_the_alignment_is_the_one_that_scored(self):
+        import pandas as pd
+        from generate_report import build_observed_haplotypes_companion
+        hdr = AVariantSetKeepsItsHighestScore._HEADER
+
+        def cb_only(start, cb, aln):
+            # CFD axis is `ref` for this varset: it exists only on the CB axis
+            return ["chrX", _GUIDE, str(start), "+",
+                    "ref", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA",
+                    "alt", "chrX_400_T_A", "HG00096", "0.01", cb, aln]
+
+        def other(start):
+            return ["chrX", _GUIDE, str(start), "+",
+                    "alt", "chrX_401_C_G", "rs2", "0.02", "HG1", "3", "0", "NA",
+                    "0.30", "GGG", "ref", "NA", "NA", "NA", "NA", "NA"]
+
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        staging = os.path.join(tmp, "staging"); os.makedirs(staging)
+        df = pd.DataFrame([cb_only(400, "1e-10", "AAAAAAAAAAAAAAAAAAAAA"),
+                           cb_only(402, "0.90", "CCCCCCCCCCCCCCCCCCCCC"),
+                           other(401)], columns=hdr)
+        _n, rows, _m = build_observed_haplotypes_companion(
+            df, os.path.join(tmp, "x_integrated_results.tsv"), tmp, staging,
+            merge_window=3)
+        rec = {r["Variant_info_genome"]: r for r in rows}["chrX_400_T_A"]
+        self.assertEqual(rec["CRISPR_Bulge"], "0.90", rec)
+        self.assertEqual(rec["Aligned_protospacer+PAM"],
+                         "CCCCCCCCCCCCCCCCCCCCC", rec)
+
+
+class TheCrisprBulgeTableRendersItsOwnAxis(unittest.TestCase):
+    """The table ranked by CRISPR-Bulge must show the alignment the score belongs to.
+
+    It was rendered with the CFD projection's columns: on a real genome-wide run the
+    alignment differed from the CB one on 606 of 1000 rows and Mismatches on 251, so an
+    investigator ordering primers from it was reading an alignment that is not the one
+    the row was ranked on. Three separate things have to move together -- the columns,
+    the exclusion filter, and the carrier gate -- so each is asserted.
+    """
+
+    def _frame(self):
+        import pandas as pd
+        return pd.DataFrame([{
+            "Chromosome": "chr1", "Spacer+PAM": _GUIDE,
+            # CFD axis: 2 bulges, one alignment
+            "Start_coordinate_(highest_CFD)": "100", "Strand_(highest_CFD)": "+",
+            "Mismatches_(highest_CFD)": "1", "Bulges_(highest_CFD)": "2",
+            "Mismatches+bulges_(highest_CFD)": "3",
+            "Aligned_protospacer+PAM_ALT_(highest_CFD)": "CFDALIGNMENT",
+            "CFD_score_(highest_CFD)": "0.40",
+            "Variant_info_genome_(highest_CFD)": "chr1_100_A_G",
+            # CB axis: its own alignment, one bulge, a DIFFERENT variant set
+            "Start_coordinate_(highest_CRISPR_BULGE)": "100",
+            "Strand_(highest_CRISPR_BULGE)": "+",
+            "Mismatches_(highest_CRISPR_BULGE)": "2",
+            "Bulges_(highest_CRISPR_BULGE)": "1",
+            "Mismatches+bulges_(highest_CRISPR_BULGE)": "3",
+            "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)": "CBALIGNMENT",
+            "CRISPR_BULGE_score_(highest_CRISPR_BULGE)": "0.50",
+            "Variant_info_genome_(highest_CRISPR_BULGE)": "chr1_200_C_T",
+        }])
+
+    def test_the_columns_come_from_the_crispr_bulge_projection(self):
+        df = self._frame()
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        cb = gr.cb_axis_cols(df, cols)
+        self.assertEqual(cb["aln_alt"], "Aligned_protospacer+PAM_ALT_(highest_CRISPR_BULGE)")
+        self.assertEqual(cb["bulges"], "Bulges_(highest_CRISPR_BULGE)")
+        self.assertEqual(cb["var_genome"], "Variant_info_genome_(highest_CRISPR_BULGE)")
+        # cfd/start/strand deliberately stay: no CFD on the CB projection, and the
+        # coordinate is the site identity the modal and the companion share
+        self.assertEqual(cb["cfd"], cols["cfd"])
+        self.assertEqual(cb["pos"], cols["pos"])
+        self.assertEqual(cb["strand"], cols["strand"])
+
+    def test_the_rendered_table_shows_the_crispr_bulge_alignment(self):
+        df = self._frame()
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        frame = gr.build_curated_frame(df, gr.cb_axis_cols(df, cols), True)
+        row = frame.iloc[0].to_dict()
+        self.assertEqual(row["Aligned_protospacer+PAM"], "CBALIGNMENT", row)
+        self.assertEqual(row["Bulges"], "1", row)
+
+    def test_the_exclusion_filter_uses_the_axis_the_table_shows(self):
+        """Filtering on the CFD mm+b let rows whose CB alignment needs <=1 edit into a
+        table whose own note says those are excluded."""
+        import pandas as pd
+        df = self._frame()
+        df.loc[0, "Mismatches+bulges_(highest_CRISPR_BULGE)"] = "1"   # out by its own axis
+        df.loc[0, "Mismatches+bulges_(highest_CFD)"] = "3"            # in by the other
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        self.assertEqual(len(gr.select_top_crispr_bulge(df, cols)), 0)
+
+    def test_the_gate_verdict_follows_the_variants_shown(self):
+        """The gate has a verdict per alignment block. Reading the CFD one beside
+        CB-axis variants described a variant set the row does not show -- on a real run
+        the two axes name a different set on 16% of CB-scored rows."""
+        df = self._frame()
+        # the TIER decides whether a verdict is shown and the LABEL is what is shown,
+        # so the two axes are given DIFFERENT tiers here: reading the tier from one
+        # block and the label from the other must not pass.
+        df["_gate_cfd_tier"] = "B"          # not a gated tier -> no CFD verdict
+        df["_gate_cfd_label"] = "CFD-AXIS-VERDICT"
+        df["_gate_cb_tier"] = "A"           # gated -> the CB verdict is shown
+        df["_gate_cb_label"] = "CB-AXIS-VERDICT"
+        cols = gr._resolve(df.columns, list(gr._COLS.keys()))
+        cb_frame = gr.build_curated_frame(df, gr.cb_axis_cols(df, cols), True,
+                                          gate_prefix="_gate_cb")
+        self.assertEqual(cb_frame.iloc[0]["Observed"], "CB-AXIS-VERDICT")
+        # and the CFD table must not borrow the CB axis's verdict
+        cfd_frame = gr.build_curated_frame(df, cols, True)
+        self.assertNotIn("CB-AXIS-VERDICT", str(cfd_frame.iloc[0]["Observed"]))
+
+
+class TheLimitationsBlockFitsTheRun(unittest.TestCase):
+    """What was NOT searched, stated on the report -- and never claiming more than the
+    run did. A reference-only search has no panel, so saying "its allele frequencies are
+    not the intended patient population's" would describe data it never read."""
+
+    @staticmethod
+    def _meta(reference_only):
+        return {"reference_only": reference_only, "genome": "hg38", "mm": "4",
+                "bdna": "1", "brna": "1", "max_edits": "6"}
+
+    def test_a_variant_search_states_the_panel_limits(self):
+        html = gr.render_inputs_criteria(self._meta(False))
+        self.assertIn("Limitations of this analysis", html)
+        self.assertIn("Structural variants", html)
+        self.assertIn("patient population", html)
+
+    def test_a_reference_only_search_claims_no_panel(self):
+        html = gr.render_inputs_criteria(self._meta(True))
+        self.assertIn("Limitations of this analysis", html)
+        self.assertIn("no variant data at all", html)
+        self.assertNotIn("patient population", html)
+        self.assertNotIn("Structural variants", html)
+
+    def test_the_budget_is_the_runs_own(self):
+        """A block naming another run's budget would be worse than none."""
+        html = gr.render_inputs_criteria({**self._meta(False), "mm": "7",
+                                          "bdna": "2", "brna": "0", "max_edits": "9"})
+        self.assertIn("7 mismatches", html)
+        self.assertIn("at most 9 total", html)
+
+
+class TheReportSaysItsScoreIsTheWorstCase(unittest.TestCase):
+    """The headline CFD / CRISPR-Bulge is max(ALT, REF), and every surface says so.
+
+    `resultIntegrator.py` writes both headline scores as the higher of the site's
+    reference and variant alignment scores. Verified on a real genome-wide run: the
+    rule holds on 182,158 of 182,158 rows, and the REFERENCE alignment is the higher
+    one on 340 (0.19%). Nothing told the reader, so re-scoring the alignment printed
+    beside the number does not reproduce it on those rows -- which reads as a wrong
+    number and cost a release-verification an hour chasing a bug that was not there.
+    """
+
+    def _read(self, *parts):
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(gr.__file__)))
+        with open(os.path.join(repo, *parts), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_the_integrator_really_takes_the_higher_of_the_two(self):
+        """Pins the BEHAVIOUR the three documents describe, so a change to it breaks
+        the docs' test rather than silently making them wrong."""
+        src = self._read("PostProcess", "resultIntegrator.py")
+        for alt, ref in (("target[20]", "target[21]"),      # CFD
+                         ("target[68]", "target[69]")):     # CRISPR-Bulge
+            self.assertIn(
+                "str(%s) if float(%s) > float(%s) else str(%s)" % (alt, alt, ref, ref),
+                src,
+                "the headline score is documented as max(ALT, REF); if the integrator "
+                "no longer takes the higher of the two, the legend, METHODS 8 and the "
+                "README are now wrong and must change with it")
+
+    def test_the_report_legend_says_it(self):
+        legend = dict(gr._SCORE_LEGEND)
+        key = next((k for k in legend if "Score shown" in k), None)
+        self.assertIsNotNone(key, "the score legend must carry the worst-case entry")
+        text = legend[key]
+        for needed in ("worst case", "REFERENCE", "VARIANT", "CFD_ref",
+                       "CRISPR-Bulge_ref"):
+            self.assertIn(needed, text)
+        self.assertIn("0.19%", text, "the measured scale belongs with the claim")
+
+    def test_methods_and_the_readme_say_it_too(self):
+        for doc, parts in (("METHODS.md", ("METHODS.md",)),
+                           ("README.md", ("README.md",))):
+            text = self._read(*parts)
+            with self.subTest(doc=doc):
+                self.assertIn("WORST CASE", text.upper(),
+                              "%s must state that the headline score is the worst "
+                              "case of the two alignments" % doc)
+                self.assertIn("0.19%", text,
+                              "%s must carry the measured scale, not the claim alone"
+                              % doc)
+                self.assertIn("182,158", text)
+
+
+class TheFlagNeverUnderCallsItsOwnScore(unittest.TestCase):
+    """A row showing a CRISPR-Bulge at or above the operating point must read `yes`.
+
+    The release tells readers to trust the FLAG over the score -- that was the point of
+    the 2.10.2 blocker, where a flagged risk sat beside a sub-threshold number. The
+    opposite polarity is worse: on a real run 15 rows displayed a score AT OR ABOVE the
+    point while the flag read "unknown" (the scorer's word for "the frame I harvested
+    carries no CRISPR-Bulge column") or "not-in-scored-companion". Each is honest about
+    the scorer and silent about the haplotype, and a reader filtering on the flag misses
+    all 15.
+    """
+
+    def _rows(self):
+        import cb_operating_point as cbop
+        thr = cbop.sensitive_threshold()
+        return thr, [
+            # no scorer verdict, score ABOVE the point -> must become yes
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_1_A_C",
+             "CRISPR_Bulge": repr(thr * 10)},
+            # no scorer verdict, score BELOW -> must become no
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_2_A_C",
+             "CRISPR_Bulge": repr(thr / 10)},
+            # no score at all -> must stay undecided, never invented
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_3_A_C",
+             "CRISPR_Bulge": "NA"},
+            # the -1.0 sentinel is "not scored", not a score below the point
+            {"Chromosome": "chr1", "Variant_info_genome": "chr1_4_A_C",
+             "CRISPR_Bulge": "-1.0"},
+        ]
+
+    def test_a_score_above_the_point_is_flagged_even_when_the_scorer_is_silent(self):
+        import observed_haplotypes_companion as ohc
+        thr, rows = self._rows()
+        for r in rows:
+            gr._derive_verdict(r)
+        self.assertEqual(rows[0]["above_threshold"], "yes")
+        self.assertEqual(rows[0]["score_status"], ohc.DERIVED_FROM_SEARCH_SCORE)
+        self.assertEqual(rows[1]["above_threshold"], "no")
+        self.assertNotIn("above_threshold", rows[2])
+        self.assertNotIn("above_threshold", rows[3],
+                         "-1.0 is the not-scored sentinel; it must not read as 'no'")
+
+    def test_a_verdict_the_scorer_gave_is_never_overwritten(self):
+        """The joined answer wins wherever there is one -- derivation only ever fills
+        a gap, so the scorer and this can never disagree on a row."""
+        thr, _ = self._rows()
+        for given in ("yes", "no"):
+            row = {"Chromosome": "chr1", "Variant_info_genome": "chr1_9_A_C",
+                   # a score pointing the OTHER way, so an overwrite would show
+                   "CRISPR_Bulge": repr(thr / 10 if given == "yes" else thr * 10),
+                   "above_threshold": given, "score_status": "scored"}
+            self.assertFalse(gr._derive_verdict(row))
+            self.assertEqual(row["above_threshold"], given)
+            self.assertEqual(row["score_status"], "scored")
+
+    def test_the_threshold_is_the_shared_one_not_a_copy(self):
+        """Not a second implementation: it reads cb_operating_point, the source the
+        scorer reads. Pinned so a moved operating point cannot leave this behind."""
+        import cb_operating_point as cbop
+        thr = cbop.sensitive_threshold()
+        just_under = {"Chromosome": "c", "Variant_info_genome": "v",
+                      "CRISPR_Bulge": repr(thr * (1 - 1e-9))}
+        exactly = {"Chromosome": "c", "Variant_info_genome": "v",
+                   "CRISPR_Bulge": repr(thr)}
+        gr._derive_verdict(just_under)
+        gr._derive_verdict(exactly)
+        self.assertEqual(just_under["above_threshold"], "no")
+        self.assertEqual(exactly["above_threshold"], "yes",
+                         "the operating point is inclusive: at the point is above it")
+
+
+class TheCompanionNeverWritesABlankCell(unittest.TestCase):
+    """The header block promises a stated reason in every cell, never a blank.
+
+    ``dict.get(key, default)`` keeps that promise only for a MISSING key. A key present
+    with "" or None -- which an upstream that writes a field unconditionally produces
+    the moment it has nothing to put there -- wrote an EMPTY cell under a header saying
+    there are none. An empty cell reads as "no" to a spreadsheet and as zero to a
+    filter, which is exactly the misreading the never-blank rule exists to prevent.
+    """
+
+    def test_an_empty_value_falls_back_like_a_missing_one(self):
+        import observed_haplotypes_companion as ohc
+        tmp = tempfile.mkdtemp(prefix="ohc_blank_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "observed_haplotypes.tsv")
+        header = ohc.COMPANION_HEADER.split("\t")
+        # one row with EVERY field present but empty, one with the same fields absent:
+        # the two must come out identical, which is what "falls back like a missing
+        # one" means.
+        empty = {h: "" for h in header}
+        empty["Chromosome"], empty["Site_start"] = "chr1", "100"
+        absent = {"Chromosome": "chr1", "Site_start": "100"}
+        ohc.write_companion(out, [empty, absent])
+        # COMPANION_HEADER itself starts with "#", so dropping comment lines leaves
+        # the data rows exactly -- no slice, which would silently eat one of them.
+        rows = [l.rstrip("\n").split("\t") for l in open(out)
+                if not l.startswith("#")]
+        self.assertEqual(len(rows), 2)
+        for i, row in enumerate(rows):
+            self.assertEqual(len(row), len(header))
+            blanks = [header[j] for j, v in enumerate(row) if v.strip() == ""]
+            self.assertEqual(blanks, [],
+                             f"row {i} wrote a blank cell in {blanks}")
+        self.assertEqual(rows[0], rows[1],
+                         "a present-but-empty field must write what a missing one does")
+
+
+class BothAlignmentsReachTheCompanion(unittest.TestCase):
+    """Each score must sit beside the alignment it was computed on.
+
+    The file carried two scores and one alignment, so the CRISPR-Bulge number sat next
+    to the CFD alignment whenever the two aligners placed the haplotype differently --
+    on a real genome-wide run, 256 of the 624 rows carrying both scores (41%). The best
+    CB observation's alignment was discarded outright when a CFD axis existed, so the
+    file could not show it at all.
+    """
+
+    _HEADER = AVariantSetKeepsItsHighestScore._HEADER
+
+    def _rows(self):
+        # ONE variant set, two observations: the CFD axis names one alignment, the CB
+        # axis a different one. Before the fix both columns showed the CFD string.
+        cfd = ["chrX", _GUIDE, "400", "+",
+               "alt", "chrX_400_T_A", "rs1", "0.01", "HG00096", "2", "0", "NA",
+               "0.90", "CFDALIGNMENTHERE",
+               "ref", "NA", "NA", "NA", "NA", "NA"]
+        cb = ["chrX", _GUIDE, "401", "+",
+              "ref", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA", "NA",
+              "alt", "chrX_400_T_A", "HG00096", "0.01", "0.77", "CBALIGNMENTHERE"]
+        other = ["chrX", _GUIDE, "402", "+",
+                 "alt", "chrX_402_C_G", "rs2", "0.02", "HG1", "3", "0", "NA",
+                 "0.30", "GGG", "ref", "NA", "NA", "NA", "NA", "NA"]
+        return [cfd, cb, other]
+
+    def _companion(self, rows):
+        import pandas as pd
+        from generate_report import build_observed_haplotypes_companion
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        staging = os.path.join(tmp, "staging"); os.makedirs(staging)
+        _n, oh_rows, _m = build_observed_haplotypes_companion(
+            pd.DataFrame(rows, columns=self._HEADER),
+            os.path.join(tmp, "x_integrated_results.tsv"), tmp, staging, merge_window=3)
+        return {r["Variant_info_genome"]: r for r in oh_rows}
+
+    def test_each_score_sits_beside_its_own_alignment(self):
+        rec = self._companion(self._rows())["chrX_400_T_A"]
+        self.assertEqual(rec["Aligned_protospacer+PAM"], "CFDALIGNMENTHERE", rec)
+        self.assertEqual(rec["Aligned_protospacer+PAM_CRISPR_Bulge"],
+                         "CBALIGNMENTHERE", rec)
+        self.assertNotEqual(rec["Aligned_protospacer+PAM"],
+                            rec["Aligned_protospacer+PAM_CRISPR_Bulge"])
+
+    def test_a_varset_with_no_crispr_bulge_axis_reads_NA_not_the_cfd_alignment(self):
+        """A CFD alignment silently standing in for a missing CB one would be the same
+        defect, inverted: a column that looks populated and is not its own."""
+        rows = [r for r in self._rows() if r[18] in ("NA",)]      # drop the CB-axis row
+        rows.append(["chrX", _GUIDE, "403", "+",
+                     "alt", "chrX_403_G_A", "rs3", "0.01", "HG2", "2", "0", "NA",
+                     "0.20", "ZZZ", "ref", "NA", "NA", "NA", "NA", "NA"])
+        rec = self._companion(rows)["chrX_400_T_A"]
+        self.assertEqual(rec["Aligned_protospacer+PAM_CRISPR_Bulge"], "NA", rec)
+
+    def test_the_header_and_the_row_stay_the_same_width(self):
+        import observed_haplotypes_companion as oh
+        rec = self._companion(self._rows())["chrX_400_T_A"]
+        cols = oh.COMPANION_HEADER.lstrip("#").split("\t")
+        self.assertEqual(len(cols), 22)
+        self.assertIn("Aligned_protospacer+PAM_CRISPR_Bulge", cols)
+        # the two alignments sit next to each other, so a reader (and write_companion's
+        # positional row build) cannot transpose them
+        self.assertEqual(cols[cols.index("Aligned_protospacer+PAM") + 1],
+                         "Aligned_protospacer+PAM_CRISPR_Bulge")
+        # and write_companion emits exactly as many fields as the header names
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "oh.tsv")
+        oh.write_companion(out, [rec])
+        body = [l for l in io.open(out, encoding="utf-8") if not l.startswith("#")]
+        self.assertTrue(body, "no data row written")
+        self.assertEqual(len(body[0].rstrip("\n").split("\t")), len(cols))

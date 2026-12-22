@@ -33,7 +33,7 @@ available from the CLI.
 
 **What the interface provides:**
 
-- A guided three-step job-submission form for configuring and launching Complete
+- A guided five-step job-submission form for configuring and launching Complete
   Search analyses.
 - A dedicated Job Status page that tracks pipeline progress and links to results
   upon completion.
@@ -151,22 +151,24 @@ access to the manual and allows navigation between active jobs and completed res
 ### 3a. Homepage
 
 The homepage is the starting point for every new analysis. It presents a single
-scrollable form divided into three clearly labelled steps. Completing these steps
+scrollable form divided into five numbered steps. Completing these steps
 and clicking **Submit** is all that is required to launch a genome-wide off-target
 search.
 
 The form is designed to be self-guiding: each input field is accompanied by a
 short description of the expected format, and required fields are visually
-distinguished from optional ones. The three steps cover:
+distinguished from optional ones. The five steps cover:
 
-- **Step 1 — Spacer and PAM selection:** Define what to search for.
-- **Step 2 — Genome selection and threshold configuration:** Define where to search
-  and how permissively. By default a single **Maximum edits** slider (total
-  mismatches + bulges, default 6, resolving to 4 mismatches + 1 DNA + 1 RNA bulge)
-  controls stringency; **Advanced options** exposes
-  the per-type caps (mismatches up to 6, DNA bulges up to 2, RNA bulges up to 2),
-  and a candidate must satisfy each per-type cap **and** the overall budget.
-- **Step 3 — Email notification and job name:** Label the job (functional
+- **Step 1 — Select gRNA:** the spacer(s) to search for.
+- **Step 2 — Select genome:** the reference and variant dataset to search in.
+- **Step 3 — Select PAM:** the PAM the nuclease requires.
+- **Step 4 — Select thresholds:** how permissively to search. By default a single
+  **Maximum edits** slider (total mismatches + bulges, default 6, resolving to 4
+  mismatches + 1 DNA + 1 RNA bulge) controls stringency; **Advanced options** exposes
+  the per-type caps (mismatches up to 6, DNA bulges up to 2, RNA bulges up to 2), and a
+  candidate must satisfy each per-type cap **and** the overall budget. Base-editing
+  options sit here too.
+- **Step 5 — Annotations, email and job name:** label the job and submit it (functional
   annotations are applied automatically from the enabled set — see
   [Managing annotations](#managing-annotations-settings)).
 
@@ -194,8 +196,9 @@ main areas:
 immediate overview of the search outcome. For each input guide RNA, the table
 reports the CFD specificity score, the number of on-targets, and the number of
 off-targets found in both the reference genome and the variant genome, broken out
-across mismatch and bulge categories. A **Download General Table** button in the
-top-left corner exports this summary as a plain text file.
+across mismatch and bulge categories. A single centred **Off-target report** action,
+**⬇ Download Report (.zip)**, exports the whole report; the general table ships
+inside that ZIP.
 
 **Six interactive report tabs.** Below the summary table, six tabs provide
 different analytical views of the full result set. Each tab is described in detail
@@ -214,13 +217,14 @@ in Section 5 of this guide:
 
 ## Section 4. Running an Analysis via the Web Form
 
-This section walks through the three-step submission form on the Homepage. For full
+This section walks through the five-step submission form on the Homepage. For full
 parameter definitions — including accepted value ranges and biological rationale —
 refer to *Section 3 of the CRISPRme CLI Setup and Usage Guide*.
 
-### Step 1: Spacer and PAM selection
+### Steps 1 and 3: Select gRNA, Select PAM
 
-This step defines the CRISPR reagents to search with.
+These two steps define the CRISPR reagents to search with. The form asks for the
+spacer first (Step 1) and the PAM after the genome (Step 3).
 
 **Spacer(s)**
 
@@ -278,9 +282,10 @@ Personal assembly tab.
 Any installed index serves the PAMs its own holds: with the NRR index installed, an NGG, NAG, NGA
 or NRG search uses it, pruned (its `log_verbose.txt` says so), and builds nothing.
 
-### Step 2: Genome selection and threshold configuration
+### Steps 2 and 4: Select genome, Select thresholds
 
-This step defines the search space and the alignment stringency.
+Step 2 defines the search space; Step 4 the alignment stringency (and the
+base-editing options).
 
 **Genome build**
 
@@ -435,9 +440,10 @@ CRISPRme will annotate every candidate off-target site with whether the target
 nucleotide falls within the specified window, generating a comprehensive output
 file indicating per-site base editing susceptibility.
 
-### Step 3: Email notification and job name
+### Step 5: Annotations, email and job name
 
-This step attaches optional metadata to the search.
+The last step attaches optional metadata to the search, and carries the Submit
+button.
 
 **Functional annotation (now automatic)**
 
@@ -676,8 +682,8 @@ the entire search. For each guide RNA submitted, the table shows:
   off-target sites identified in the variant genome, tabulated per mismatch and
   bulge count combination.
 
-Use the **Download General Table** button in the top-left corner to export this
-summary as a plain text file.
+Use the centred **Off-target report** action, **⬇ Download Report (.zip)**, to export
+the report; the general table is one of the files inside it.
 
 ### 5b. Tab 1 — Custom Ranking
 
@@ -862,8 +868,8 @@ A quick reference for the terms and columns in the **Custom Ranking** tab and th
 - **Variant** — the variant(s) as `chrom;pos;ref;alt`.
 - **Observed (≥1 carrier)** — the haplotype is seen in ≥1 genotyped sample (vs a worst-case
   reconstruction).
-- **MAF** — minor/alternate allele frequency over the genotyped panel (on *mega*, the merged
-  global AF).
+- **AF** — ALTERNATE-allele frequency over the genotyped panel (on *mega*, the merged
+  global AF). Not a minor-allele frequency: it can exceed 0.5. Named `MAF` up to 2.10.1.
 - **Perfect_match** — a 0-mismatch / 0-bulge hit (a candidate on-target); if a guide has more than
   one, none is an unambiguous on-target.
 - **Annotation_closest_gene_name / _ID / _distance_(kb)** — nearest gene to the off-target
@@ -970,7 +976,7 @@ enough RAM.
 3. Or reduce the cost of the search: select **Reference only** or lower
    **Maximum edits**. A search of a variant index of 2.10.0 with 2 DNA or 2 RNA bulges in
    **Advanced options** can need more memory than any laptop has, in the immunoglobulin loci
-   (see Step 2, Search thresholds): set the bulges back to 1 and raise the mismatches instead.
+   (see Step 4, Select thresholds): set the bulges back to 1 and raise the mismatches instead.
 
 ---
 

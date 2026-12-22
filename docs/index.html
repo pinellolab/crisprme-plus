@@ -18,7 +18,7 @@
       <img src="crisprme-logo.svg" alt="CRISPRme" class="logo">
     </h1>
     <p class="tagline">Variant-aware CRISPR off-target nomination</p>
-    <p class="tagline" style="font-size:0.9em;color:#2b6cb0">Latest: <strong>v2.10.1</strong> &mdash; the phase of HPRC&rsquo;s multi-nucleotide variants, so a search no longer lists a carrier whose haplotype one of them changes; <code>extract-flanks</code>, the sequence around an off-target per observed haplotype, to order validation oligos from; corrected precision-recall figures and off-target explanation; and a CRISPR-Bulge score that keeps a DNA bulge falling inside the PAM. It runs on the indexes of 2.10.0 (HPRC&rsquo;s dictionaries are republished with the new files). <a href="example-report.html">See an example report &rarr;</a> <a href="https://github.com/pinellolab/crisprme-plus/blob/main/CHANGELOG.md">Release notes and known limitations &rarr;</a> <a href="https://github.com/pinellolab/crisprme-plus/blob/main/docs/release-notes-2.10.0.md">What 2.10.0 brought &rarr;</a></p>
+    <p class="tagline" style="font-size:0.9em;color:#2b6cb0">Latest: <strong>v2.10.2</strong> &mdash; see the <a href="https://github.com/pinellolab/crisprme-plus/blob/main/CHANGELOG.md">changelog</a>.</p>
   </header>
 
   <main>
@@ -82,8 +82,10 @@
       </p>
       <p>
         The easiest way to get the same point-and-click experience is the
-        <strong>one-line installer</strong>, which sets up a clickable <strong>CRISPRme</strong>
-        app (Start / Update / Stop &mdash; no terminal needed after this).
+        <strong>one-line installer</strong>, which on macOS and Windows sets up a clickable
+        <strong>CRISPRme</strong> app (Start / Update / Stop &mdash; no terminal needed after
+        this). <strong>On Linux it installs no app</strong>: it prints the
+        <code>docker run</code> to use.
       </p>
       <p style="margin:0 0 .35rem"><strong>macOS / Linux</strong> &mdash; in a terminal:</p>
       <pre><code>curl -fsSL https://pinellolab.github.io/crisprme-plus/install.sh | bash</code></pre>
@@ -228,7 +230,7 @@ docker run --rm -v "${PWD}:/DATA" -w /DATA pinellolab/crisprme:latest \
         </p>
         <p class="note">
           Pick a working folder with room for the <strong>~150&nbsp;GB of data</strong>, the
-          <strong>~4&ndash;5&nbsp;GB <code>.sif</code></strong> and your results &mdash; so
+          <strong>~3.7&nbsp;GB <code>.sif</code></strong> and your results &mdash; so
           &asymp;&nbsp;200&nbsp;GB free. Any location works as long as it has
           that much space &mdash; worth checking before you start, since home directories are
           often quota-limited.
@@ -348,7 +350,7 @@ conda config --add channels conda-forge
 conda config --set channel_priority strict
 
 # Create and activate the environment, set up the CRISPR-Bulge scorer, then verify
-conda create -n crisprme crisprme=2.10.1 python=3.11 -y
+conda create -n crisprme crisprme=2.10.2 python=3.11 -y
 conda activate crisprme
 crisprme.py scorer-env create
 crisprme.py scorer-env doctor
@@ -454,6 +456,7 @@ docker run -v ${PWD}:/DATA -w /DATA -i pinellolab/crisprme:latest \
         <li><a href="https://github.com/pinellolab/crisprme-plus#228-local-web-interface">Web Interface</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#3-test">Testing</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#4-citation">Citation</a></li>
+        <li><a href="https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.2">Release notes (2.10.2)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.1">Release notes (2.10.1)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus/blob/main/docs/release-notes-2.10.0.md">Release notes (2.10.0)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#known-limitations-and-roadmap">Known limitations</a></li>

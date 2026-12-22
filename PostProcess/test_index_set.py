@@ -1537,10 +1537,17 @@ class TheReleaseDocsOfTheSet(unittest.TestCase):
         self.assertIn("Then fill in `docs/INDEX_PROVENANCE.md`'s size and SHA-256 of the 16 "
                       "indexes and 7 companions", step5)
         self.assertIn("before the tags (Gate A)", step5)
+        # 2.10.2 added one thing to the repo that is not part of the index set: the
+        # CRISPR-Bulge model mirror under scorer/. The card has to name it, or it
+        # disagrees with list_repo_files -- which this file's own gate calls
+        # release-blocking. Asserted in two halves so the enumeration and the
+        # "nothing else" claim are each pinned, with the mirror between them.
+        _card = _flat(_read("docs", "hf", "README.md"))
         self.assertIn("what the publish puts beside them (`indexes/SHA256SUMS`, each kit's "
                       "`.SHA256SUMS` and member list, `build-inputs/<dataset>.members.md5`, and "
-                      "HPRC's normalised VCFs, `build-inputs/hg38_HPRC/`), and nothing else",
-                      _flat(_read("docs", "hf", "README.md")))
+                      "HPRC's normalised VCFs, `build-inputs/hg38_HPRC/`)", _card)
+        self.assertIn("the CRISPR-Bulge model mirror under `scorer/` (2.10.2), and nothing else",
+                      _card)
 
     def test_the_publish_names_the_repo_on_every_index_row(self):
         """The HF repo review, round 1 (hfA1-1, B1-1): the README and the checklist ran the

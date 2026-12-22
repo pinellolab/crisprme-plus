@@ -1,8 +1,8 @@
 # CRISPRme+ — Methods
 
 This document describes the methods introduced in **CRISPRme+** (the 2.3 through 2.10
-line: the current release is 2.10.1, whose changes are marked "since 2.10.1" or
-"2.10.1"), intended as a self-contained technical reference and as
+line: the current release is 2.10.2, whose changes are marked "since 2.10.2" or
+"2.10.2"; 2.10.1's carry its own number, and so on back), intended as a self-contained technical reference and as
 source material for the Methods section of the manuscript. It focuses on what is **new or
 changed** relative to the original CRISPRme (Cancellieri, Zeng, Lin et al.,
 *Nature Genetics* 2023); the core enumeration of candidate off-targets by
@@ -546,7 +546,7 @@ gives two decimals, so a rare variant reads 0 and has no frequency, and a multi-
 row's minimum leaves it out. On the NGG index the README's self-test builds
 (`complete-test`'s benchmark mode: `20-NGG_2_hg38_chr22+hg38_1000G`, Section 5), a
 `--per-sample` search of the README's guide with the `20bp-NGG-SpCas9` PAM, 4 mismatches, 1
-DNA and 1 RNA bulge gives 149 of its 184 variant rows a blank MAF (3 of 184 with the tiers),
+DNA and 1 RNA bulge gives 149 of its 184 variant rows a blank `AF` (3 of 184 with the tiers),
 and four two-variant rows the frequency of their commoner variant (0.09 to 0.86) for a
 haplotype that one to five of the VCF's 2,548 individuals carry. The report of a search on
 such an index says so, in either mode; rebuild the index with `build-index-only --samplesID`,
@@ -2639,7 +2639,7 @@ dictionaries, §3, as the report of a search there says), and an indel's is the 
 index's indel log; `add-variants` copied both from the VCF's `INFO/AF` (§3), and §8 gives
 when they hold none. A variant whose allele frequency is 0 or missing (e.g. an allele that
 no individual of the panel carries) has no frequency: `integrated_results.tsv` lists it as
-`NA`, and the report leaves it out of a row's MAF, the lowest frequency of the row's
+`NA`, and the report leaves it out of a row's `AF`, the lowest frequency of the row's
 variants, which is blank when no variant of the row has one. No floor is applied: a
 frequency below 1×10⁻⁵ is reported as it is, and the plots, whose log scale is the site's
 rank, use a frequency only to size the points. For an **aggregate (sites-only) panel** (e.g.
@@ -2808,7 +2808,146 @@ either window. `--max-haplotypes` (default 10) writes the most useful and the no
 the rest, while `n_haplotypes` (and the column mode's `flank_alt_count`) always gives the
 true total.
 
+### 7.2 From a shortlist to an orderable panel
+
+`extract-flanks` answers "what is the sequence here". Deciding **which sites to test, in
+whom, and with what** needs five more answers, and until 2.10.2 each lived in its own
+artifact under its own key: how risky this haplotype is (per alignment axis), whether its
+variants are real in a named person (the carrier columns), whether the combination was
+seen in *cis* (the phase companion), what the sequence is (the flanking files), and what
+the locus is (the annotation table). A reader had to join six files on six keys, and
+several of them are not discoverable from the report at all.
+
+Three products close that, and each is a **companion file**, never an added column: both
+scorers address the finalized results row by **negative index** (`t[-2]`, `target[-3]`),
+so a trailing column silently corrupts every variant row's score. That constraint, not
+style, is why none of this is in `integrated_results.tsv`.
+
+**A score on every haplotype — `scripts/haplotype_scores.py`.** One row per *site ×
+haplotype × alignment frame*, each carrying its score and a **never-blank**
+`score_status`: where a number is absent the row says why (the model declined, the run's
+PAM/guide shape leaves `do_scores` false, the axis carries no such score) rather than
+leaving a cell empty, which reads as zero. It takes each score **only from the axis that
+named the haplotype** — the integrated projections carry CFD on the CFD axis and
+CRISPR-Bulge on the CB axis, with no cross-axis score — so promising both would be
+inventing a number.
+
+Its sources are a **union**, and that is load-bearing. The run's alt-alignments dump is
+by definition *the non-best alignments per locus cluster* (§ 7), and the
+`observed_haplotypes_raw` sidecar is a row filter over that same dump. Reading only those
+— as the first implementation did — misses every site whose single alignment is its best
+one: measured on a 4/1/1 SpCas9 NRR run over HGDP+1kGP (4,091 samples), **65,283 of
+79,026 ALT-origin sites, 83%**, dominated by rows flagged `Not_found_in_REF` — the
+off-targets that exist *only* on a variant haplotype, which is the class the whole method
+exists to find. The gap was invisible because a site absent from the source produces **no
+row**, and a row that was never written has no status column to carry a reason.
+`integrated_results.tsv` holds the best alignments in the same per-block schema and is
+read alongside the dump; observations are deduplicated across the two, and the duplicate
+count is reported, because they are complements by construction and a non-zero count
+would mean that assumption had broken.
+
+`scripts/check_haplotype_scores.py --tsv <file>` re-asserts the companion's invariants on
+a written file, as a standing gate rather than a one-time test.
+
+It is written without being asked for: the whole-run file goes beside the results. The
+report does **not** bundle it — it builds a copy scoped to its top-1000 sites and folds
+that INTO `observed_haplotypes.tsv`, so the report carries ONE per-haplotype file rather
+than two of the same rows under different names. The scoping is a size decision: the
+whole-run file is 627 MB on the run above, against a ~5 MB report.
+
+**Why not the observed-haplotypes companion.** `observed_haplotypes.tsv` (§ 4) already
+carries both scores per haplotype with carriers, allele frequency and phase, and the
+report links it from the `Observed` column of every top-1000 row. Since 2.10.2 it holds
+**every** observed haplotype of the sites the report shows, including the sites that
+have only one — that gate used to drop 471 of 646 sites on a real run. It is scoped to
+the sites of the report's two top-1000 tables (the CFD-ranked and the
+CRISPR-Bulge-ranked one; until 2.10.2 it was the CFD one alone, which left 344 of the
+CRISPR-Bulge table's 440 variant sites with an `Observed` link and no haplotypes behind
+it), where the scored companion covers the whole run: **130,034** sites on the same
+search. The two are complementary
+and should be read that way — the companion is the *deep* view of the report's own
+sites, every observed haplotype of each; the scored file the *broad* view of every ALT
+haplotype run-wide, each with a never-blank
+reason where it carries no number. Neither is a substitute for the other, and "give me
+every ALT above a threshold" can only be asked of the second.
+
+**Who can actually be ordered — `scripts/carrier_roster.py`.** One row per *carrying
+individual*, for the haplotypes that **bear** the target. That filter is the point: on a
+delivered flanking file only 235 of 1,258 haplotype rows bear their target, and **54% of
+carrier entries sit on rows that do not** — those people carry the *sequence*, not the
+*risk*, and listing them as carriers of an off-target would be wrong. Zygosity is
+**reported, never ranked or filtered**: a heterozygous carrier is as usable as a
+homozygous one, since allele-specific quantification handles it. Every count is quoted
+against the **panel size**, which is not `extract-flanks`'s per-window `n_samples`; both
+are written, in their own columns, so neither can be mistaken for the other.
+
+**Everything a site needs, in one file — `scripts/validation_panel.py`.** One row per
+*site × haplotype* — the unit actually tested. Not per individual (the roster is tens of
+thousands of rows for a few hundred testable things) and not per molecule. It **composes
+and never recomputes**: every number is carried from the tool that owns it, so the panel
+cannot disagree with the companion it came from.
+
+Three kinds of absence are distinguished and **none of them is blank**: an input not
+supplied, an input supplied that holds no matching row, and a reference flank, which
+carries no variants for a variant-keyed table to match and so is not a failed join at
+all. A `suggested_assay` column states what each row is **eligible** for — amplicon
+sequencing on a carrier line where one can be bought, a stand-in synthesised assay
+otherwise — and never which assay to run, which turns on budget and on whether the edit
+is being made in that very line.
+
+Most unjoined rows are **expected**: `extract-flanks` enumerates every haplotype observed
+at a site, while the scored companion holds the ones the search scored, so a haplotype
+whose variants put it outside the search budget is simply not an off-target. On the run
+above, of 201 unjoined rows carrying variants, **142 (71%) hold variants the search never
+reports anywhere**. That is the most useful thing the file can say about them.
+
+**Reading genotypes without the VCFs.** The documented install fetches a prebuilt index,
+which brings the Dictionaries bundle, the Tier-1 phased genotype store and the phased
+indel store, and offers the raw VCFs only as the *other* way to satisfy the dataset gate.
+`extract-flanks` therefore reads genotypes from those stores when the dataset's VCFs are
+not on disk, and the whole chain above runs on what the download gives you. Verified
+against the VCFs the stores were built from, on the 4,091-sample panel: the emitted FASTA
+**byte-identical**, and every column of the TSV identical but `notes`. Both stores are
+read, because Tier-1 holds single-base REF and ALT by construction and reading it alone
+would drop every indel — and an indel is what moves a target span. The stores keep no
+`FILTER` column, so a window's non-PASS records are reported as **unknown** rather than as
+an empty list (an empty list would mean "there are none"), and `--include-filtered` is
+refused against a store rather than quietly writing a PASS-only sequence under a flag
+that promises the opposite.
+
+**What is written, and when.**
+
+| file | written by | when |
+| --- | --- | --- |
+| `<prefix>.tsv`, `<prefix>.fa` | `extract-flanks` | on request |
+| `<job>_haplotype_scores.tsv` | the pipeline (`scripts/haplotype_scores.py`) | **every run**; `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` to skip |
+| carrier roster `.tsv` | `scripts/carrier_roster.py` | on request |
+| validation panel `.tsv` | `scripts/validation_panel.py` | on request |
+| `<out>.phase_confirmation.tsv` | the scan | per chromosome, on a genotype-tier run |
+| `<out>.carrier_zygosity.tsv` | the scan | only where the dict-less observed-haplotype path runs **and** a haplotype is phase-CONFIRMED; a `--per-sample` search that does not take that path writes none |
+
+A search's output directory otherwise gains **no new file** in 2.10.2. What changes inside
+one is the observed-haplotypes companion's `Phase` column, which previously read `NA` on
+every row and now carries the scan's own CONFIRMED/PUTATIVE verdict — and since that file
+is bundled into the shareable report (§ 7), the change is visible there.
+
+
 ## 8. Off-target scoring, assumptions and limitations
+
+**The score reported for a site is the WORST CASE of its two alignments.** Each
+candidate is scored twice — once against the **reference** sequence and once against
+the **variant** sequence — and the headline `CFD` / `CRISPR-Bulge` column carries the
+**higher of the two**, not the score of the alignment printed beside it
+(`resultIntegrator.py`, one line per scorer). This is deliberate and conservative: a
+site is reported at its most dangerous reading, so a variant that makes a site worse
+cannot be hidden by a low-scoring reference alignment, nor the converse. The two
+alignments' own values are kept and published as `CFD_score_REF`/`_ALT` and
+`CRISPR_BULGE_score_REF`/`_ALT` in `integrated_results.tsv`, and as the `_ref` columns
+of the report's curated downloads. Measured on a real genome-wide run (ACTGAAATCTGTAAGCAGGC,
+NRG, 4+1+1, HGDP+1kGP): the rule holds on **182,158 of 182,158 rows** with no
+exception, and the reference alignment is the higher one on **340 of them (0.19%)**.
+Where it is, **re-scoring the displayed alignment will not reproduce the displayed
+number** — that is expected, not an error.
 
 **Scoring models.** Candidate off-targets are scored with two independent,
 previously published models, used **unchanged** from their original definitions:
@@ -3064,7 +3203,7 @@ a record that has it at another place gets none, in the index's indel log and in
 per-sample dictionaries. Its indel then has no frequency on any index such a CRISPRitz built (§3),
 nor its SNP on one without the dict-less tiers (the registry, which gives a SNP's frequency with
 them, counts AC/AN from the genotypes, or on the mega reads each source's `AF_<dataset>` by its
-key), and the report's MAF leaves it out. A VCF merged with
+key), and the report's `AF` leaves it out. A VCF merged with
 `seq_script/merge_panels/merge_vcf_panels.sh` has such records, since a site of one source has fewer
 keys before `AF` than a site of two: the retired `NRG_3_hg38+hg38_1000G2021_HGDP` index (1000
 Genomes 2021 + HGDP, built from such a merge, retired in 2.7.8) has no `AF` for 14,567,429 of its
@@ -3107,7 +3246,7 @@ lists both pairs, one after the other; an rsID field holding two IDs (a VCF ID `
 `rs1;rs2`, one item. Up to 2.8.1 the merge sorted the three lists each on its own, as text, and kept
 each value once: on ACTGA (NRG, 4 mismatches + 1 DNA + 1 RNA bulge, per sample, genome-wide, HGDP +
 1000 Genomes) 953 of 1,967 rows of two or more SNPs and 118 of 293 rows of an indel and one or more
-SNPs listed their rsIDs in another order than their variants. The report's MAF, the lowest frequency
+SNPs listed their rsIDs in another order than their variants. The report's `AF`, the lowest frequency
 of the list, did not depend on it. An indel row gives its record's first ID, and so does each ALT of
 a VCF line that lists several ALTs: CRISPRitz `add-variants` writes the first ID alone into the
 indel log for every indel record, whatever the number of its ALTs, and into the per-sample
@@ -3125,9 +3264,9 @@ so where it finds a line of several ALTs (in each VCF's first 1,000 records on e
 with `--full_input_validate`). The `Max_total_edits` value is a **search cap on the
 variant-collapsed (IUPAC) genome**; individual variant-expanded SNP alignments may exceed it (the
 report surfaces the observed maximum), while an indel row, recounted on its carriers' own sequence,
-is dropped past it as past `--mm` (§4). No floor is applied to a MAF: a variant whose allele
+is dropped past it as past `--mm` (§4). No floor is applied to the reported `AF`: a variant whose allele
 frequency is 0 or missing has none, which a multi-variant row's minimum leaves out, and a reported
-MAF below `1e-05` is the frequency itself (§3, §7). These are computational predictions and
+`AF` below `1e-05` is the frequency itself (§3, §7). These are computational predictions and
 are **not a substitute for experimental off-target validation** (e.g. GUIDE-seq / CIRCLE-seq /
 targeted amplicon or rhAMP-Seq sequencing of the recommended panel).
 
@@ -4039,7 +4178,9 @@ one of them, in a per-sample search: the searches above 1 DNA + 1 RNA bulge in d
 writes there the lines the search would write, one indel per fake-indel window, so it leaves the
 two-indel limit as it is; where a later release plans a fix for another limit, its item says so.
 Of the limits below, 2.10.1 lifts the MNV one where the panel's store holds the MNVs; the rest
-it keeps.
+it keeps. **2.10.2 keeps them all unchanged** -- it alters no search behaviour -- so every
+"2.10.1 does not" below reads as "2.10.2 does not" too; each names the release that last
+moved the limit, not the one shipping.
 
 - **Two indels on one haplotype.** A fake-indel window holds one indel, and a carrier is listed on
   an indel row when its own bases read the row's target through the indel, from the target's first
@@ -4108,9 +4249,10 @@ it keeps.
   so does every carrier of HPRC's 24 targets (223 listings), with only one of the indels and MNVs
   that meet the target, or none. No fix is planned yet: the haplotype scan planned for a later
   release writes the lines the search writes, one indel per window.
-- **An MNV beside an indel on one haplotype.** No store the search reads holds an MNV (the phased
+- **An MNV beside an indel on one haplotype.** No store of 2.10.0 holds an MNV (its phased
   indel store keeps records whose REF and ALT differ in length, the SNP tiers SNVs, and the indel
-  log lists an MNV's carriers with no phase), so a carrier whose haplotype holding a row's indel
+  log lists an MNV's carriers with no phase); since 2.10.1 a store that carries its MNV file does
+  (§4), and this limit is the remaining case of one that does not. Where no MNV is held, a carrier whose haplotype holding a row's indel
   also holds an MNV that changes the target is listed on the indel row for the target that haplotype
   would hold without the MNV, a sequence it does not have (§4); a SNP row keeps such a carrier too
   (§8, residuals): on HPRC's search of the README guide below, per sample, the real-data check's
@@ -4424,7 +4566,7 @@ checklist, E, step 5; `docs/INDEX_PROVENANCE.md`).
 ---
 
 *Software: CRISPRme+ (`pinellolab/crisprme-plus`). This document tracks the
-methods as of CRISPRme+ 2.10.1, the current release, on
+methods as of CRISPRme+ 2.10.2, the current release, on
 CRISPRitz 2.10.0 (default SNP+indel co-occurrence, context-aware
 analysis mode — per-sample on genotyped+PHASED indexes / population-level otherwise, with opt-out
 `--population-level` / forced `--per-sample`, and the CRISPR-Bulge ML off-target

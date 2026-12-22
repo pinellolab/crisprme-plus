@@ -620,6 +620,52 @@ class GenotypeReader(object):
             i += 1
         return alts
 
+    def records_in(self, start, end, with_carriers=False):
+        """Every record with ``start <= pos <= end``, in on-disk (sorted) order.
+
+        WHY A RANGE QUERY. Every public lookup here takes an exact ``(pos, alt)``,
+        which is what the search needs: it already knows the positions it cares
+        about. A caller that works over a WINDOW -- extract-flanks reconstructing the
+        haplotypes of a flank, say -- does not: it must discover which records fall
+        inside it. Without this it would have to probe every base of the window,
+        which is a bisect per base and turns a O(log n + k) question into O(w log n).
+
+        Yields ``(pos, ref, alt)``, or ``(pos, ref, alt, ["sample:gt", ...])`` when
+        ``with_carriers``. The carrier list is the EXACT token form the legacy
+        Samples column used, so a caller need not know this store's encoding.
+
+        Carriers are decoded ONLY when asked. A flank window can span hundreds of
+        records across thousands of carriers, and a caller that just wants to know
+        which positions vary should not pay to rebuild every carrier list.
+
+        SNVs ONLY -- this store holds single-base ref and alt by construction
+        (``_pack_alt``/``_pack_ref`` raise otherwise). A caller that needs the indels
+        of the same window must also read the indel store
+        (``build_indel_genotypes.IndelGenotypeReader``); reading only this one and
+        reporting the result as "the variants here" would silently drop every indel.
+        """
+        start, end = int(start), int(end)
+        if end < start:
+            raise ValueError(
+                "records_in: end (%d) is before start (%d). An inverted range would "
+                "yield nothing, which reads the same as a window that genuinely "
+                "holds no record." % (end, start))
+        i = bisect.bisect_left(self._keys, (start, b""))
+        while i < self._n:
+            pos, altb, refb, n_carriers, carriers_off, _ = self._record_at(i)
+            if pos > end:
+                break
+            alt = altb.decode("ascii")
+            ref = refb.decode("ascii")
+            if with_carriers:
+                decoded = self._decode_carriers(n_carriers, carriers_off)
+                yield (pos, ref, alt,
+                       ["%s:%s" % (self._axis.sample_id(ix), self._gt_vocab[code])
+                        for (ix, code) in decoded])
+            else:
+                yield (pos, ref, alt)
+            i += 1
+
     def ref(self, pos, alt):
         """Reference base for (pos, alt) as a str, or None if the record is absent."""
         i = self._find_index(pos, alt)

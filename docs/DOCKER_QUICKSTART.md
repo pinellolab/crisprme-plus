@@ -1,6 +1,6 @@
 # CRISPRme Docker Quickstart — run the web interface in a few commands
 
-> ℹ️ **CRISPRme+ (v2.10.1)** is the current release of the next-generation line
+> ℹ️ **CRISPRme+ (v2.10.2)** is the current release of the next-generation line
 > (Python 3.11 + Dash 2.x, variant-aware SNP+indel co-occurrence, context-aware analysis
 > mode — per-sample by default on genotyped+phased indexes, population-level on sites-only,
 > with opt-out `--population-level`). For a frozen
@@ -91,7 +91,7 @@ docker pull pinellolab/crisprme:latest
 ```
 
 > **Reproducibility:** `:latest` auto-updates to the newest release (and is the
-> GPU-capable default). To pin an exact version instead, use `pinellolab/crisprme:v2.10.1`
+> GPU-capable default). To pin an exact version instead, use `pinellolab/crisprme:v2.10.2`
 > everywhere below in place of `:latest`. An image carries the CRISPRitz search engine it was
 > tested with, of its own major.minor from 2.10.0 (CRISPRme+ 2.10.z runs on CRISPRitz 2.10.z:
 > the [version policy](RELEASING.md#version-policy)); `crisprme.py --version` and
@@ -406,7 +406,7 @@ add `--gpus all` to `docker run` and pass `--compute-backend cuda` to run the
 **CRISPR-Bulge** machine-learning scorer on the GPU; it **falls back to CPU
 automatically** when no GPU is present, so the same command is safe everywhere. The
 amd64 image bundles CUDA; arm64 (Apple Silicon) and Docker-on-Mac are always CPU.
-The clickable installers auto-add `--gpus all` when Docker exposes a GPU.
+The Windows installer auto-adds `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` when Docker exposes a GPU; the macOS/Linux script does not.
 
 GPU pays off on **large / dense searches**; a tiny single-guide run is often faster
 on CPU because of GPU initialization overhead.
@@ -434,7 +434,7 @@ interchangeable).
 
 ```bash
 # 1. pick a working folder, then build the image into it
-#    Needs room for the ~150 GB of data, the ~4-5 GB .sif and your results -- so ~200 GB
+#    Needs room for the ~150 GB of data, the ~3.7 GB .sif and your results -- so ~200 GB
 #    free. Any location works as long as it has that much space; check
 #    before you start, since home directories are often quota-limited. (On filesystems
 #    that bill allocated blocks rather than file sizes, expect the reported usage to be
@@ -442,7 +442,7 @@ interchangeable).
 #    Pull from inside this folder: `crisprme.sif` below is a relative path, so every
 #    later command must run from the same place.
 mkdir -p /path/to/crisprme && cd /path/to/crisprme
-# a ~4-5 GB .sif file (amd64; ~1.7 GB on Apple Silicon); no admin rights needed
+# a ~3.7 GB .sif file (amd64; ~1.7 GB on Apple Silicon); no admin rights needed
 apptainer pull crisprme.sif docker://pinellolab/crisprme:latest
 
 # 2. download data + a prebuilt index (still in that same folder)
@@ -481,7 +481,20 @@ the interface. A VPN does not change these commands; it only affects whether you
 reach the cluster at all. If it will not connect, see
 [Troubleshooting](#troubleshooting).
 
-Two Singularity-specific notes:
+Three Singularity-specific notes:
+- **On a GPU node, pass `--nv`.** Apptainer does **not** expose the host's GPUs by
+  default, so without it the scorer runs on the CPU and says nothing. The amd64 image
+  bundles CUDA TensorFlow, so `--nv` plus the `cuda` backend is all it needs:
+
+  ```bash
+  apptainer run --nv --env CRISPRME_COMPUTE_BACKEND=cuda \
+    --bind "${PWD}:/DATA" --pwd /DATA crisprme.sif \
+    crisprme.py complete-search ... --compute-backend cuda
+  ```
+
+  Verify with `apptainer run --nv ... crisprme.py scorer-env check`, which runs a real
+  compute self-test. (Measured on two A100s: without `--nv` TensorFlow sees 0 GPUs,
+  with it, 2.)
 - **Use `apptainer run`, not `apptainer exec`.** `run` executes the image's
   entrypoint, which activates the conda environment so `crisprme.py` is on the
   PATH; `exec` skips it and you get `crisprme.py: not found`.

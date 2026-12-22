@@ -25,7 +25,7 @@ import re
 import difflib
 
 
-version = "2.10.1"  # CRISPRme version
+version = "2.10.2"  # CRISPRme version
 __version__ = version
 
 script_path = os.path.dirname(os.path.abspath(__file__))
@@ -8870,6 +8870,7 @@ def extract_flanks_cmd():
             max_rows=max_rows or 0,
             max_haplotypes=max_haps,
             reference_only="--reference-only" in input_args,
+            genotype_store=_val("--genotype-store"),
             log=lambda m: print(m),
         )
     except _ef.FlankError as flank_err:

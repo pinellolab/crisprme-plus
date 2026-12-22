@@ -33,7 +33,7 @@ conda config --set channel_priority strict
 ### Create and activate the environment
 
 ```bash
-# CRISPRme+ (2.10.1) from source, Python 3.11 (or from Bioconda instead: README §1.1):
+# CRISPRme+ (2.10.2) from source, Python 3.11 (or from Bioconda instead: README §1.1):
 git clone https://github.com/pinellolab/crisprme-plus.git && cd crisprme-plus
 # env 'crisprme' (Python 3.11)
 mamba env create -f environment.yml
@@ -95,6 +95,16 @@ By default, each asset is checked with an MD5 digest before downloading. Simply 
 - **Disk full**: check available space with `df -h .` before starting; the full bundle needs ~410 GB.
 
 ### 2c. What the setup command produces
+
+> [!IMPORTANT]
+> **`setup` and `download --what all` install DIFFERENT annotation bundles.** `setup`
+> writes `Annotations/dhs+encode+gencode.hg38.bed.gz`
+> (`PostProcess/setup_legacy_database.py:512`); `download --what all` writes
+> `Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz`, which is the file the
+> example searches below pass. A `--annotation` path that does not exist is **fatal**
+> (`crisprme.py:1809`), so on a `setup`-only install either substitute the name above
+> or fetch the newer bundle with `crisprme.py download --what annotations`.
+
 
 When `setup` finishes, your working directory holds everything a search needs — `Genomes/hg38/`, `Annotations/`, `PAMs/`, the per-dataset variant folders `VCFs/hg38_1000G/` and `VCFs/hg38_HGDP/`, `samplesIDs/`, and two **combined config files that are generated for you and already span both default datasets**:
 
@@ -172,7 +182,7 @@ crisprme.py complete-search \
   --guide "$GUIDE_FILE" \
   --vcf vcf.config.txt \
   --samplesID samplesIDs.config.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -216,7 +226,7 @@ crisprme.py complete-search \
   --guide "$GUIDE_FILE" \
   --vcf vcf.config.txt \
   --samplesID samplesIDs.config.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -233,7 +243,8 @@ This is exactly what you should see on disk after running both example searches 
 ```
 my_crisprme_run/
 ├── Annotations/
-│   ├── dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz
+│   ├── dhs+encode+gencode.hg38.bed.gz        # setup's bundle (download --what all
+│   │                                         #   writes dhs+encode_screenv4+gencode+cosmic instead)
 │   └── gencode.protein_coding.bed.gz
 ├── Dictionaries/                            # populated after first search, reused after
 ├── Genomes/                                 # populated further on first search
@@ -345,7 +356,7 @@ Adding a new dataset requires four things: the per-chromosome VCF files, a sampl
 
 ### Step 1. Place your VCF files
 
-Create a subdirectory under `VCFs/` named after your dataset. Place one bgzipped `.vcf.gz` file per chromosome inside it. Do not include `.tbi` index files.
+Create a subdirectory under `VCFs/` named after your dataset. Place one bgzipped `.vcf.gz` file per chromosome inside it. A `.tbi`/`.csi` beside each VCF is fine and useful.
 
 ```bash
 mkdir -p VCFs/MyCohort
@@ -392,7 +403,7 @@ crisprme.py complete-search \
   --guide sg1617_guide.txt \
   --vcf vcf.config.MyCohort.txt \
   --samplesID samplesIDs.config.MyCohort.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -494,7 +505,7 @@ crisprme.py complete-search \
   --guide "$GUIDE_FILE" \
   --vcf vcf.config.1KG2021.txt \
   --samplesID samplesIDs.config.1KG2021.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -565,7 +576,7 @@ crisprme.py complete-search \
   --guide "$GUIDE_FILE" \
   --vcf vcf.config.txt \
   --samplesID samplesIDs.config.txt \
-  --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
+  --annotation Annotations/dhs+encode+gencode.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --mm 4 \
   --bDNA 1 \
@@ -660,7 +671,7 @@ Downloads pre-built sample metadata files (sample ID → population → superpop
 Downloads two annotation archives from the CRISPRme GitHub repository, extracts them, and bgzip-compresses the result:
 
 - `Annotations/gencode.protein_coding.bed.gz` — GENCODE protein-coding gene annotations
-- `Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz` — DHS + ENCODE + GENCODE functional annotation
+- `Annotations/dhs+encode+gencode.hg38.bed.gz` — DHS + ENCODE + GENCODE functional annotation (`download --what all` installs the newer `dhs+encode_screenv4+gencode+cosmic` bundle instead)
 
 Each file is checked with MD5 before downloading; if it already exists and passes, the download is skipped.
 

@@ -512,6 +512,18 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_extract_flanks -v
 
+      - name: "Flank genotypes from the run's own stores (a standard install ships the index, not the VCFs): the SAME variants as a VCF and as the Tier-1 + indel stores give the SAME sequences; indels read too (Tier-1 is SNV-only by construction); FILTER reported as unknown, never as an empty list; two stores in one folder refused rather than guessed"
+        working-directory: PostProcess
+        run: python -m unittest test_genotype_store_source -v
+
+      - name: "The per-haplotype scored companion is written for EVERY run (integrated_results keeps one representative per site; observed_haplotypes expands only top-1000 sites carrying >=2 haplotypes -- 200 of 130,034 on a real run), the report bundles a top-1000-SCOPED copy (the full one is 627 MB against a 4.4 MB report), and a failure never costs a finished search"
+        working-directory: PostProcess
+        run: python -m unittest test_haplotype_scores_default -v
+
+      - name: "The validation panel: one row per site x haplotype, composed from the tools that own each number. Pins that an empty variant set is never an index key (a padding-only row used to collect another site's score, above_threshold, carrier count and another haplotype's phase), the three kinds of absence, and that no cell is ever blank"
+        working-directory: scripts
+        run: python -m unittest test_validation_panel -v
+
       - name: "Dict-less bulge cap + defaults + 0-bulge indel routing (v2.3.3)"
         working-directory: PostProcess
         run: python -m unittest test_bulge_cap -v
@@ -586,6 +598,29 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_carrier_zygosity_companion -v
 
+      - name: "The pool scripts do not fork-bomb under spawn"
+        # pool_index_indels.py read sys.argv and opened a multiprocessing Pool AT IMPORT
+        # TIME. Under spawn (macOS/Windows) a child re-executes the parent module, so it
+        # re-ran that line and spawned again, without bound: two 86 GB stderr files,
+        # 172 GB from two runs, part of 289 GB that filled a machine to zero bytes free.
+        # Linux uses fork, where a child never re-imports, so it was invisible here --
+        # these tests check the SHAPE and drive the spawn-child import path, which works
+        # on any platform. pool_search_indels.py carried the identical defect and was
+        # found by auditing for it; the last test keeps that audit running over the
+        # whole directory.
+        working-directory: PostProcess
+        run: python -m unittest test_pool_spawn_safety -v
+      - name: "The carrier roster: orderable reagents, not ranked loci"
+        # scripts/carrier_roster.py answers "which real individuals already carry a
+        # haplotype that BEARS this off-target, so a line can be bought rather than
+        # engineered". Measured on the delivered flanking file: only 235 of 1,258
+        # haplotype rows bear their target, and 54% of carrier entries sit on rows that
+        # do NOT -- those people carry the sequence, not the risk. Pins that filter,
+        # that zygosity is REPORTED and never ranked, that the denominator is the panel
+        # (not extract-flanks' per-window n_samples), and that an empty roster is never
+        # written, since "nothing to order here" is not "nobody is at risk".
+        working-directory: PostProcess
+        run: python -m unittest test_carrier_roster -v
       - name: "A synthesis-ready oligo library for a stand-in assay"
         # scripts/oligo_library.py emits the oligo pool ABSOLVE-seq needs (Lin et al.
         # 2024): a 32 nt integrant per candidate -- 3 + 20 + 3 + 6, which is

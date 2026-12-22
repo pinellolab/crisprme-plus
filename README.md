@@ -66,9 +66,9 @@ for 2.10.0, its [release notes](docs/release-notes-2.10.0.md).
 ### ✨ Highlights
 
 - **Dictionary-less variant-aware search** — a compact allele-frequency registry + genotype store ship with the index, so variant off-target search (with allele frequencies, rsIDs, and per-dataset provenance) runs out of the box. ([methods](METHODS.md#1-variant-aware-dictionary-less-data-model))
-- **Co-occurring off-targets** — off-targets that need two nearby variants together on the same chromosome copy (*in cis*, i.e. the same haplotype), so one individual carries both — **SNP+indel** (on by default; opt out with `CRISPRME_INDEL_SNP=0`) or **SNP+SNP** — are detected and reported **CONFIRMED** (phasing proves cis) or **PUTATIVE** (co-occurrence possible but cis unproven — unphased genotyped panels still name the carriers; sites-only panels like `mega` give a conservative min-AF bound with no carriers), with joint AF, and surfaced in the report. Since 2.8.1 an indel row lists only the individuals whose own haplotype has its sequence, with two known limits ([§10](METHODS.md#10-known-limits-of-2100)): an MNV beside the indel on that haplotype, which no store CRISPRme 2.10.0 reads holds (met on HPRC alone of the published panels; a SNP row keeps such a carrier too; CRISPRme+ 2.10.1 reads the MNVs' phase where the dataset's store holds them, see [Known limitations](#known-limitations-and-roadmap)), and a second indel on it, which a fake-indel window cannot hold (most often in tandem repeats; see [Known limitations](#known-limitations-and-roadmap)); where the phase is unknown, those whose own alleles allow it (PUTATIVE); on an install without SNP genotypes (`download --what index --no-genotypes`), every carrier of the indel where a SNP makes the site with it (PUTATIVE). Since 2.10.0 a per-sample SNP row does not list an individual whose haplotype holding its SNPs also holds an indel that changes the target (where that indel's phase is unknown, it stays, PUTATIVE; `CRISPRME_INDEL_SNP=0` turns this off too). Split multi-allelic SNP sites are the exception on an index CRISPRitz 2.9.1 or earlier built, as every one published until the rebuild for 2.10.0 ([§8](METHODS.md#8-off-target-scoring-assumptions-and-limitations)). An indel off-target is searched in a window of 30 reference bases on either side of its indel (CRISPRitz 2.10.0; 25 before and 27 after up to 2.9.1), which holds a target of up to 31 bases, guide, PAM and DNA bulges counted (27 on 2.9.1's, 26 at an MNV): a search whose targets need more says so, and each window's width is read from its index's own indel log, so an index of either release reads right. ([methods](METHODS.md#snpindel-off-targets-each-carriers-own-haplotype))
+- **Co-occurring off-targets** — off-targets that need two nearby variants together on the same chromosome copy (*in cis*, i.e. the same haplotype), so one individual carries both — **SNP+indel** (on by default; opt out with `CRISPRME_INDEL_SNP=0`) or **SNP+SNP** — are detected and reported **CONFIRMED** (phasing proves cis) or **PUTATIVE** (co-occurrence possible, cis unproven), with joint AF, and surfaced in the report. An indel row lists only the individuals whose own haplotype carries its sequence. Two known limits, and what each index build does differently, are in [Known limitations](#known-limitations-and-roadmap) and [METHODS §10](METHODS.md#10-known-limits-of-2100). ([methods](METHODS.md#snpindel-off-targets-each-carriers-own-haplotype))
 - **Complementary production indexes** — the **recommended default** is the phased **HGDP + 1000 Genomes** index of the default SpCas9 **NRR** PAM (`20-NRR_3_hg38+hg38_HGDP1kGP`: 4,091 samples, jointly SHAPEIT5-re-phased → CONFIRMED cis + named per-sample carriers throughout), with the **HPRC pangenome** and the sites-only five-source **mega** alternatives. All carry searchable indels genome-wide with SNP+SNP / SNP+indel co-occurrence — see the [index comparison table below](#-quickstart--web-interface-in-docker-no-conda-no-giant-build) and [`docs/PRECOMPUTED_INDEXES.md`](docs/PRECOMPUTED_INDEXES.md). (Per-source retrieval recipes for 1000G 2019/2021, HGDP, gnomAD v4.1, TOPMed and All-of-Us are in [`paper/reproducibility/variant-datasets/`](paper/reproducibility/variant-datasets/).)
-- **One index, many PAMs (`--prune-pam`)** — a **PAM-less** index stores the raw genomic flank instead of a fixed PAM, and the PAM you pass is applied during the search, so one index answers any 3′ PAM no longer than that flank (a 3-nt flank serves NRG, NGG, NAG, …). Measured genome-wide on HGDP + 1000 Genomes for one guide, a PAM-less index with `--prune-pam` returned a **byte-identical** report to a dedicated NRG index at both a 3-nt and an 8-nt flank. A flank wider than the PAM, in an index built by CRISPRitz 2.9.1 or earlier (index format 1, as every one published until the rebuild for 2.10.0 is), does not index a PAM at a contig's very end (+ strand) or start (− strand): on hg38 at an 8-nt flank, 145 + 101 NGG and 308 + 241 NRG sites, none on a primary chromosome; the search says so when it uses such a flank. An index of format 2, which CRISPRitz 2.10.0 writes, has no such limit. The trade is size — 2.8.1's 3-nt PAM-less variant index is 110 GB against 28 GB for its `NRG_3_hg38+hg38_HGDP1kGP` — and pruning happens as results are emitted, so it is not *faster* than a dedicated index; it is worth it when you expect to search several PAMs over one genome. Since 2.10.0 a search prunes by itself, from the command line or the web form, whenever no installed index serves it unpruned, and a dedicated index serves any PAM its own holds the same way (an NRR index serves NGG, NAG, NGA and NRG). ([methods](METHODS.md#9-pam-less-indexes-and-dynamic-pam-filtering))
+- **One index, many PAMs (`--prune-pam`)** — a **PAM-less** index stores the raw genomic flank instead of a fixed PAM, and the PAM you pass is applied during the search, so one index answers any 3′ PAM no longer than that flank (a 3-nt flank serves NRG, NGG, NAG, …). The trade is size — 2.8.1's 3-nt PAM-less variant index is 110 GB against 28 GB for its `NRG_3_hg38+hg38_HGDP1kGP` — and pruning happens as results are emitted, so it is not *faster* than a dedicated index; it is worth it when you expect to search several PAMs over one genome. A search prunes by itself whenever no installed index serves it unpruned, and a dedicated index serves any PAM its own holds the same way (an NRR index serves NGG, NAG, NGA and NRG). One edge case on older index builds, with its measured size, is in [METHODS §9](METHODS.md#9-pam-less-indexes-and-dynamic-pam-filtering).
 - **Context-aware analysis mode: per-sample on phased indexes by default; `--population-level` to opt out** — as of 2.8.0 `complete-search` auto-selects **per-sample** (CONFIRMED cis phasing + named carriers + exact joint AF) on a genotyped + **PHASED** index (e.g. the HGDP + 1000 Genomes default) and **population-level** (worst-possible representatives per variant window, lossless for detection) otherwise (sites-only / unphased / hybrid / reference-only). Add **`--population-level`** (CLI) or pick **Population-level** in the web form to force the worst-case screen on a phased index; add **`--per-sample`** to force resolution on any genotyped index (on a sites-only index, which has no genotypes, it runs the population-level analysis, with a warning). This is a **genotype-resolution** dial, not a speed dial: which mode is faster depends on the panel. On the indexes CRISPRitz 2.10.0 builds, which code every allele, per-sample is the faster on a dense panel of many samples such as the default HGDP + 1000 Genomes one (its haplotype pre-check skips the dense windows' raw targets nobody carries), and population-level can be on a small panel such as HPRC ([Search speed](METHODS.md#search-speed-on-indexes-that-code-every-allele-the-haplotype-pre-check-the-k-skip-and-the-post-analysis-in-pieces)). The report states which mode was used. ([methods](METHODS.md#context-aware-analysis-mode-per-sample-genotype-resolution-or-population-level-analysis))
 - **Lean default output** — the report, tables, mismatch/bulge matrix and validation panel are built from the **best alignment per locus**. The exhaustive *alternative-alignments* file (`..._all_results_with_alternative_alignments.tsv`, the non-best alignments per locus — expensive on large searches) is emitted by mode: **off** in population-level runs (`--population-level` on a genotyped index, or the default on sites-only/unphased indexes), **on** in per-sample runs (the default on genotyped+phased indexes, or under `--per-sample`) — on **both the CLI and the web**; override on the CLI with **`--alt-alignments`** / **`--no-alt-alignments`**. Each index also self-describes its `data_type` (sites-only / genotyped-unphased / genotyped-phased / hybrid), shown in the web variant-dataset selector.
 - **Cancer-gene annotations: IntOGen by default, COSMIC by licence** — off-targets in cancer-driver genes are flagged via **IntOGen** (CC0, on by default); **COSMIC** (Cancer Gene Census) is licence-gated and **excluded by default** — enable it in **Settings** or with `crisprme.py cosmic-license enable`. Alongside ENCODE SCREEN v4, GENCODE and DHS. ([methods](METHODS.md#6-functional-annotation-of-off-targets))
@@ -86,9 +86,9 @@ that matter most:
 
 | Topic | CRISPRme 2.1.14 (last stable before CRISPRme+) | CRISPRme+ (now) | What to do |
 |---|---|---|---|
-| Off-target ML score | CFD + **CRISTA** | CFD + **CRISPR-Bulge** (OrensteinLab, *NAR* 2024; MIT — more accurate, esp. on bulges), run in a dedicated `cbulge` env | Nothing: `install_from_source.sh` / the Docker image provision it; or create it later with `crisprme.py scorer-env create` |
+| Off-target ML score | CFD + **CRISTA** | CFD + **CRISPR-Bulge** (OrensteinLab, *NAR* 2024; MIT — more accurate, esp. on bulges), run in a dedicated `cbulge` env | Nothing: `install_from_source.sh` / the Docker image build the env **and compute-self-test it** (a failure stops the install), and fetch the model from the same HuggingFace repo as the indexes; or create it later with `crisprme.py scorer-env create` |
 | Analysis mode | single search, **always** per-sample genotype-resolved (named carriers; no mode flag) | **context-aware default** — per-sample on genotyped+phased panels (CONFIRMED cis + named carriers + exact joint AF), population-level on sites-only/unphased; **`--population-level`** opts out of per-sample, **`--per-sample`** forces it | Add `--per-sample` to reproduce the old per-sample output ([methods](METHODS.md#context-aware-analysis-mode-per-sample-genotype-resolution-or-population-level-analysis)) |
-| SNP+SNP / SNP+indel co-occurrence | not detected | **detected + reported** — **CONFIRMED** (phasing proves cis) / **PUTATIVE**, with joint AF; on by default | Opt out with `CRISPRME_INDEL_SNP=0` ([methods](METHODS.md#4-haplotype-scanning-observed-haplotype-enumeration)) |
+| SNP+SNP / SNP+indel co-occurrence | not detected | **detected + reported** — **CONFIRMED** (phasing proves cis) / **PUTATIVE**, with joint AF; on by default | Opt out of the **SNP+indel** half with `CRISPRME_INDEL_SNP=0` (SNP+SNP has no opt-out) ([methods](METHODS.md#4-haplotype-scanning-observed-haplotype-enumeration)) |
 | Alternative-alignments TSV | always written | **off in population-level runs, on in per-sample runs** (per the context-aware default; both CLI and web) | Force either way on the CLI with `--alt-alignments` / `--no-alt-alignments` ([methods](METHODS.md#7-shareable-off-target-assessment-report)) |
 | Variant datasets / default index | build-your-own from `--vcf` configs (e.g. 1000G + HGDP) | **precomputed, downloadable** indexes on HuggingFace; recommended default **`20-NRR_3_hg38+hg38_HGDP1kGP`** (SpCas9 NRR, the default PAM since 2.10.0; phased HGDP + 1000 Genomes, 4,091 samples → CONFIRMED cis + named carriers), with `HPRC` / sites-only `mega` alternatives | `crisprme.py download --what index --index-name …` (Quickstart step 2) ([details](docs/PRECOMPUTED_INDEXES.md)) |
 | License | AGPL-3.0 for academic/non-commercial use **plus a separate commercial license required for commercial use** (dual-licensed — AGPL never covered commercial use) | **MGB Open Access License 1.0** — free for non-commercial, non-revenue-generating, academic use; commercial use **likewise requires a separate commercial license** | See [§6 License](#6-license) |
@@ -104,8 +104,8 @@ that matter most:
 ### Upgrading from 2.8.1
 
 An update (the one-click app's **Update**, `docker pull`, or `conda install -n crisprme
-crisprme=2.10.1`) changes CRISPRme, not your data folder: its indexes stay 2.8.1's (index format
-1; 2.8.1's install downloads `NRG_3_hg38+hg38_HGDP1kGP`), which 2.10.1 still searches, with their
+crisprme=2.10.2`) changes CRISPRme, not your data folder: its indexes stay 2.8.1's (index format
+1; 2.8.1's install downloads `NRG_3_hg38+hg38_HGDP1kGP`), which 2.10.2 still searches, with their
 limits (the last ALT of a split site alone, fake-indel windows of 25/27, no site within 2 nt of a
 contig end or an `N` run, and HPRC's v2.0). 2.8.1 cannot read 2.10.0's indexes.
 
@@ -149,9 +149,14 @@ contig end or an `N` run, and HPRC's v2.0). 2.8.1 cannot read 2.10.0's indexes.
 
 ### Known limitations and roadmap
 
-CRISPRme+ 2.10.1 ships with limits we measured and state plainly.
+CRISPRme+ 2.10.2 ships with limits we measured and state plainly.
 The main ones:
 
+- **A split multi-allelic SNP site keeps only its last ALT on an older index.**
+  Split multi-allelic SNP sites are the exception on an index CRISPRitz
+  2.9.1 or earlier built, as every one published until the rebuild for 2.10.0 was;
+  CRISPRitz 2.10.0 codes every allele, and the indexes this release installs are its
+  ([METHODS §8](METHODS.md#8-off-target-scoring-assumptions-and-limitations)).
 - **Above 1 DNA + 1 RNA bulge**, a search of the dense immunoglobulin loci can run for hours or
   out of memory: keep the default budget there, or `--max-total-edits` 3 or less.
 - **Population-level searches of HGDP + 1000 Genomes** are slower than 2.8.1's in the dense loci:
@@ -161,8 +166,8 @@ The main ones:
   does not have. In the README guide's genome-wide search per sample, this happens 1,163 times at
   94 sites on indel rows (each at a CFD of 0.085 or less) and 3,334 times at 219 sites on SNP rows.
   A target held only through an MNV and another indel or MNV is not reported for its carriers (16
-  sites on chr22, each at a CFD of 0.0164 or less). CRISPRme+ 2.10.1 reads the MNVs' phase where
-  the dataset's phased store holds them: HPRC's Dictionaries of 2.10.1 do, and an install of
+  sites on chr22, each at a CFD of 0.0164 or less). Since 2.10.1 CRISPRme+ reads the MNVs' phase where
+  the dataset's phased store holds them: HPRC's Dictionaries from 2.10.1 on do, and an install of
   2.10.0 gets them with a 0.61 GB download step,
   `crisprme.py download --what indel-genotypes --dataset hg38_HPRC`
   ([Troubleshooting](docs/TROUBLESHOOTING.md) §15); so does a store that `build-index-only` of
@@ -201,9 +206,12 @@ deploying the web interface locally.
 
 ### Easiest: one-line install → a clickable app (no terminal after this)
 
-Not comfortable with the command line? Run **one** command once, and it installs a
-clickable **CRISPRme** app (into Applications / Start Menu) that manages everything
-— you never touch the terminal again. Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+Not comfortable with the command line? On **macOS and Windows**, run **one** command
+once, and it installs a clickable **CRISPRme** app (into Applications / Start Menu) that
+manages everything — you never touch the terminal again. Requires
+[Docker Desktop](https://www.docker.com/products/docker-desktop/).
+**On Linux the same script installs no app**: it prints the `docker run` to use (see
+[§1.2](#12-install-crisprme-via-docker)).
 
 **macOS / Linux** (Terminal):
 ```bash
@@ -239,8 +247,9 @@ engine only: your data folder keeps 2.8.1's indexes, and an app of 2.8.1's insta
 > **GPU-capable**: on an NVIDIA host, add `--gpus all` to `docker run` and pass
 > `--compute-backend cuda` to run the CRISPR-Bulge scorer on the GPU; it **falls back to
 > CPU automatically** when no GPU is present. The **amd64** image bundles CUDA; **arm64**
-> (Apple Silicon) and Docker-on-Mac are always CPU. The clickable installers auto-add
-> `--gpus all` when Docker exposes a GPU. GPU pays off on large/dense searches; a tiny
+> (Apple Silicon) and Docker-on-Mac are always CPU. The **Windows** installer auto-adds
+> `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` when Docker exposes a GPU; the
+> macOS/Linux script does not. GPU pays off on large/dense searches; a tiny
 > single-guide run is often faster on CPU due to init overhead. (See the
 > [`--compute-backend {cpu,cuda,metal}`](#input-arguments) flag.)
 
@@ -282,17 +291,18 @@ docker run --rm -v "${PWD}:/DATA" -w /DATA pinellolab/crisprme:latest crisprme.p
 #    searchable indels, SNP+SNP & SNP+indel PUTATIVE co-occurrence):
 docker run --rm -v "${PWD}:/DATA" -w /DATA pinellolab/crisprme:latest crisprme.py download --what index --index-name 20-NRR_3_hg38+hg38_mega --path /DATA
 # 3) launch the web interface, then open http://127.0.0.1:8080
-#    (on an NVIDIA host add `--gpus all` here to run the CRISPR-Bulge scorer on the GPU)
+#    (on an NVIDIA host add `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` here to run
+#     the CRISPR-Bulge scorer on the GPU; --gpus all alone leaves it on the CPU)
 docker run --rm -v "${PWD}:/DATA" -w /DATA -p 8080:8080 -it pinellolab/crisprme:latest crisprme.py web-interface
 ```
 
 > **`:latest` vs a pinned tag.** These commands use `pinellolab/crisprme:latest` — the
 > auto-updating, GPU-capable default image. For a fully reproducible run, pin the exact
-> release instead, e.g. `pinellolab/crisprme:v2.10.1`.
+> release instead, e.g. `pinellolab/crisprme:v2.10.2`.
 
 > **On HPC with Apptainer/Singularity.** Use **`apptainer run`**, which invokes the image
 > entrypoint so `crisprme.py` is on `PATH`, binding your data dir to `/DATA` — e.g.
-> `apptainer run --bind "${PWD}:/DATA" --pwd /DATA docker://pinellolab/crisprme:v2.10.1 crisprme.py --version`
+> `apptainer run --bind "${PWD}:/DATA" --pwd /DATA docker://pinellolab/crisprme:v2.10.2 crisprme.py --version`
 > (add `crisprme.py web-interface` / `complete-search …` the same way). Note that
 > `apptainer exec … crisprme.py …` **bypasses** the entrypoint, so `crisprme.py` is not found on
 > `PATH` — prefer `apptainer run` (or prefix `bash -lc`). A home it cannot write in (`--no-home`,
@@ -523,6 +533,25 @@ docker run --rm -v "${PWD}:/DATA" -w /DATA pinellolab/crisprme:latest crisprme.p
 `download --what all/index` writes `list_vcf.txt` and `list_samplesID.txt` for you,
 so the search above works out of the box on a fresh install.
 
+> [!IMPORTANT]
+> **These two lists ACCUMULATE, one line per index you download.** After the single
+> recommended download they name one panel and the command above is the HGDP + 1000
+> Genomes search its comment describes. Download a second index as well (HPRC, `mega`)
+> and the same unchanged command becomes a **two-panel search**: `--vcf` takes a *list*,
+> and CRISPRme searches every dataset on it and merges the results. That is a supported
+> search, not an error — but it is not the one the comment describes, it takes roughly as
+> much longer as the extra panel costs, and its report mixes the panels.
+>
+> To search **one** panel, name it in its own file rather than editing the shared one:
+>
+> ```bash
+> echo hg38_HGDP1kGP               > vcf_hgdp.txt
+> echo hg38_HGDP1kGP.samplesID.txt > sid_hgdp.txt
+> crisprme.py complete-search ... --vcf vcf_hgdp.txt --samplesID sid_hgdp.txt ...
+> ```
+>
+> `cat list_vcf.txt` tells you which panels a copy-pasted command would search.
+
 ## Table Of Contents
 
 0 [System Requirements](#0-system-requirements)
@@ -560,7 +589,7 @@ so the search above works out of the box on a fresh install.
 <br>6 [License](#6-license)
 <br>• [Methods &amp; validation](METHODS.md) — the self-contained technical reference (variant-aware data model, haplotype scanning, worst-case scoring, annotation, report, scoring assumptions &amp; limitations)
 <br>• [What CRISPRme+ adds over classic CRISPRme](#what-crisprme-adds-over-classic-crisprme) and [Upgrading from 2.8.1](#upgrading-from-281) — everything the "+" line brought over CRISPRme 2.1.x in one list (release by release: the [CHANGELOG](CHANGELOG.md)), and how to move a 2.8.1 install to the current indexes
-<br>• [Known limitations and roadmap](#known-limitations-and-roadmap) — what 2.10.1 does not do yet, with its measured size, and what is to come after it
+<br>• [Known limitations and roadmap](#known-limitations-and-roadmap) — what 2.10.2 does not do yet, with its measured size, and what is to come after it
 
 ## 0 System Requirements
 
@@ -642,7 +671,7 @@ operating systems. Select the method that best matches your setup:
 
 - [Install CRISPRme via Docker (compatible with all operating systems — recommended)](#12-install-crisprme-via-docker)
 
-- [Install CRISPRme from source (§1.3; Linux)](#13-install-crisprme-from-source-without-bioconda) — the CRISPRme+ (2.10.0) line on Python 3.11
+- [Install CRISPRme from source (§1.3; Linux)](#13-install-crisprme-from-source-without-bioconda) — the CRISPRme+ 2.10 line on Python 3.11
 
 - [Install CRISPRme via Conda/Mamba (Bioconda; Linux)](#11-install-crisprme-via-condamamba)
 
@@ -707,7 +736,7 @@ By completing these steps, your system will be fully prepared for installing CRI
 Create a dedicated environment, naming the CRISPRme version and Python 3.11 explicitly, then
 set up the CRISPR-Bulge scorer, which runs in its own conda env (`cbulge`):
 ```bash
-conda create -n crisprme crisprme=2.10.1 python=3.11
+conda create -n crisprme crisprme=2.10.2 python=3.11
 conda activate crisprme
 # CPU build; add --gpu for CUDA
 crisprme.py scorer-env create
@@ -718,7 +747,7 @@ crisprme.py scorer-env doctor
 > **Always name the version.** Given a bare `crisprme`, the solver silently falls back to the
 > newest release it can satisfy, which can be years old: in testing, an unsolvable 2.8.0 resolved
 > to `crisprme 2.0.0` on Python 3.6. With an explicit version the install fails loudly instead. If
-> conda reports that nothing provides `crisprme=2.10.1`, the release has not reached Bioconda yet:
+> conda reports that nothing provides `crisprme=2.10.2`, the release has not reached Bioconda yet:
 > use [Docker](#12-install-crisprme-via-docker) or the
 > [source build](#13-install-crisprme-from-source-without-bioconda) until it does.
 
@@ -734,7 +763,7 @@ you opt into CFD-only scoring with `CRISPRME_SKIP_SCORER_ENV=1`.
 > 2.10.0 runs no `pr`, and its other calls give the same bytes with either. Run CRISPRme with
 > the environment activated, as above.
 
-Verify the installation; it prints the installed version, `v2.10.1`:
+Verify the installation; it prints the installed version, `v2.10.2`:
 
 ```bash
 crisprme.py --version
@@ -890,7 +919,7 @@ included. `:latest` is the auto-updating default image; it runs on **CPU** out o
 box (fully supported — this is the default scoring path), and a **GPU can optionally
 accelerate the CRISPR-Bulge scorer** on an NVIDIA host (add `--gpus all` + `--compute-backend
 cuda`). For a fully reproducible setup pin the exact release instead, e.g.
-`docker pull pinellolab/crisprme:v2.10.1`.
+`docker pull pinellolab/crisprme:v2.10.2`.
 
 Once the download is complete, the CRISPRme Docker image will be ready for use. 
 To confirm the image is successfully installed, you can list all available Docker 
@@ -948,7 +977,7 @@ Use this to run the CRISPRme+ line (Python 3.11 + Dash 2.x) from a checkout, for
 
 ```bash
 # 1. clone the release (omit --branch for the development line on main)
-git clone --branch v2.10.1 https://github.com/pinellolab/crisprme-plus.git
+git clone --branch v2.10.2 https://github.com/pinellolab/crisprme-plus.git
 cd crisprme-plus
 
 # 2. create + activate the runtime environment (pinned deps from environment.yml)
@@ -964,6 +993,17 @@ command -v crispritz.py
 ```
 
 The `install_from_source.sh` script compiles the CRISPRitz C++ binaries, then copies `crisprme.py`/`crispritz.py` into `$CONDA_PREFIX/bin` and their support trees into `$CONDA_PREFIX/opt/…`, and creates the dedicated `cbulge` conda env for the CRISPR-Bulge off-target scorer (set `CRISPRME_SKIP_SCORER_ENV=1` to defer it — create it later with `crisprme.py scorer-env create`). `CRISPRITZ_REF` defaults to the **v2.10.0** tag; override it with `CRISPRITZ_REF=<tag> bash install_from_source.sh` to build a different CRISPRitz revision.
+
+> [!NOTE]
+> **Where the scorer's model comes from.** The CRISPR-Bulge source + the 53 MB of
+> ensemble weights are fetched from `lucapinello/crisprme_plus_indices` on HuggingFace —
+> the same repo the indexes come from — and verified against a SHA-256 pinned in
+> `PostProcess/scorer_env.py`. A tree whose checksum does not match is refused, never
+> unpacked. If HuggingFace cannot serve it the install falls back to cloning the
+> upstream repo (`github.com/OrensteinLab/CRISPR-Bulge`, MIT, © 2024 Orenstein Lab) at
+> the same pinned commit; the two produce an identical tree. For an air-gapped install,
+> point `CBULGE_REPO` at a copy you already have, or override
+> `CRISPRME_CBULGE_MIRROR_REPO` / `CRISPRME_CBULGE_URL`.
 
 **Smoke-test the install** with the brute-force benchmark CI runs: `complete-test`'s benchmark mode downloads chromosome 22 with its 1000 Genomes variants, builds small test indexes and runs the full pipeline for every registered benchmark, and `validate-test` then compares the off-targets with the committed brute-force ground truth:
 
@@ -1058,7 +1098,7 @@ The directory organization required by CRISPRme is illustrated below:
 > To run it in **Docker**, prefix it with
 > `docker run --rm -v "${PWD}:/DATA" -w /DATA -i pinellolab/crisprme:latest`
 > (add `-p 8080:8080` for `web-interface`; on an NVIDIA host add `--gpus all` to run the
-> CRISPR-Bulge scorer on the GPU). Pin `:v2.10.1` instead of `:latest` for reproducibility.
+> CRISPR-Bulge scorer on the GPU). Pin `:v2.10.2` instead of `:latest` for reproducibility.
 > From a **source / Conda** install, run it as-is inside the activated `crisprme`
 > environment.
 
@@ -1149,7 +1189,10 @@ identification, functional annotation, and detailed reporting.
 **Quickstart (batteries install).** After the Docker
 [quickstart](docs/DOCKER_QUICKSTART.md) download, a variant-aware search is a
 single command — `download --what index` already wrote the `list_vcf.txt` /
-`list_samplesID.txt` the search reads, and the guide is auto-padded to the PAM:
+`list_samplesID.txt` the search reads, and the guide is auto-padded to the PAM. (Those
+lists gain a line per index you download, and `--vcf` searches **every** dataset on the
+list: with more than one index installed, `cat list_vcf.txt` first, and give one panel its
+own file to search it alone — see [the note above](#or-run-the-same-search-from-the-command-line).)
 
 ```bash
 # 20-nt spacer + NNN for the PAM positions
@@ -1446,7 +1489,7 @@ its purpose and usage:
   an index without them (built without `--samplesID`, as the benchmark `complete-test`
   builds its own) it names the carrier samples only, with the `AF` of the classic per-sample
   dictionaries (an indel's, of the index's indel log), which CRISPRitz `add-variants` copied
-  from the VCF (see the MAF column below); `complete-search` and the report's Search mode
+  from the VCF (see the `AF` column below); `complete-search` and the report's Search mode
   row say so (a population-level search's too, of what `--per-sample` gives there). (Up to
   2.8.1 a dense window there could still be reported by its greedy worst-case alignment,
   whose listed carriers need not carry every variant in it; since 2.10.0 it gives the
@@ -1530,10 +1573,12 @@ its purpose and usage:
 - `--alt-alignments` / `--no-alt-alignments` (*Optional*)
   <br>Emit (or skip) the exhaustive alternative-alignments file
   (`..._all_results_with_alternative_alignments.tsv` — the non-best alignments at each
-  locus). The default follows the analysis mode: **off** for the default
-  population-level run (the report is built from the best alignment per locus, so this
-  is a large, slow-to-build companion that nothing in the report reads), **on** under
-  `--per-sample`. (`assembly-search` reconciles haplotypes from `integrated_results.tsv`
+  locus). The default follows the analysis mode: **off** for a
+  population-level run (`--population-level`, or the default on a sites-only / unphased
+  index) — the report is built from the best alignment per locus, so this is a large,
+  slow-to-build companion that nothing in the report reads — and **on** for a per-sample
+  one, which is the default on a genotyped + phased index such as the recommended
+  `20-NRR_3_hg38+hg38_HGDP1kGP`, or forced with `--per-sample`. (`assembly-search` reconciles haplotypes from `integrated_results.tsv`
   only, so it does not need this file either.) Suppressing it does not change the report
   or any reported number.
 
@@ -2507,17 +2552,32 @@ is under `data/`). Reading top to bottom:
   It is coherent with `Gene_distance_kb` — `intergenic` iff the distance is `> 0`.
   Present in the curated report table, all download TSVs, and the raw
   `integrated_results.tsv`.
-- **MAF column** — the allele frequency of the variant behind a variant off-target; on a row of
+- **`CFD` and `CRISPR-Bulge` columns — the WORST CASE of the site's two alignments.**
+  Each candidate is scored twice, against the **reference** sequence and against the
+  **variant** sequence, and the column carries the **higher of the two** — not,
+  in general, the score of the alignment printed beside it. Deliberate and
+  conservative: the site is reported at its most dangerous reading, so a variant that
+  makes a site worse cannot be hidden by a low-scoring reference alignment, nor the
+  converse. Each alignment's own value is kept: `CFD_ref` / `CRISPR-Bulge_ref` in the
+  curated downloads, and the `_REF`/`_ALT` pairs in `integrated_results.tsv`. On a real
+  genome-wide run the reference alignment is the higher one on **0.19% of rows** (340 of
+  182,158) — so the two agree almost everywhere, but where they do not, **re-scoring the
+  displayed alignment will not reproduce the displayed number**, and that is expected.
+- **`AF` column** (named `MAF` up to 2.10.1 — **renamed in 2.10.2**, because it is the
+  ALTERNATE-allele frequency and can exceed 0.5, which a minor-allele frequency cannot;
+  `observed_haplotypes.tsv` already called the same quantity `AF`, so the two files now
+  agree. A script reading `MAF` off a curated download will raise rather than silently read
+  the wrong column) — the allele frequency of the variant behind a variant off-target; on a row of
   several variants, the lowest of their frequencies. An indel's frequency is the `AF` of the
   index's indel log, which CRISPRitz `add-variants` copied from the VCF's `INFO/AF` when the
   index was built, as rounded there (the allele-frequency registry holds SNPs only). A variant
   whose allele frequency is 0 or missing (e.g. an allele that no individual of the panel
-  carries) has no frequency: the row's minimum leaves it out, and the MAF is blank when no
+  carries) has no frequency: the row's minimum leaves it out, and the `AF` is blank when no
   variant of the row has one. No floor is applied, so a value below `1e-05` is the frequency
   itself. On an index without the dict-less tiers (built without `--samplesID`, as the
   benchmark `complete-test` builds its own) a SNP's frequency is the `AF` of the classic
   per-sample dictionaries, which `add-variants` also copied from the VCF, as rounded there: the
-  self-test's 1000 Genomes VCF gives two decimals, so a rare variant reads 0, its MAF is blank,
+  self-test's 1000 Genomes VCF gives two decimals, so a rare variant reads 0, its `AF` is blank,
   and a multi-variant row's minimum leaves it out. The report of a search there says so, in
   either mode ([methods](METHODS.md#3-allele-frequency-estimation)). `add-variants` up to
   CRISPRitz 2.9.1 looks for `AF` in the VCF's first record only and reads every record's at that
@@ -2577,24 +2637,50 @@ is under `data/`). Reading top to bottom:
   (lowest: CFD 0.2–0.5) and is not a guarantee for a clinically novel guide. A "How to read this" pop-up explains
   the two scorers and shows the precision-recall curves. Full method, the four benchmark studies, and
   provenance (Zenodo 10.5281/zenodo.10902445) in `docs/offtarget_risk_summary_METHODS.md`.
-- **`data/observed_haplotypes.tsv`** — for every site reached by **two or more distinct observed
-  variant haplotypes**, this companion lists **each** haplotype with its variants, rsIDs, mm/bulges,
-  **both** scores, origin, allele frequency and **named carriers**. The main table shows one
+- **`data/observed_haplotypes.tsv`** — **every** observed variant haplotype of the sites the
+  report shows, one row each with its variants, rsIDs, mm/bulges,
+  **both** scores, **each beside the alignment it was computed on**
+  (`Aligned_protospacer+PAM` is the CFD one, `Aligned_protospacer+PAM_CRISPR_Bulge` its
+  own — on a real run they differ on 41% of the rows carrying both scores), origin,
+  allele frequency, **named carriers**, each haplotype's **phase**, and —
+  joined from `haplotype_scores.py` — `above_threshold`, a never-blank
+  `score_status`, and the haplotype's rank within its own site (`rank_in_site_by_score`,
+  `rank_score_axis`). It covers the sites of **both** top-1000 tables, the CFD-ranked
+  and the CRISPR-Bulge-ranked one.
+
+  `score_status` says where the verdict beside it came from, and is never blank:
+  `scored` (joined from the scorer, which measured it), `derived-from-search-score`
+  (the scorer had no row for this haplotype, so the operating point was applied here to
+  the `CRISPR_Bulge` the search itself produced — same threshold, same source, different
+  provenance), `not-in-scored-companion` (no scorer row and no score to decide from
+  either) and `not-scored` (no scored companion was built for this run at all). A
+  verdict the scorer gave is never overwritten, so the two can never disagree on a row.
+
+  **`Mismatches` and `Bulges` describe the CFD alignment**, the one in
+  `Aligned_protospacer+PAM`. The CRISPR-Bulge alignment is the column after it and its
+  own counts are read off it (lowercase = mismatch, `-` = a gap column); on a real run
+  they differ on 40% of rows for bulges and 20% for mismatches. So `Bulges = 2` beside a
+  CRISPR-Bulge score is **not** a contradiction: the 2 is the CFD alignment's, and the
+  scored alignment never has more than one gap column, because the model refuses more.
+
+  `Phase` takes one of four values, not two: `CONFIRMED` (seen in cis on one real phased
+  haplotype), `PUTATIVE` (the data could not resolve it), `not-recorded` (the run wrote a phase
+  companion and it does not name this row) and `not-computed-on-this-path` (the run wrote no
+  phase companion at all — an older build, a reference-only search, or a path where the
+  dict-less branch never ran). The last is **not** a statement that the haplotype is unphased.
+  Before 2.10.2 this column read `NA` on every row. The main table shows one
   representative per site (highest score, ties → most carriers); this companion is where you see the
-  *full* set of real haplotypes a dense/multi-haplotype site contributes (it serves the CFD- and the
-  CRISPR-Bulge-ranked views alike).
-- **`--per-sample` reports only off-targets a real individual carries, on an index with the dict-less
-  tiers.** In a high-variant-density
-  window CRISPRme does **not** fabricate a synthetic cross-sample "worst-case" haplotype under
-  `--per-sample`; it reports the real observed haplotypes (exact carriers) and flags the dense region in
-  `high_variant_density_regions.bed` (one line a dense window since 2.10.0, with the samples carrying
-  an ALT there). A population-level run (`--population-level`, or the default on a
-  sites-only/unphased index) still reports the conservative worst-case representative, as it should for a screen,
-  and its carrier gate ranks one no haplotype carries after the others (`--no-prioritize-observed`).
-  Since 2.10.0 the same holds on an index without the tiers (one built without `--samplesID`, such as
-  the one the benchmark `complete-test` builds): up to 2.8.1 a dense window there could still be
-  reported by its greedy worst-case alignment, whose listed carriers need not carry every variant in
-  it.
+  *full* set of real haplotypes each of those sites contributes (it serves the CFD- and the
+  CRISPR-Bulge-ranked views alike). The report links it from the `Observed` column of each top-1000
+  row, and bundles it with a download button beside that table — except on a run whose
+  companion exceeds the slim report's size gate (`CRISPRME_OH_SLIM_MAX_MB`, ~25 MB by
+  default), where it ships only under `--report-full` and the report says where to find
+  it instead.
+
+  > [!NOTE]
+  > The file holds **every** observed haplotype of the sites the report shows, including
+  > sites with only one. The per-site modal and its "N other observed haplotypes" link
+  > still need two, because a lone haplotype has no *others* to compare.
 
 ##### Input Arguments
 ---
@@ -2648,7 +2734,7 @@ To build a **different PAM** (NGG, NNGRRT, TTTN, …) on the shipped re-phased *
 
 **`complete-search --index-path <dir>`** — reuse a prebuilt/staged index library instead of building one under the working directory. A missing matching reference index is a hard error (rather than a silent rebuild), which is what you want on a read-only shared mount; a search with no bulges needs none, as it scans the genome. A variant index is read from that library first, with its `_INDELS` index beside it, then from the working directory's `genome_library/`; a search builds no index in that library. The dataset's `Dictionaries/`, `samplesIDs/` and `Genomes/` stay in the working directory (links are fine).
 
-**`download`** — fetch reference data from a HuggingFace dataset repository over HF's CDN (typically much faster than the FTP/UCSC sources). `--what` selects the component: `genome`, `annotations`, `pams`, `samples`, `index` (with `--index-name`), `assembly` (with `--sample <HPRC id>`), `vcf` (with `--dataset` — the raw source VCFs of a variant panel, kept bgzipped under `VCFs/<dataset>/`; the default repo, `lucapinello/crisprme-data`, hosts `hg38_HGDP1kGP`, `hg38_HPRC` and `hg38_mega`, the inputs of 2.8.1's archives, which you need only to build an index yourself. HGDP + 1000 Genomes' and the mega's are 2.10.0's inputs as they are, but its `hg38_HPRC` is HPRC's graph v2.0: the normalised v2.1 VCFs that 2.10.0's HPRC index was built from are `build-inputs/hg38_HPRC/` of `lucapinello/crisprme_plus_indices`, which no `download` fetches (`hf download lucapinello/crisprme_plus_indices --repo-type dataset --include "build-inputs/hg38_HPRC/*" --local-dir .`; to build from them, put the VCFs and their `.tbi` under `VCFs/hg38_HPRC/`)), `build-inputs` (with `--dataset`: the pre-enriched genome kit that lets `build-index-only` skip enrichment for a new PAM; 2.10.0's, from `lucapinello/crisprme_plus_indices`, for `hg38_HGDP1kGP`, `hg38_HPRC` and `hg38_mega`), `genotype-oracle` (the phased genotypes and indel genotypes of a panel, by default HGDP + 1000 Genomes (`--panel HGDP1kGP`), into `Dictionaries/`, without its index: what `complete-search --prioritize-observed` checks a sites-only dataset's rows against; an installed index of the panel already holds them), `indel-genotypes` (2.10.1, with `--dataset`: the MNVs of an installed panel's phased indel genotype store, for an index downloaded with CRISPRme 2.10.0, whose store has none; `crisprme.py download --what indel-genotypes --dataset hg38_HPRC` fetches the panel's `indel_genotypes_<dataset>` companion and installs it whole where it is the store installed with an MNV file added for each chromosome, and refuses any other build, installing nothing; [Troubleshooting](docs/TROUBLESHOOTING.md) §15), or `all` (genome + annotations + PAMs + samples; on hg38 `all` also fetches the default `20-NRR_3_hg38` reference index (2.8.1's `NRR_3_hg38` where that cannot be fetched) so a reference scan works with no on-demand build; the PAM files include the default `20bp-NRR-SpCas9.txt`, which CRISPRme ships where the data repo has none). For `--what index`, `--no-genotypes` skips the big separate Tier-1 genotype store; the Tier-0 registry it keeps still corrects allele frequencies and rsIDs, but **per-individual `Samples` and CONFIRMED cis phasing require the genotype tier**: without it a search runs the population-level analysis (each variant site's worst case, with no carriers but those of an indel, which the index itself holds), and `--per-sample` falls back to it with a warning — omit `--no-genotypes` for full dict-less variant-aware output. The genome, annotations, PAM files, sample lists and VCFs come from `lucapinello/crisprme-data`, as does an archive of 2.8.1 fetched by its own name (one of an 8-nt flank from `lucapinello/crisprme-data-general-index`); an index named for its guide length and side (2.10.0's), with its panel's Dictionaries bundle and genotype store, and the `build-inputs` kits come from `lucapinello/crisprme_plus_indices` (`genotype-oracle` looks there first, then in `lucapinello/crisprme-data`). `--hf-repo` or `CRISPRME_HF_REPO` overrides the repo:
+**`download`** — fetch reference data from a HuggingFace dataset repository over HF's CDN (typically much faster than the FTP/UCSC sources). `--what` selects the component: `genome`, `annotations`, `pams`, `samples`, `index` (with `--index-name`), `assembly` (with `--sample <HPRC id>`), `vcf` (with `--dataset` — the raw source VCFs of a variant panel, kept bgzipped under `VCFs/<dataset>/`; the default repo, `lucapinello/crisprme-data`, hosts `hg38_HGDP1kGP`, `hg38_HPRC` and `hg38_mega`, the inputs of 2.8.1's archives, which you need only to build an index yourself. HGDP + 1000 Genomes' and the mega's are 2.10.0's inputs as they are, but its `hg38_HPRC` is HPRC's graph v2.0: the normalised v2.1 VCFs that 2.10.0's HPRC index was built from are `build-inputs/hg38_HPRC/` of `lucapinello/crisprme_plus_indices`, which no `download` fetches (`hf download lucapinello/crisprme_plus_indices --repo-type dataset --include "build-inputs/hg38_HPRC/*" --local-dir .`; to build from them, put the VCFs and their `.tbi` under `VCFs/hg38_HPRC/`)), `build-inputs` (with `--dataset`: the pre-enriched genome kit that lets `build-index-only` skip enrichment for a new PAM; 2.10.0's, from `lucapinello/crisprme_plus_indices`, for `hg38_HGDP1kGP`, `hg38_HPRC` and `hg38_mega`), `genotype-oracle` (the phased genotypes and indel genotypes of a panel, by default HGDP + 1000 Genomes (`--panel HGDP1kGP`), into `Dictionaries/`, without its index: what `complete-search --prioritize-observed` checks a sites-only dataset's rows against; an installed index of the panel already holds them), `indel-genotypes` (2.10.1, with `--dataset`: the MNVs of an installed panel's phased indel genotype store, for an index downloaded with CRISPRme 2.10.0, whose store has none; `crisprme.py download --what indel-genotypes --dataset hg38_HPRC` fetches the panel's `indel_genotypes_<dataset>` companion and installs it whole where it is the store installed with an MNV file added for each chromosome, and refuses any other build, installing nothing; [Troubleshooting](docs/TROUBLESHOOTING.md) §15), or `all` (genome + annotations + PAMs + samples; on hg38 `all` also fetches the default `20-NRR_3_hg38` reference index (2.8.1's `NRR_3_hg38` where that cannot be fetched) so a reference scan works with no on-demand build; the PAM files include the default `20bp-NRR-SpCas9.txt`, which CRISPRme ships where the data repo has none). For `--what index`, `--no-genotypes` skips the big separate Tier-1 genotype store; the Tier-0 registry it keeps still corrects allele frequencies and rsIDs, but **per-individual `Samples` and CONFIRMED cis phasing require the genotype tier**: without it a search runs the population-level analysis (each variant site's worst case, with no carriers but those of an indel, which the index itself holds), and `--per-sample` falls back to it with a warning — omit `--no-genotypes` for full dict-less variant-aware output. The genome, annotations, PAM files, sample lists and VCFs come from `lucapinello/crisprme-data`, as does an archive of 2.8.1 fetched by its own name (one of an 8-nt flank from `lucapinello/crisprme-data-general-index`); an index named for its guide length and side (2.10.0's), with its panel's Dictionaries bundle and genotype store, and the `build-inputs` kits come from `lucapinello/crisprme_plus_indices` (`genotype-oracle` looks there first, then in `lucapinello/crisprme-data`). Every `--what index` download also appends its dataset to `list_vcf.txt` and its samplesID to `list_samplesID.txt` at the install root (each dataset once), so those two lists name **every** panel you have installed, and a `--vcf list_vcf.txt` search searches them all. Give one panel its own one-line file to search it alone. `--hf-repo` or `CRISPRME_HF_REPO` overrides the repo:
 
 ```bash
 crisprme.py download --what all --path /data/crisprme
@@ -2677,7 +2763,7 @@ crisprme.py scorer-env create
 crisprme.py scorer-env doctor
 ```
 
-The ML off-target scorer is **CRISPR-Bulge** (Yaish & Orenstein, *NAR* 2024) — a TensorFlow 2.13.x GRU ensemble — running isolated in the `cbulge` env so its heavy pins never touch the main environment. **CFD remains the primary score**. If the `cbulge` env or its weights are missing or broken, `complete-search` stops before it searches, naming the fix (`crisprme.py scorer-env create`), unless `CRISPRME_SKIP_SCORER_ENV=1` is set, which runs it **CFD-only**; `targets-scoring` and searches started from the web interface do not check first, and complete **CFD-only**. A CFD-only run has the CRISPR-Bulge column at `-1` and says so (a search in its `log_verbose.txt`, `targets-scoring` on stdout). **GPU acceleration:** the default image `pinellolab/crisprme:latest` is GPU-capable — on an NVIDIA host add `--gpus all` to `docker run` and pass [`--compute-backend cuda`](#input-arguments) to run the CRISPR-Bulge scorer on the GPU; it falls back to CPU automatically when no GPU is present. The amd64 image bundles CUDA; arm64 (Apple Silicon) and Docker-on-Mac are always CPU. The clickable installers auto-add `--gpus all` when Docker exposes a GPU. GPU pays off on large/dense searches; a tiny single-guide run is often faster on CPU due to init overhead. The env is **architecture-aware**: it installs the same TensorFlow 2.13.1 per-arch — conda `tensorflow-cpu`/CUDA on x86-64, `tensorflow-macos` on Apple Silicon, and the PyPI `tensorflow==2.13.1` aarch64 wheel on Linux ARM (validated x86-64 vs aarch64 agreement to max |Δ| = 3.6e-7, zero threshold-band changes). The amd64 and arm64 images give the same CFD columns, and CRISPR-Bulge scores that can differ in about the sixth significant digit (on 2.10.0's self-test, by less than 2 × 10⁻⁵ relative; one tie of 632 rows showed its other alignment): compare them across machines with a tolerance ([Troubleshooting](docs/TROUBLESHOOTING.md) §5). On networks that block `conda.anaconda.org`, point the env solve at a mirror with `CONDA_CHANNEL_BASE=https://prefix.dev` (or `CRISPRME_CONDA_CHANNEL_BASE`; the Docker build accepts `--build-arg CONDA_CHANNEL_BASE=…`).
+The ML off-target scorer is **CRISPR-Bulge** (Yaish & Orenstein, *NAR* 2024) — a TensorFlow 2.13.x GRU ensemble — running isolated in the `cbulge` env so its heavy pins never touch the main environment. **CFD remains the primary score**. If the `cbulge` env or its weights are missing or broken, `complete-search` stops before it searches, naming the fix (`crisprme.py scorer-env create`), unless `CRISPRME_SKIP_SCORER_ENV=1` is set, which runs it **CFD-only**; `targets-scoring` and searches started from the web interface do not check first, and complete **CFD-only**. A CFD-only run has the CRISPR-Bulge column at `-1` and says so (a search in its `log_verbose.txt`, `targets-scoring` on stdout). **GPU acceleration:** the default image `pinellolab/crisprme:latest` is GPU-capable — on an NVIDIA host add `--gpus all` to `docker run` and pass [`--compute-backend cuda`](#input-arguments) to run the CRISPR-Bulge scorer on the GPU; it falls back to CPU automatically when no GPU is present. The amd64 image bundles CUDA; arm64 (Apple Silicon) and Docker-on-Mac are always CPU. The Windows installer auto-adds `--gpus all -e CRISPRME_COMPUTE_BACKEND=cuda` when Docker exposes a GPU; the macOS/Linux script does not (Docker-on-Mac is always CPU, and on Linux it prints the flags to add). GPU pays off on large/dense searches; a tiny single-guide run is often faster on CPU due to init overhead. The env is **architecture-aware**: it installs the same TensorFlow 2.13.1 per-arch — conda `tensorflow-cpu`/CUDA on x86-64, `tensorflow-macos` on Apple Silicon, and the PyPI `tensorflow==2.13.1` aarch64 wheel on Linux ARM (validated x86-64 vs aarch64 agreement to max |Δ| = 3.6e-7, zero threshold-band changes). The amd64 and arm64 images give the same CFD columns, and CRISPR-Bulge scores that can differ in about the sixth significant digit (on 2.10.0's self-test, by less than 2 × 10⁻⁵ relative; one tie of 632 rows showed its other alignment): compare them across machines with a tolerance ([Troubleshooting](docs/TROUBLESHOOTING.md) §5). **A GPU run and a CPU run of the same image also differ**, and by more: measured on the 2.10.2 amd64 self-test, 0.001934829750098288 on an A100 against 0.0019335938850417733 on the CPU — 6.4 × 10⁻⁴ relative, each reproducible run to run. Far below the operating point's own resolution, but compare a GPU run with a CPU one on a tolerance, not for equality. Under Apptainer the GPU needs `--nv`, which is not the default ([quickstart](docs/DOCKER_QUICKSTART.md#running-on-hpc-with-singularity--apptainer)). On networks that block `conda.anaconda.org`, point the env solve at a mirror with `CONDA_CHANNEL_BASE=https://prefix.dev` (or `CRISPRME_CONDA_CHANNEL_BASE`; the Docker build accepts `--build-arg CONDA_CHANNEL_BASE=…`).
 
 See the companion data-setup guide (`docs/crisprme_data_setup_051826.md`, Sections 2d and 3.5) for the end-to-end workflow.
 
@@ -2695,8 +2781,9 @@ calculations when building a dedicated index is not warranted. Bulge-containing
 sites are scored with CFD's position-aware bulge penalty (as of v2.8.0; a
 PAM-proximal bulge is penalized, not ignored) — supply the aligned pair in the
 in-place convention (crRNA and off-target the same length, each bulge a `-` at its
-position). CFD still cannot *rank* bulges; use the CRISPR-Bulge column for those
-(see `docs/offtarget_risk_summary_METHODS.md` §3).
+position). CFD still cannot *rank* bulges; use the CRISPR-Bulge column for a
+single-bulge site (a row with two or more is outside the model's domain and reads
+`-1`, not a score; see `docs/offtarget_risk_summary_METHODS.md` §3).
 
 With `--index-path` pointing at an installed variant index, each site also gets a
 **variant carrier overlay**: the variants overlapping its protospacer+PAM window, each
@@ -2767,7 +2854,8 @@ writes:
 - the **reference** flank, and
 - one flank per **distinct observed haplotype**, deduplicated by sequence, each with the
   samples (and the haplotype side, where the VCF is phased) that carry it — the
-  `--max-haplotypes` most carried of them, **10 by default**, every one at
+  `--max-haplotypes` most useful of them (target-bearing first, then by
+  carrier count), **10 by default**, every one at
   `--max-haplotypes 0`, with `n_haplotypes` always the row's true total.
 
 A site with no variant in its window gives one entry. A site whose haplotypes all read
@@ -2863,7 +2951,11 @@ line per sequence, joining back to the input by `row_id`, the table's line numbe
 `rank` where the table has one). With `--results` the reference genome, the VCF datasets,
 the samples list and the PAM come from the run's own records (`.command_line.txt`,
 `.Params.txt`, `.sampleID.txt`). A run made with `--index-path` does not need its VCFs at
-search time, so they are often gone by then; point at them with `--vcf-dir`:
+search time, so they are often gone by then. **Since 2.10.2 you usually need do nothing:**
+`extract-flanks` falls back to the genotypes the index itself carries — the Tier-1 phased
+store and the phased indel store under `Dictionaries/` — which the documented index download
+ships, and the log says which source it read. Where that is absent too (a sites-only index, or
+one built before 2.10.0), point at the VCFs with `--vcf-dir`:
 
   ```bash
   crisprme.py extract-flanks \
@@ -3134,6 +3226,13 @@ so a fixed total fixes the reference interval, not every carrier's base count.
   written as before, with no suffix.
 - `--max-rows` — stop after N rows of the table. A genome-wide integrated table has
   millions of rows; this command is meant for a shortlist.
+- `--genotype-store` — the `Dictionaries` folder of the index the run used, to read the
+  genotypes from the run's **own** stores rather than from raw VCFs. It is found on its own
+  under the run's working directory, so the flag is only needed when that folder lives
+  elsewhere. The stores hold the same records the search read, verified against the VCFs they
+  were built from, so a standard install — which ships the index and not the VCFs — needs no
+  second download. `--include-filtered` is **refused** against a store: the stores keep no
+  `FILTER` column, so a non-`PASS` record there can be neither written nor listed.
 - `--reference-only` — read no VCF: the reference flank alone.
 
 > **Note:** on a large panel the TSV's `carriers` column can be long (a common haplotype
@@ -3161,14 +3260,25 @@ haplotype before a lower-scoring one. Every other per-site product has the same 
 the same reason: `integrated_results` keeps one representative per axis, the
 observed-haplotypes companion keys on the variant set, `extract-flanks` on carrier count.
 The observed-haplotypes companion comes closest — it carries **both** scores per
-haplotype — but it is **gated to sites with two or more distinct haplotypes**, so a site
-with a single observed ALT haplotype gets no row there at all, and it carries no
-never-blank status, no per-site roll-up computed before a cap, and no reconciliation
-against the site's own reported alignment. "Give me every ALT above a threshold, with a
+haplotype, for every site including those with a single one, and since 2.10.2 a
+never-blank `score_status` too — but it has no per-site roll-up computed before a cap,
+and no reconciliation against the site's own reported alignment. "Give me every ALT above a threshold, with a
 reason wherever there is no number" could not be asked of any of them.
 
 `scripts/haplotype_scores.py` writes that file — one row per **site × haplotype ×
-alignment frame**, each with its score and a never-blank `score_status`:
+alignment frame**, each with its score and a never-blank `score_status`.
+
+> [!IMPORTANT]
+> **You do not have to run this: every search writes it.** The file is
+> `..._haplotype_scores.tsv` beside the results, sharing the prefix of that run's
+> `..._integrated_results.tsv`. The report does not bundle it — it folds a
+> top-1000-scoped copy into `data/observed_haplotypes.tsv` instead, so the report
+> carries one per-haplotype file rather than two (the whole-run file is ~627 MB against
+> a ~5 MB report). Writing it never fails a search, and a partial file is removed rather
+> than left to read as complete. `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` skips it; it costs
+> about 1.9 GB peak and two minutes for one guide genome-wide.
+>
+> Run it yourself to re-make the file, or to scope it with `--targets`:
 
 ```bash
 python3 scripts/haplotype_scores.py \
@@ -3187,7 +3297,9 @@ the candidate's alignment shape). Useful flags:
   each site's own reported haplotype against the ones written
   (`row_reported_alignment_found`). Sites the source does not hold are **counted and
   named** rather than silently absent. Without it the whole run is written, which a
-  genome-wide search will not fit in memory.
+  genome-wide search holds every site at once (about 1.9 GB peak on a real 4/1/1 run,
+  which is what the automatic step above costs). Use it to keep the file — and the
+  memory — to a shortlist.
 - `--max-haplotypes N` — cap rows per site. Counters are computed before the cap, so a
   capped file still reports the true totals, and `rank_score_axis` says which score the
   rank used: CRISPR-Bulge-bearing rows rank first, then CFD-only — the two scales are
@@ -3197,9 +3309,117 @@ the candidate's alignment shape). Useful flags:
   haplotypes (default: warn, exit 0).
 
 Carriers are reported, **never ranked on**: a heterozygous carrier is as orderable as a
-homozygous one. `carriers_homozygous`/`heterozygous` read `unknown` when the source does
-not record which allele — which these sidecars do not, so for zygosity use
-`extract-flanks`, whose `SAMPLE:slot` form carries it.
+homozygous one. `carriers_homozygous`/`heterozygous` are measured from the
+run's own `*.carrier_zygosity.tsv` companion, which a phased search writes; they read
+`unknown` — never `0` — on a run that has none, and `extract-flanks`'s `SAMPLE:slot`
+form carries the same fact per sequence.
+
+##### Who can actually be ordered: `scripts/carrier_roster.py`
+---
+
+A scored shortlist says which haplotypes are risky. Testing one means getting the
+sequence into a cell, and the cheapest way is often an individual who **already carries
+it** — many 1000 Genomes and HGDP individuals are available as cell lines.
+
+```bash
+python3 scripts/carrier_roster.py \
+  --flanks <your-job>.flanks.tsv \
+  --scores <your-job>.haplotype_scores.tsv \
+  --results Results/<your-job> \
+  --out <your-job>.carrier_roster.tsv
+```
+
+One row per **carrying individual**, for the haplotypes that **bear** the target. That
+filter is the whole point: on a delivered flanking file only 235 of 1,258 haplotype rows
+bear their target, and **54% of carrier entries sit on rows that do not** — those people
+carry the *sequence*, not the *risk*.
+
+> [!NOTE]
+> **Zygosity is reported, never ranked or filtered.** A heterozygous carrier is as usable
+> as a homozygous one — allele-specific quantification handles it — so nothing here sorts
+> or warns on it. Every count is quoted against the **panel size**, which is not the
+> per-window count beside it — the panel samples carrying any record in that window,
+> written as `n_samples` by `extract-flanks` and carried into the roster as
+> `samples_with_a_record_here`. Both are written, in their own columns, so neither can
+> be mistaken for the other.
+
+##### Everything a site needs, in one file: `scripts/validation_panel.py`
+---
+
+The products above each answer one question well, and a reader deciding **what to
+actually test** needs all of them at once: how risky is this, is it in real people,
+which haplotype, is the phase real, what is the sequence, and what can I order? Those
+answers live in six artifacts keyed six ways, several of which nobody knows to look for.
+`validation_panel.py` composes them into **one row per site × haplotype** — the unit you
+actually test.
+
+```bash
+python3 scripts/validation_panel.py \
+  --flanks   <your-job>.flanks.tsv \
+  --scores   <your-job>.haplotype_scores.tsv \
+  --phase    Results/<your-job>/*.phase_confirmation.tsv \
+  --annotation <your-job>.annot.tsv \
+  --out      <your-job>.validation_panel.tsv
+```
+
+Only `--flanks` is required: it is the only input carrying `target_found`, which
+separates an off-target somebody is **at risk from** from one whose sequence they merely
+have. Each optional input adds its own columns:
+
+| flag | from | what it adds |
+| --- | --- | --- |
+| `--scores` | `scripts/haplotype_scores.py` | the score, `above_threshold`, a never-blank `score_status`, carrier counts |
+| `--phase` | the run's `*.phase_confirmation.tsv` | `CONFIRMED` vs `PUTATIVE`. **One per chromosome — pass them all** |
+| `--annotation` | `extract-flanks --annotate-table` | gene, gene region, COSMIC, ENCODE, DHS |
+| `--roster` | the carrier roster, where you have one | which named individuals carry it, with the panel-size denominator |
+| `--haplotypes` | `observed_haplotypes.tsv` | allele frequency and the carrier list |
+
+**It composes, it does not recompute.** Every number is carried from the tool that owns
+it, so this file cannot disagree with them.
+
+**Three absences, never one.** A column from an input you did not give reads
+`not-supplied`; one whose input had no matching row reads `not-joined`; a reference flank,
+which carries no variants for a variant-keyed table to match, says so. "Nobody carries
+this", "you did not tell me who carries this" and "that file did not mention this row"
+are different facts and only the first is ours to assert. There are **no blank cells** —
+measured on a real guide: 598 rows × 40 columns, zero.
+
+`suggested_assay` states what each row is **eligible for**, never which to run: a
+haplotype with a buyable carrier can be tested by amplicon sequencing on that line, and
+one without can still be tested by a stand-in assay, which synthesises the sequence and
+needs no carrier at all. Which to run turns on budget and on whether the edit is being
+made in that very line — yours to decide, not this file's.
+
+Rows are ordered by risk (target-bearing first, then score, then the input's own rank),
+because a panel is cut from the top. `above_threshold` is an **operating point, not a
+safe/unsafe line** — its interval spans three orders of magnitude — so do not cut on it
+alone. The tool logs its join rates in three buckets (joined, not-joinable-and-why,
+missed) and prints a note for any input that missed a row it could have matched. Most
+misses are EXPECTED — `extract-flanks` enumerates every observed haplotype, while the
+scored and haplotype files hold only what the search scored. Suspect two files from
+different runs only when rows the search *does* report are missing.
+
+> [!NOTE]
+> Coordinates here are **1-based inclusive**, as `extract-flanks` writes them and a
+> genome browser reads them. `haplotype_scores.py`'s `site_start` is 0-based; the two
+> differ by exactly one. `row_id` joins every row back to the flanking TSV, its FASTA
+> (via `fasta_id`) and the annotation table.
+
+##### Checking the scorer itself: `scripts/check_haplotype_scores.py`
+---
+
+`haplotype_scores.py` ships with a standing gate that asserts the companion's own
+invariants against a real written file:
+
+```bash
+python3 scripts/check_haplotype_scores.py --tsv <your-job>.haplotype_scores.tsv
+```
+
+It is the regression net for the defects that are invisible in a complete-looking output
+— a score attached to the wrong block, a site identity taken from whichever block
+happened to be read, a `--targets` list that silently drops sites. `--threshold` supplies
+the operating point when the file's own header does not state it; `--quiet` prints only
+the verdict, which is what a CI step wants.
 
 ## 3 Test
 
@@ -3233,7 +3453,7 @@ Open a terminal and execute the following command to check the software version:
   crisprme.py --version
   ```
 
-If the output displays the correct software version (e.g., `v2.10.1`), CRISPRme 
+If the output displays the correct software version (e.g., `v2.10.2`), CRISPRme 
 is successfully installed and ready for use.
 
 **Step 2: Access CRISPRme Help Menu**
