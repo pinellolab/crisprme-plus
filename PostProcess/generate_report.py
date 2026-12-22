@@ -5511,6 +5511,14 @@ _SCORE_LEGEND = [
      "<b>Alternate</b>-allele frequency of the variant contributing to this off-target, "
      "over the genotyped panel (blank for reference sites) &mdash; not a MINOR-allele "
      "frequency, so it can exceed 0.5 where the alternate allele is the common one. "
+     "<b>The minor-allele frequency is <code>1&nbsp;&minus;&nbsp;AF</code> wherever "
+     "<code>AF&nbsp;&gt;&nbsp;0.5</code></b>; it is not reported as its own column "
+     "because it equals AF on everything else &mdash; on a real genome-wide run only "
+     "<b>1.1%</b> of the rows carrying a frequency (843 of 76,891) exceed 0.5. Where "
+     "one does, the REFERENCE genome carries the MINOR allele, so the off-target is on "
+     "most of the panel&rsquo;s chromosomes and a reference-only reading of the site "
+     "understates it; at <code>AF&nbsp;=&nbsp;1</code> (9 rows of that run) no panel "
+     "sample carries the reference allele at all. "
      "<b>When an off-target requires two or "
      "more co-occurring variants, the value shown is the MINIMUM allele frequency among "
      "them</b> &mdash; a conservative <b>upper bound</b> on how often the full haplotype "
@@ -10027,8 +10035,10 @@ def _build_arg_parser():
         "--no-maf",
         dest="no_maf",
         action="store_true",
-        help="Omit the MAF column entirely (table + every download) -- use when "
-        "allele frequencies are not yet finalized so a MAF column would mislead.",
+        help="Omit the AF column entirely (table, every download, and the "
+        "observed-haplotypes companion) -- use when allele frequencies are not yet "
+        "finalized so a frequency column would mislead. The FLAG keeps its old name; "
+        "the COLUMN it drops was renamed MAF -> AF in 2.10.2.",
     )
     parser.add_argument(
         "--report-full",

@@ -13,6 +13,39 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`AF` named two different shapes, and nothing said so.** The 2.10.2 rename
+  `MAF` → `AF` was right — it is the alternate-allele frequency and a real run reaches
+  0.93, which a minor-allele frequency cannot — but it created a collision the old
+  names had hidden. In the curated table and its downloads `AF` is a **single number**,
+  the minimum over the row's variants; in `observed_haplotypes.tsv` it is **one value
+  per variant**, comma-joined in the same order as that row's `Variant_info_genome`.
+  Verified on a real run: the two are exactly parallel on **1,675 of 1,675 rows**, and
+  the curated value equals the minimum of the companion's list for the same haplotype
+  on **435 of 444** matched rows (the other 9 differ only by `%.2e` display rounding).
+  The README had claimed the companion "already called the same quantity `AF`", which
+  invited a reader to treat the columns as interchangeable. Both headers and the README
+  now state the shapes and their relationship. The raw `integrated_results.tsv` still
+  calls the per-variant list `Variant_MAF_(...)`; that name is the misnomer the rename
+  corrected downstream, and it is left alone because renaming a search-written column
+  is a change to the search.
+- **`--no-maf` named a column that no longer exists** — its help read "Omit the MAF
+  column entirely", user-facing in `generate-report --help`. The flag keeps its name
+  for CLI compatibility; the help now says it drops the `AF` column, and says why the
+  two differ.
+
+### Added
+
+- **The minor-allele frequency, stated rather than duplicated.** The score legend and
+  the README now give it as `1 − AF` wherever `AF > 0.5`, with what that means: the
+  *reference* genome carries the minor allele there, so the off-target sits on most of
+  the panel's chromosomes and a reference-only reading understates it; at `AF = 1` no
+  panel sample carries the reference allele at all. Measured on a real genome-wide run,
+  that is **843 of 76,891 rows (1.1%)** above 0.5, 40 at ≥ 0.99 and 9 at exactly 1.0 —
+  so a `MAF` column would have repeated `AF` on **98.9%** of rows, which is why it is a
+  sentence and not a column.
+
 ## [2.10.2] - 2026-12-21
 
 ### Added
