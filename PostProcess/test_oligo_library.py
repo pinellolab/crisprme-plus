@@ -523,3 +523,243 @@ class TestTheToolIsAssayAgnostic(LibraryFixture):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestTheReferenceCounterpartSurvives(LibraryFixture):
+    """The reference gate must judge a reference row on its own REFERENCE score.
+
+    ``target_found`` asks whether a sequence spells the row's DISPLAYED protospacer. At
+    a site where the VARIANT creates or improves the match, the reference legitimately
+    spells something else -- which is the whole fact the reference counterpart exists to
+    measure. Judging a reference row by that flag discarded 75 of 181 sites' internal
+    controls on a delivered pool, the SBDS paralog reference at chr7:66994207 (one
+    mismatch from the guide, 27 carriers) among them, and it made ``--ref-scores`` a
+    no-op: the gate never saw the rows it exists for.
+    """
+
+    REF_SEQ = "ACG" + "AAAACCCCGGGGTTTTAAAC" + "TGG" + "GATTAC"   # one base off
+
+    def _rows(self):
+        return ([_flank(fid="r1_ref", hap="ref", found="no", variants=""),
+                 _flank(fid="r1_hap1", hap="hap1", found="yes")],
+                {"r1_ref": self.REF_SEQ, "r1_hap1": INTEGRANT})
+
+    def _scores(self, value):
+        p = os.path.join(self.dir, "ref.tsv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Chromosome\tStart_coordinate_(highest_CRISPR_BULGE)\t"
+                     "CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)\n")
+            fh.write("chr1\t99\t%s\n" % value)
+        return p
+
+    def test_a_nominated_reference_is_kept_though_it_does_not_bear_the_target(self):
+        rows, seqs = self._rows()
+        _res, out, msgs, _t = self._run(rows, seqs,
+                                        ref_scores_path=self._scores("0.5"))
+        alleles = sorted(r["allele"] for r in out)
+        self.assertEqual(alleles, ["alternative", "reference"],
+                         "the reference counterpart was dropped: %s" % alleles)
+        ref = [r for r in out if r["allele"] == "reference"][0]
+        self.assertEqual(ref["integrant"], self.REF_SEQ)
+        # and it says so, rather than implying the sequence holds the protospacer
+        self.assertEqual(ref["target_found"], "no")
+        self.assertIn("reference counterpart", ref["notes"])
+        self.assertTrue(any("KEPT 1" in m for m in msgs), msgs)
+
+    def test_a_reference_below_the_threshold_is_still_dropped(self):
+        rows, seqs = self._rows()
+        _res, out, _m, _t = self._run(rows, seqs,
+                                      ref_scores_path=self._scores("0.00001"))
+        self.assertEqual([r["allele"] for r in out], ["alternative"])
+
+    def test_without_a_score_table_a_non_bearing_reference_is_not_guessed_at(self):
+        """No table, nothing to judge it by -- so it is skipped and SAID, not admitted.
+
+        Admitting it would put the whole reference half of a run into the pool, which is
+        the opposite of the rule it is meant to implement.
+        """
+        rows, seqs = self._rows()
+        _res, out, msgs, _t = self._run(rows, seqs)
+        self.assertEqual([r["allele"] for r in out], ["alternative"])
+        self.assertTrue(any("no-ref-scores-to-judge-it" in m for m in msgs), msgs)
+
+    def test_an_alt_that_does_not_bear_the_target_is_still_dropped(self):
+        """The ALT half of the old gate was right and must not have been loosened."""
+        rows = [_flank(fid="r1_hap1", hap="hap1", found="no"),
+                _flank(fid="r2_hap1", chrom="chr2", hap="hap1", found="yes",
+                       variants="chr2_110_A_C")]
+        _res, out, msgs, _t = self._run(
+            rows, {"r1_hap1": INTEGRANT,
+                   "r2_hap1": "TTA" + "AAAACCCCGGGGTTTTAAAA" + "AGG" + "CCGTAC"})
+        self.assertEqual([r["chrom"] for r in out], ["chr2"],
+                         "a non-bearing ALT reached the pool")
+        self.assertTrue(any("alt-does-not-bear-the-target" in m for m in msgs), msgs)
+
+
+class TestTheBarcodeIsGeneratedInContext(LibraryFixture):
+    """A barcode is generated in isolation but ordered between its neighbours.
+
+    Checking it alone left a delivered pool with 91 homopolymer runs over the limit
+    across the barcode's junctions -- the worst a 6 nt T-run where a barcode ending
+    ...GATT met a target starting TTTT -- and one BsmBI site, the only restriction site
+    in the whole pool, formed where a target ending ...GAGAC met a barcode starting G.
+    Both are removed by choosing a different barcode, so neither should ever ship.
+    """
+
+    @staticmethod
+    def _runs_across(seq, lo, hi):
+        return al._run_across(seq, lo, hi)
+
+    def test_no_homopolymer_is_created_at_either_junction(self):
+        """Enough targets ending in a run that an unconstrained draw would hit one.
+
+        rc(integrant) ends in AAAA for each of these, so any barcode starting with A --
+        one draw in four -- makes a run of 5 at the junction. With 24 of them the
+        unconstrained generator produces several; this asserts zero.
+        """
+        rows, seqs = [], {}
+        for i in range(24):
+            fid = "h%d" % i
+            # 32 nt whose reverse complement ends ...AAAA  (i.e. starts TTTT);
+            # the tail varies so the 24 are distinct molecules
+            tail = "".join("ACGT"[(i >> (2 * k)) & 3] for k in range(3))
+            seqs[fid] = "TTTT" + "ACCCCGGGGTTTTAAAACG" + "TGG" + "ACG" + tail
+            rows.append(_flank(fid=fid, chrom="chr%d" % (i + 1), hap="hap1",
+                               found="yes", variants="chr%d_110_A_C" % (i + 1)))
+        _res, out, _m, _t = self._run(rows, seqs)
+        self.assertEqual(len(out), 24)
+        bad = []
+        for row in out:
+            span = (al._revcomp(row["integrant"]) + row["barcode"]
+                    + al.DEFAULT_REVERSE_TAIL)
+            lo = len(row["integrant"])
+            run = al._run_across(span, lo, lo + len(row["barcode"]))
+            if run > 2:
+                bad.append((row["candidate_id"], row["barcode"], run))
+        self.assertEqual(bad, [], "homopolymers run across a junction: %s" % bad)
+
+    def test_no_restriction_site_is_created_at_a_junction(self):
+        """The real case: rc(integrant) ends GAGAC, so a barcode starting G makes BsmBI."""
+        # integrant chosen so its reverse complement ends ...GAGAC
+        integ = "GTCTC" + "TGAAACCTACAAGCAGGTTGGTTTAGA"
+        self.assertTrue(al._revcomp(integ).endswith("GAGAC"))
+        rows = [_flank(fid="r1_hap1", hap="hap1", found="yes")]
+        _res, out, msgs, _t = self._run(rows, {"r1_hap1": integ})
+        row = out[0]
+        self.assertFalse(row["barcode"].startswith("G"),
+                         "the generator handed back a barcode that completes GAGACG")
+        for site in al.DEFAULT_AVOID.values():
+            self.assertNotIn(site, row["reverse_oligo"])
+            self.assertNotIn(al._revcomp(site), row["reverse_oligo"])
+        self.assertFalse([m for m in msgs if "NOTE" in m and "BsmBI" in m], msgs)
+
+    def test_context_only_rejects_a_draw_it_never_reorders_the_stream(self):
+        """Without context the barcodes must be exactly what they were before."""
+        names = ["cand_%d" % i for i in range(40)]
+        plain = al.barcodes(40, 14, al.DEFAULT_AVOID, names)
+        nulls = al.barcodes(40, 14, al.DEFAULT_AVOID, names,
+                            contexts=[(None, None)] * 40)
+        self.assertEqual(plain, nulls)
+
+    def test_a_homopolymer_wholly_inside_the_genome_is_not_the_barcodes_problem(self):
+        """A run inside the target is the genome's; no barcode removes it."""
+        self.assertEqual(al._run_across("AAAAACGT" + "GGGG", 8, 12), 0)
+        self.assertEqual(al._run_across("ACGTA" + "AAAG", 5, 9), 4)
+
+
+class TestEveryMemberHasItsOwnName(LibraryFixture):
+    """The name is what the vendor prints and what every join keys on.
+
+    A site with more than one observed haplotype makes several members at one
+    coordinate with one allele. Naming them all <chrom>_<start>_alt gave a delivered
+    pool 219 members under 207 names -- twelve rows sharing a name with a different
+    molecule -- and nothing caught it, because only the barcode was checked for
+    uniqueness.
+    """
+
+    def test_two_haplotypes_at_one_site_get_different_names(self):
+        rows = [_flank(fid="a", hap="hap1", found="yes", variants="chr1_110_A_C"),
+                _flank(fid="b", hap="hap2", found="yes", variants="chr1_111_G_T")]
+        seqs = {"a": INTEGRANT, "b": INTEGRANT[:-1] + "G"}
+        _res, out, _m, _t = self._run(rows, seqs)
+        names = sorted(r["candidate_id"] for r in out)
+        self.assertEqual(len(set(names)), 2, names)
+        self.assertEqual(names, ["chr1_100_alt_hap1", "chr1_100_alt_hap2"])
+
+    def test_a_lone_member_keeps_the_plain_name(self):
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, out, _m, _t = self._run(rows, {"a": INTEGRANT})
+        self.assertEqual(out[0]["candidate_id"], "chr1_100_alt")
+
+
+class TestExtendingAnAlreadyOrderedPool(LibraryFixture):
+    """A follow-up order must extend the ordered pool, not compete with it.
+
+    Measured on a real pair of independently designed pools: 174 integrants were in
+    both and NONE shared a barcode, and the closest pair across the pools was Hamming 3
+    where the spec is 5. Neither mixable nor demultiplexable against one map.
+    """
+
+    def _ordered(self, rows_out):
+        p = os.path.join(self.dir, "ordered.csv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence,Length_nt\n")
+            for r in rows_out:
+                fh.write("%s,%s,%d\n" % (r["candidate_id"], r["reverse_oligo"],
+                                         len(r["reverse_oligo"])))
+        return p
+
+    def test_a_returning_molecule_keeps_the_barcode_it_was_ordered_under(self):
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        ordered = self._ordered(first)
+        rows2 = rows + [_flank(fid="b", chrom="chr2", hap="hap1", found="yes",
+                               variants="chr2_110_A_C")]
+        seqs2 = {"a": INTEGRANT, "b": "TTA" + "AAAACCCCGGGGTTTTAAAA" + "AGG" + "CCGTAC"}
+        _res2, out2, msgs, _t2 = self._run(rows2, seqs2, reserve_paths=[ordered])
+        keep = [r for r in out2 if r["integrant"] == INTEGRANT][0]
+        self.assertEqual(keep["barcode"], first[0]["barcode"],
+                         "a molecule already in a freezer was relabelled")
+        new = [r for r in out2 if r["integrant"] != INTEGRANT][0]
+        self.assertNotEqual(new["barcode"], first[0]["barcode"])
+        self.assertGreaterEqual(al._hamming(new["barcode"], first[0]["barcode"]),
+                                al.DEFAULT_MIN_DISTANCE)
+        self.assertTrue(any("kept the barcode they were ordered under" in m
+                            for m in msgs), msgs)
+
+    def test_an_order_of_another_shape_is_refused_not_mis_sliced(self):
+        p = os.path.join(self.dir, "bad.csv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\nx,ACGTACGTACGTACGTACGTACGTACGT\n")
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        with self.assertRaises(al.LibraryError) as cm:
+            self._run(rows, {"a": INTEGRANT}, reserve_paths=[p])
+        self.assertIn("geometry", str(cm.exception))
+
+
+class TestTheDistanceActuallyAchievedIsAudited(LibraryFixture):
+    """The header promises two-error correction; the file must earn it."""
+
+    def test_a_pool_whose_barcodes_came_too_close_is_refused(self):
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, out, _m, _t = self._run(rows, {"a": INTEGRANT})
+        close = dict(out[0])
+        close["candidate_id"] = "other"
+        close["integrant"] = INTEGRANT[:-1] + "G"
+        close["barcode"] = out[0]["barcode"][:-1] + (
+            "A" if out[0]["barcode"][-1] != "A" else "C")
+        msgs = []
+        with self.assertRaises(al.LibraryError) as cm:
+            al._check([out[0], close], al.DEFAULT_AVOID, msgs.append,
+                      min_distance=al.DEFAULT_MIN_DISTANCE)
+        self.assertIn("Hamming 1 apart", str(cm.exception))
+
+    def test_a_duplicate_name_is_refused(self):
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, out, _m, _t = self._run(rows, {"a": INTEGRANT})
+        twin = dict(out[0])
+        twin["integrant"] = INTEGRANT[:-1] + "G"
+        twin["barcode"] = "ACGTACGTACGTAC"
+        with self.assertRaises(al.LibraryError) as cm:
+            al._check([out[0], twin], al.DEFAULT_AVOID, lambda m: None)
+        self.assertIn("candidate_id", str(cm.exception))
