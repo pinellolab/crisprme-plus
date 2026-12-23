@@ -4487,10 +4487,13 @@ on the whole of chr21, **zero** positions carrying more than one record against 
 extra records in the later. A search on the earlier under-reports every other ALT at such
 a position, and every haplotype that needs one, and nothing in its results says so.
 
-A download **today** gives the rebuilt data: the archives are published under names
-carrying the guide length (`20-NRR_3_hg38+hg38_HGDP1kGP`, index format 2) and
-`list_available_downloads("index")` offers only those, so the name alone tells which
-vintage an install has. What was unprotected is an install made **before** the rebuild, or
+A download **today** gives the rebuilt data: `list_available_downloads("index")`
+catalogues only the rebuilt archives, which carry the guide length in their names
+(`20-NRR_3_hg38+hg38_HGDP1kGP`, index format 2) — though a legacy name passed to
+`--index-name` still fetches the older archive, with a note. **The name is not a test of
+the enrichment's vintage**: `index_fit.index_name` derives that prefix from the guide
+length alone, so an index built locally over an older enrichment takes a 2.10.0-style name
+too. The indel logs are the signal, which is what the refusal reads. What was unprotected is an install made **before** the rebuild, or
 a working directory assembled from one. Until 2.10.3 the only check that read an
 enrichment's vintage ran where a search would **enrich the dataset itself**, and a search
 reading a prebuilt index never enriches, so such a store was searched with no warning at

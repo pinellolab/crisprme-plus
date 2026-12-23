@@ -51,6 +51,21 @@ class CheckFixture(unittest.TestCase):
                 fh.write("m%d,%s,%d\n" % (i, o, len(o)))
         return p
 
+    @staticmethod
+    def verdict(text, ident):
+        """PASS / FAIL / INFO for one check id, read off the rendered table.
+
+        Asserting on the measured DETAIL is not enough -- it prints whatever the verdict
+        is, so a test that only looks for it passes with the check hard-wired to PASS.
+        """
+        for line in text.splitlines():
+            parts = line.split()
+            if parts and parts[0] == ident:
+                for tok in parts:
+                    if tok in ("PASS", "FAIL", "INFO"):
+                        return tok
+        return None
+
     def _run(self, path, *extra):
         out = io.StringIO()
         keep, sys.stdout = sys.stdout, out
@@ -59,6 +74,47 @@ class CheckFixture(unittest.TestCase):
         finally:
             sys.stdout = keep
         return code, out.getvalue()
+
+
+class LibraryRoundTrip(CheckFixture):
+    """Fixtures that run the real builder, so the checker is fed a real pool."""
+
+    FLANK_COLS = ["row_id", "rank", "guide", "chrom", "target_start", "target_end",
+                  "target_strand", "haplotype", "fasta_id", "target_found",
+                  "n_carriers", "carriers", "variants", "notes"]
+
+    def _build(self, preset_name=None, stem="f", reserve=None):
+        rows, seqs = [], {}
+        for i, (t, _b) in enumerate(self.GOOD):
+            fid = "r%d_hap1" % i
+            seqs[fid] = t
+            rows.append({"row_id": str(i + 1), "rank": str(i + 1),
+                         "guide": "AAAACCCCGGGGTTTTAAAANNN", "chrom": "chr%d" % (i + 1),
+                         "target_start": "100", "target_end": "122",
+                         "target_strand": "+", "haplotype": "hap1", "fasta_id": fid,
+                         "target_found": "yes", "n_carriers": "1",
+                         "carriers": "NA00001:0",
+                         "variants": "chr%d_110_A_C" % (i + 1), "notes": ""})
+        t = os.path.join(self.dir, "%s.tsv" % stem)
+        with io.open(t, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(self.FLANK_COLS) + "\n")
+            for r in rows:
+                fh.write("\t".join(r.get(c, "") for c in self.FLANK_COLS) + "\n")
+        f = os.path.join(self.dir, "%s.fa" % stem)
+        with io.open(f, "w", encoding="utf-8") as fh:
+            for name, seq in seqs.items():
+                fh.write(">%s\n%s\n" % (name, seq))
+        out = os.path.join(self.dir, "%s_pool.tsv" % stem)
+        kw = {}
+        if preset_name:
+            kw["preset_name"] = preset_name
+        if reserve:
+            kw["reserve_paths"] = [reserve]
+        al.build(t, f, out, log=lambda m: None, **kw)
+        return out
+
+    def _check(self, path, *extra):
+        return self._run(path, *extra)
 
 
 class TestItPassesAPoolThatMeetsTheSpec(CheckFixture):
@@ -78,8 +134,7 @@ class TestItFailsWhenItShould(CheckFixture):
         close[1] = (close[1][0], close[0][1][:-1] + "T")
         code, text = self._run(self._csv(close))
         self.assertEqual(code, 1)
-        self.assertIn("D2b", text)
-        self.assertRegex(text, r"D2b.*FAIL")
+        self.assertEqual(self.verdict(text, "D2b"), "FAIL", text)
 
     def test_a_homopolymer_across_the_barcode_target_junction(self):
         # barcode ends T, target starts TTTT -> a run of 5 at the boundary
@@ -87,7 +142,7 @@ class TestItFailsWhenItShould(CheckFixture):
         bad[0] = ("TTTTAAACCCCGGGGTTTTAAAATGGGATTAC", "AGGCTAGTTGATCT")
         code, text = self._run(self._csv(bad))
         self.assertEqual(code, 1)
-        self.assertRegex(text, r"J5.*FAIL")
+        self.assertEqual(self.verdict(text, "J5"), "FAIL", text)
 
     def test_a_restriction_site_made_at_a_junction(self):
         # rc(target) ends GAGAC; a barcode starting G completes BsmBI's GAGACG
@@ -96,7 +151,7 @@ class TestItFailsWhenItShould(CheckFixture):
         self.assertTrue(ck.rc(bad[0][0]).endswith("GAGAC"))
         code, text = self._run(self._csv(bad))
         self.assertEqual(code, 1)
-        self.assertRegex(text, r"D5-junc.*FAIL")
+        self.assertEqual(self.verdict(text, "D5-junc"), "FAIL", text)
 
     def test_a_barcode_of_the_wrong_length(self):
         """Only detectable from OUR TSV, where the barcode is a column. From a vendor
@@ -114,7 +169,8 @@ class TestItFailsWhenItShould(CheckFixture):
                                     str(100 + i)]) + "\n")
         code, text = self._run(p)
         self.assertEqual(code, 1, text)
-        self.assertRegex(text, r"D1.*FAIL")
+        self.assertEqual(self.verdict(text, "D1"), "FAIL", text)
+        self.assertIn("lengths present: [12, 14]", text)
 
     def test_an_oligo_of_another_geometry_is_refused_not_mis_sliced(self):
         p = os.path.join(self.dir, "bad.csv")
@@ -135,9 +191,9 @@ class TestWhatItSaysAboutAGenomicSite(CheckFixture):
         bad[0] = ("ACGCGTCTCCGGGGTTTTAAAATGGGATTAC", "AGTGGCGTATCCAT")
         self.assertIn("CGTCTC", bad[0][0])
         code, text = self._run(self._csv(bad))
-        self.assertRegex(text, r"D5-dna.*INFO")
+        self.assertEqual(self.verdict(text, "D5-dna"), "INFO", text)
         self.assertIn("not designable around", text)
-        self.assertRegex(text, r"D5-junc.*PASS")
+        self.assertEqual(self.verdict(text, "D5-junc"), "PASS", text)
         self.assertEqual(code, 0, "a genomic site must not fail the pool\n" + text)
 
 
@@ -148,14 +204,14 @@ class TestExtendingAnOrderedPool(CheckFixture):
         clash = [("TTGAAAACCCCGGGGTTTTAAAATGGCATTAC"[::-1], self.GOOD[0][1])]
         code, text = self._run(self._csv(clash, "new.csv"), "--reserved", ordered)
         self.assertEqual(code, 1)
-        self.assertRegex(text, r"X2a.*FAIL")
+        self.assertEqual(self.verdict(text, "X2a"), "FAIL", text)
 
     def test_a_returning_molecule_keeping_its_barcode_passes(self):
         ordered = self._csv(self.GOOD, "ordered.csv")
         code, text = self._run(self._csv(self.GOOD[:2], "new.csv"),
                                "--reserved", ordered)
         self.assertEqual(code, 0, text)
-        self.assertRegex(text, r"X2c.*PASS")
+        self.assertEqual(self.verdict(text, "X2c"), "PASS", text)
 
 
 class TestItRunsAsAScript(CheckFixture):
@@ -169,3 +225,49 @@ class TestItRunsAsAScript(CheckFixture):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("FAILED", r.stdout)
+
+
+class TestItCanReadTheBuildersOwnOutput(LibraryRoundTrip):
+    """The defect this class exists for: every other fixture here is a hand-written CSV
+    with a three-line header, so nothing ever fed the checker a pool `oligo_library.py`
+    actually wrote. One did not fit. The header grows with the input FILENAMES and the
+    flags used -- a realistic invocation writes 4,467 bytes of it -- and the format sniff
+    read a 4 KB window, so the checker reported "need Name and Sequence columns" on the
+    tool's own output. The vignette's own example cleared the limit by 43 bytes.
+    """
+
+    def _assert_parsed(self, text, n):
+        """It READ the file as our TSV. D9/D10 may still fail on a given pool -- that is
+        the checker working -- but a parse failure is the defect this class guards."""
+        self.assertNotIn("need Name and Sequence columns", text)
+        self.assertIn("%d member(s)" % n, text)
+        # these two only appear once the TSV's own columns were understood
+        self.assertEqual(self.verdict(text, "D1"), "PASS", text)
+        self.assertEqual(self.verdict(text, "J1"), "PASS", text)
+
+    def test_a_plain_pool_round_trips(self):
+        pool = self._build()
+        _code, text = self._check(pool)
+        self._assert_parsed(text, 3)
+
+    def test_a_pool_with_a_long_header_round_trips(self):
+        """Long input names and a preset: the combination that broke it."""
+        pool = self._build(preset_name="absolve-seq",
+                           stem="sbdsp1_nrr_flanks_max_haplotypes_0_2026_12_23")
+        with io.open(pool, encoding="utf-8") as fh:
+            header = sum(len(l) for l in fh if l.startswith("#"))
+        self.assertGreater(header, 4096,
+                           "fixture no longer exercises the bug it was written for")
+        _code, text = self._check(pool)
+        self._assert_parsed(text, 3)
+
+    def test_a_pool_that_extends_an_ordered_one_round_trips(self):
+        first = self._build()
+        pool = self._build(reserve=first, stem="followup")
+        _code, text = self._check(pool, "--reserved", first)
+        self._assert_parsed(text, 3)
+        self.assertEqual(self.verdict(text, "X2c"), "PASS", text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

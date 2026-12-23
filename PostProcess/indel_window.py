@@ -696,6 +696,14 @@ def precomputed_refusal(workdir, genome, dataset, libraries=()):
     log_dir = os.path.join(workdir, "Dictionaries", "log_indels_%s" % dataset)
     if not os.path.isdir(log_dir):
         return None
+    if sites_only(workdir, dataset, None):
+        # A sites-only dataset's indel logs come from an enriched-genome kit whose indels
+        # a synthetic sample carries, not from an enrichment of its VCFs -- their window
+        # says nothing about which CRISPRitz wrote the SNP dictionary, and
+        # reenrichment_refusal's own rule is that such a kit is to be KEPT, not replaced.
+        # Judging it here would tell a user to remove the very logs the other refusal
+        # tells them to put back.
+        return None
     try:
         got = dataset_window(log_dir)
     except ValueError:
@@ -711,12 +719,14 @@ def precomputed_refusal(workdir, genome, dataset, libraries=()):
             "search would silently under-report every other ALT there and every haplotype "
             "that needs one (measured on a published HGDP+1kGP store: 125,180,264 records "
             "against 127,666,429 for the same panel, the earlier a strict subset). This is "
-            "an install made BEFORE the 2.10.0 rebuild, not what a download gives you now: "
-            "the current archives are published under names carrying the guide length "
-            "(20-NRR_3_<genome>+<dataset>, index format 2) and a plain `download --what "
-            "index` fetches only those. Download the dataset again "
-            "(docs/PRECOMPUTED_INDEXES.md), or build it from its VCFs with "
-            "build-index-only. Nothing has been removed: "
+            "an install made BEFORE the 2.10.0 rebuild, not what `download --what index` "
+            "catalogues now (list_available_downloads lists only the rebuilt archives, "
+            "though a legacy name passed to --index-name still fetches an older one). "
+            "Download the dataset again (docs/PRECOMPUTED_INDEXES.md), or build it from "
+            "its VCFs with build-index-only. The archive NAME is not a test of this -- "
+            "index_fit.index_name derives its 20- prefix from the guide length, so an "
+            "index built locally over an older enrichment carries it too, which is why "
+            "this reads the indel logs instead. Nothing has been removed: "
             "what comes from that enrichment is %s -- remove it yourself if this working "
             "directory is the only thing using it."
             % (dataset, describe(got), describe(engine),

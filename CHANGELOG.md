@@ -23,8 +23,12 @@ and the `release-crisprme` skill.
   listing several ALTs on *one* line was always split correctly.) CRISPRitz 2.10.0 merges
   instead, this project has pinned it since, and the whole index set was **rebuilt with it
   on 2026-11-14/15 and published on 2026-11-18** — so a download today gives the fixed
-  data, under names carrying the guide length (`20-NRR_3_hg38+hg38_HGDP1kGP`, index format
-  2), and `download --what index` offers only those. What was unprotected is an install
+  data: `list_available_downloads("index")` catalogues only the rebuilt archives, which
+  carry the guide length in their names (`20-NRR_3_hg38+hg38_HGDP1kGP`, index format 2),
+  though a legacy name passed to `--index-name` still fetches the older one with a note.
+  The name is **not** a vintage test — `index_fit.index_name` derives that prefix from the
+  guide length, so a locally built index over an older enrichment takes it too, which is
+  why the check reads the indel logs instead. What was unprotected is an install
   made **before** that rebuild, or a working directory assembled from one: a search reading
   a prebuilt index skips enrichment entirely, and the only check that read an enrichment's
   vintage ran on the enrich path, so such a store was searched with no warning at all.
@@ -51,7 +55,8 @@ and the `release-crisprme` skill.
   **The reference gate was unreachable.** The bearing test ran first and discarded any row
   not spelling the row's *displayed* protospacer, which a reference row at a
   variant-created site always fails — the very fact the counterpart exists to measure. So
-  `--ref-scores` was a **no-op**: the same build with and without it was byte-identical.
+  `--ref-scores` could not admit such a row at all: on the delivered run the same build
+  with and without it was byte-identical.
   **75 of 181 sites shipped with no internal control**, among them a site one mismatch
   from the guide carried by 27 samples. A reference row is now judged on its own
   `CRISPR_BULGE_score_REF`, as the rule always said; an ALT haplotype that cannot be

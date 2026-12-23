@@ -521,8 +521,6 @@ class TestTheToolIsAssayAgnostic(LibraryFixture):
         self.assertIn("oligo 32 nt, barcode 14 nt, UMI 16 nt", head)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class TestTheReferenceCounterpartSurvives(LibraryFixture):
@@ -763,3 +761,46 @@ class TestTheDistanceActuallyAchievedIsAudited(LibraryFixture):
         with self.assertRaises(al.LibraryError) as cm:
             al._check([out[0], twin], al.DEFAULT_AVOID, lambda m: None)
         self.assertIn("candidate_id", str(cm.exception))
+
+
+class TestAnAdoptedBarcodeIsNotWavedThrough(LibraryFixture):
+    """A barcode kept from an already-ordered pool never passes through ``barcodes()``,
+    so it meets none of the constraints THIS run was asked for -- only whatever the
+    earlier order was built to. Keeping it is right: the molecule is already in a
+    freezer, and re-barcoding would orphan that order's sequencing data. Shipping it in
+    silence under a header that states the constraints unconditionally is not.
+    """
+
+    def _ordered(self, bc, target=INTEGRANT):
+        p = os.path.join(self.dir, "ordered.csv")
+        oligo = (al.DEFAULT_REVERSE_HEAD + al._revcomp(target) + bc
+                 + al.DEFAULT_REVERSE_TAIL)
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence,Length_nt\n")
+            fh.write("prev,%s,%d\n" % (oligo, len(oligo)))
+        return p
+
+    def _run_with(self, bc):
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        return self._run(rows, {"a": INTEGRANT},
+                         reserve_paths=[self._ordered(bc)])
+
+    def test_a_homopolymer_run_is_reported(self):
+        _res, out, msgs, _t = self._run_with("ACGTAAAAGTCGTA")
+        self.assertEqual(out[0]["barcode"], "ACGTAAAAGTCGTA", "it must still be kept")
+        self.assertTrue([m for m in msgs if "NOTE" in m and "homopolymer" in m], msgs)
+
+    def test_a_forbidden_site_is_reported(self):
+        _res, out, msgs, _t = self._run_with("ATCGTCTCAGTACT")
+        self.assertEqual(out[0]["barcode"], "ATCGTCTCAGTACT")
+        self.assertTrue([m for m in msgs if "NOTE" in m and "forbidden site" in m], msgs)
+
+    def test_a_barcode_that_is_fine_says_nothing(self):
+        clean = al.barcodes(1, 14, al.DEFAULT_AVOID, ["x"],
+                            contexts=[(al._revcomp(INTEGRANT),
+                                       al.DEFAULT_REVERSE_TAIL)])[0]
+        _res, out, msgs, _t = self._run_with(clean)
+        self.assertEqual(out[0]["barcode"], clean)
+        self.assertFalse([m for m in msgs if "NOTE" in m and "already-ordered" in m], msgs)
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

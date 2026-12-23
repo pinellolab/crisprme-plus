@@ -633,6 +633,19 @@ jobs:
         working-directory: PostProcess
         run: python -m unittest test_oligo_library -v
 
+      - name: "A pool is read back and checked against the assay's stated spec"
+        # scripts/oligo_library_check.py reads a pool -- this tool's TSV or a vendor
+        # order -- and recomputes every stated requirement from the sequences, so a pool
+        # can be audited without trusting the tool that built it. It is how four defects
+        # in oligo_library.py were found: an independently designed pool scored 18/18 on
+        # it and ours 18/21. Pins that it FAILS on each defect it exists to catch (a
+        # barcode too close, a homopolymer or a restriction site made at a junction), that
+        # a site WHOLLY inside an integrant is reported and does not fail the pool, and
+        # that it can read a pool oligo_library.py actually wrote -- a 4 KB format sniff
+        # could not, once the header carried realistic filenames.
+        working-directory: PostProcess
+        run: python -m unittest test_oligo_library_check -v
+
       - name: "SNP rows drop a carrier whose SNP haplotype holds an indel changing the target"
         working-directory: PostProcess
         run: python -m unittest test_snp_row_indel_carriers -v

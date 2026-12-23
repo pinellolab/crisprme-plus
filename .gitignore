@@ -187,3 +187,6 @@ PostProcess/dnaShape.pkl
 .mode_type.txt
 LiftoverFiles/
 haplotype_alignments/
+
+# agent worktrees: transient, and each is its own git repo
+.claude/worktrees/

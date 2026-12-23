@@ -102,9 +102,19 @@ class Report(object):
 # --------------------------------------------------------------------------- #
 def load_pool(path):
     """-> list of {name, barcode_rev, barcode_sense, target, oligo, row:dict|None}"""
+    # Decide the format from the first line that is not a comment, NOT from a byte
+    # window: oligo_library.py's header grows with the input FILENAMES and the flags
+    # used, and a realistic invocation already writes 4,467 bytes of it -- so a 4 KB
+    # sniff read the header and concluded "this is not our TSV" on the tool's own
+    # output. Measured: the vignette's own example squeaked through with 43 bytes to
+    # spare and anything with --preset, --scores or --reserve-barcodes did not.
+    first = ""
     with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
-        head = fh.read(4096)
-    if "\t" in head and "candidate_id" in head:
+        for line in fh:
+            if not line.startswith("#"):
+                first = line
+                break
+    if "\t" in first and "candidate_id" in first:
         with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
             rows = list(csv.DictReader([l for l in fh if not l.startswith("#")],
                                        delimiter="\t"))

@@ -1287,8 +1287,6 @@ class AFakeGenomeAndItsLogs(unittest.TestCase):
         self.assertIsNone(iw.fake_window_disagreement(fa27, log27))
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class APrecomputedStoreIsCheckedToo(unittest.TestCase):
@@ -1360,3 +1358,5 @@ class APrecomputedStoreIsCheckedToo(unittest.TestCase):
         self._logs(*iw.WINDOW_2100)
         self.assertEqual(iw.main(["indel_window.py", "precomputed", self.tmp, "hg38",
                                   self.DS]), 0)
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

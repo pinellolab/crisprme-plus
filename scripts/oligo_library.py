@@ -869,6 +869,30 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     ledger = reserved_ledger or {}
     pinned = [ledger.get(r["integrant"]) for r in rows]
     adopted = sum(1 for p in pinned if p)
+    # A PINNED barcode never passes through barcodes(), so it meets none of the
+    # constraints this run was asked for -- it only ever met whatever the earlier order
+    # was built to. Keeping it is still right (the molecule is already in a freezer), but
+    # shipping it in silence under a header that states the constraints unconditionally is
+    # not: a reserved pool built to a looser spec would put a GC-0.86 or BsmBI-carrying
+    # barcode into this file with nothing said. Re-run both predicates on each one and say
+    # what fails.
+    for row, bc in zip(rows, pinned):
+        if not bc:
+            continue
+        why = []
+        if not _barcode_ok(bc, avoid, gc_lo, gc_hi, max_homopolymer):
+            why.append("the constraints this run asks for (GC, homopolymer or a "
+                       "forbidden site)")
+        if not _junction_ok(bc, _revcomp(row["integrant"]), reverse_tail, avoid,
+                            max_homopolymer):
+            why.append("the junctions it makes with THIS integrant")
+        if why:
+            say("oligo-library: NOTE %s keeps barcode %s from an already-ordered pool, "
+                "and it does not meet %s. It is kept because the molecule is already "
+                "ordered under it -- re-barcoding would orphan that order's data -- but "
+                "this pool does not meet the header's constraints on that row."
+                % (row.get("row_id") or row.get("chrom", "?"), bc,
+                   " nor ".join(why)))
     fresh_ix = [i for i, p in enumerate(pinned) if not p]
     fresh = barcodes(len(fresh_ix), barcode_length, avoid,
                      [names[i] for i in fresh_ix],
