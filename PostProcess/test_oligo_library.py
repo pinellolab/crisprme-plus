@@ -177,6 +177,65 @@ class TestBothAllelesAreInTheLibrary(LibraryFixture):
         self.assertTrue(body[0]["candidate_id"].endswith("_ref"))
 
 
+class TestUnalignedTargets(unittest.TestCase):
+    """Targets with no alignment behind them still belong in the pool.
+
+    A Caliper-GW nomination is a 40-41 nt window with no PAM to orient on and nothing
+    for CRISPR-Bulge to score. van Bauer asked for them in the ABSOLVE-seq panel
+    (2026-12-22). They cannot come through extract-flanks, whose job is to find and
+    align targets -- so they are read as id + sequence and carried as given.
+
+    Deliberately GENERIC: the reader knows nothing about Caliper. Any target from any
+    source with no alignment uses the same door.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="unaligned_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _write(self, text, name="extra.csv"):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def test_it_reads_id_and_sequence_from_csv_or_tsv(self):
+        csv_p = self._write("locus_id,allele,sequence,crispr_bulge_score\n"
+                            "caliper_chr10_17862197,REF,"
+                            "ACTTTCGAGGCAGACCGAATAAAATGTAAGGGATACTGTTG,\n")
+        tsv_p = self._write("locus_id\tallele\tsequence\n"
+                            "caliper_chr3_9260123\tREF\t"
+                            "ACAGTGCTATCCAGCCCAGATACTATGCTTTTCCCATTGTC\n", "extra.tsv")
+        for path, ident in ((csv_p, "caliper_chr10_17862197"),
+                            (tsv_p, "caliper_chr3_9260123")):
+            got = al.read_extra_targets(path)
+            self.assertEqual(len(got), 1)
+            self.assertEqual(got[0]["chrom"], ident)
+            self.assertEqual(got[0]["integrant_length"], "41")
+            self.assertEqual(got[0]["allele"], "reference")
+
+    def test_an_unaligned_target_is_not_claimed_to_be_absent_or_scored(self):
+        """`no` would say we looked and it is not there; `unaligned` says nobody
+        looked, which is the true statement. Likewise the score is NA, not 0."""
+        p = self._write("locus_id,sequence\nx1,ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTA\n")
+        got = al.read_extra_targets(p)[0]
+        self.assertEqual(got["target_found"], "unaligned")
+        self.assertNotEqual(got["target_found"], "no")
+        self.assertEqual(got["crispr_bulge"], "NA")
+        self.assertIn("unaligned", got["above_threshold"])
+        self.assertEqual(got["n_carriers"], "0")
+
+    def test_a_table_without_the_two_columns_refuses_with_the_reason(self):
+        p = self._write("foo,bar\n1,2\n")
+        with self.assertRaises(al.LibraryError) as cm:
+            al.read_extra_targets(p)
+        self.assertIn("sequence", str(cm.exception))
+
+    def test_no_file_is_simply_no_extras(self):
+        self.assertEqual(al.read_extra_targets(None), [])
+        self.assertEqual(al.read_extra_targets(""), [])
+
+
 class TestTheBarcodes(LibraryFixture):
 
     def test_they_are_unique(self):
@@ -242,16 +301,62 @@ class TestTheBarcodes(LibraryFixture):
 
     def test_they_avoid_the_cloning_sites(self):
         """The insert is cloned at BsmBI: a barcode containing one cuts the insert it
-        labels."""
+        labels. 14 nt, not the paper's 9 -- see the capacity test below."""
         names = ["cand%d" % i for i in range(200)]
-        for bc in al.barcodes(len(names), 9, al.DEFAULT_AVOID, names):
+        for bc in al.barcodes(len(names), 14, al.DEFAULT_AVOID, names):
             for site in al.DEFAULT_AVOID.values():
                 self.assertNotIn(site, bc)
 
     def test_they_have_no_long_homopolymer(self):
         names = ["cand%d" % i for i in range(200)]
-        for bc in al.barcodes(len(names), 9, al.DEFAULT_AVOID, names):
-            self.assertLessEqual(al._homopolymer(bc), 4, bc)
+        for bc in al.barcodes(len(names), 14, al.DEFAULT_AVOID, names):
+            self.assertLessEqual(al._homopolymer(bc), al.DEFAULT_MAX_HOMOPOLYMER, bc)
+
+    def test_nine_nt_cannot_carry_a_pool_which_is_why_it_is_fourteen(self):
+        """The whole reason the tBC grew from the paper's 9 nt.
+
+        Lin predicted (Slack 2026-12-21) that 9 nt "maxes out at ~134 barcodes at
+        Hamming >= 5" once GC and homopolymer filters apply. Measured here: it refuses
+        at 103. So 9 nt cannot carry even a 200-member pool, let alone the 1k-10k ones
+        this is for -- and it REFUSES rather than quietly relaxing a constraint the
+        wet lab asked for, which is the behaviour that makes the number trustworthy.
+        """
+        self.assertEqual(al.DEFAULT_BARCODE_LENGTH, 14)
+        with self.assertRaises(al.LibraryError):
+            al.barcodes(200, 9, al.DEFAULT_AVOID, ["c%d" % i for i in range(200)])
+        # and 14 nt carries it comfortably
+        got = al.barcodes(200, 14, al.DEFAULT_AVOID, ["c%d" % i for i in range(200)])
+        self.assertEqual(len(set(got)), 200)
+
+    def test_the_sites_are_the_ones_the_lab_named(self):
+        """van Bauer, 2026-12-22: "we can keep XhoI sites in the tBC but wish to avoid
+        PacI (TTAATTAA) and AsiSI (GCGATCGC)". XhoI had been ours on a guess from the
+        paper's Supplementary Figure 1 -- forbidding it only threw away usable
+        barcodes. BsmBI stays because Golden Gate structurally requires it."""
+        sites = al.DEFAULT_AVOID
+        self.assertNotIn("CTCGAG", set(sites.values()),
+                         "XhoI is ALLOWED in the tBC -- the lab said so")
+        self.assertIn("TTAATTAA", set(sites.values()))   # PacI
+        self.assertIn("GCGATCGC", set(sites.values()))   # AsiSI
+        self.assertIn("CGTCTC", set(sites.values()))     # BsmBI
+        self.assertIn("GAGACG", set(sites.values()))     # BsmBI, other strand
+        # PacI and AsiSI are palindromes, so each IS its own reverse complement;
+        # _hits_site checks both strands anyway, which a non-palindromic site needs.
+        for pal in ("TTAATTAA", "GCGATCGC"):
+            self.assertEqual(al._revcomp(pal), pal)
+        self.assertTrue(al._hits_site("AAATTAATTAAAA", sites))
+        self.assertTrue(al._hits_site("AAGCGATCGCAA", sites))
+        self.assertFalse(al._hits_site("AACTCGAGAA", sites),
+                         "an XhoI site must NOT disqualify a barcode now")
+
+    def test_the_distance_default_is_the_two_error_correcting_one(self):
+        """van Bauer chose Hamming >= 5 at 14 nt: two-error correcting, not one."""
+        self.assertEqual(al.DEFAULT_MIN_DISTANCE, 5)
+        bcs = al.barcodes(150, 14, al.DEFAULT_AVOID, ["x%d" % i for i in range(150)])
+        worst = min(al._hamming(bcs[i], bcs[j])
+                    for i in range(len(bcs)) for j in range(i + 1, len(bcs)))
+        self.assertGreaterEqual(worst, 5)
+        self.assertEqual((worst - 1) // 2, 2, "should correct two read errors")
 
     def test_an_impossible_request_refuses_rather_than_repeating_one(self):
         with self.assertRaises(al.LibraryError):

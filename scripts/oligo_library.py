@@ -80,7 +80,7 @@ PRESETS = {
         # >= 3 once GC and homopolymer filters apply, which cannot carry the 10k-100k
         # pools this is for (Lin, same thread).
         "barcode_length": 14,
-        # CLONING IS BsmBI TYPE IIS GOLDEN GATE, not Gibson (van Bauer, same thread --
+        # CLONING IS BsmBI TYPE IIS GOLDEN GATE, not Gibson (van Bauer, 2026-12-21 --
         # our earlier reading of the paper had this wrong). So BsmBI is the site a
         # generated barcode must never contain, on EITHER strand: GAGACG is CGTCTC
         # read from the other side and cuts just the same.
@@ -90,14 +90,24 @@ PRESETS = {
         # "we do NOT need to build them into these oligos", as Supp. Fig. 1) -- which
         # is why the oligos this writes end exactly at the handles below.
         #
-        # XhoI is kept from Supplementary Figure 1 but is UNCONFIRMED by the lab for
-        # this design: neither van Bauer nor Lin named it. It only ever DROPS candidate
-        # barcodes, so keeping it is the conservative error; drop it with --avoid.
-        "avoid": {"BsmBI": "CGTCTC", "BsmBI_rc": "GAGACG", "XhoI": "CTCGAG"},
-        # tBC quality, as asked for (Lin, same thread): balanced GC, homopolymer runs
-        # no longer than 2, and maximised pairwise Hamming distance. 3 is one-error
-        # correcting; --min-distance 5 buys two-error correction at 14 nt.
-        "min_distance": 3,
+        # XhoI IS DELIBERATELY ABSENT. We had carried it from Supplementary Figure 1
+        # on our own guess; van Bauer (2026-12-22) settled it: "we can keep XhoI sites
+        # in the tBC but wish to avoid PacI (TTAATTAA) and AsiSI (GCGATCGC)". So XhoI
+        # is allowed -- forbidding it would only have thrown away usable barcodes --
+        # and the two he named are forbidden instead, on either strand like BsmBI.
+        # (PacI and AsiSI are both palindromes, so each is its own reverse complement;
+        # _hits_site checks both strands regardless, which costs nothing and means a
+        # non-palindromic site added later is handled without a second entry.)
+        "avoid": {"BsmBI": "CGTCTC", "BsmBI_rc": "GAGACG",
+                  "PacI": "TTAATTAA", "AsiSI": "GCGATCGC"},
+        # tBC quality, as asked for (Lin, 2026-12-21): balanced GC, homopolymer runs
+        # no longer than 2, and maximised pairwise Hamming distance.
+        #
+        # 5, NOT 3: van Bauer chose "Hamming >= 5 at 14 nt" (2026-12-22), which is
+        # TWO-error correcting -- a tBC read with up to 2 substitutions still resolves
+        # to exactly one member. 3 would correct only one. This is the constraint that
+        # made the barcode 14 nt rather than the paper's 9 in the first place.
+        "min_distance": 5,
         "gc_lo": 0.40,
         "gc_hi": 0.60,
         "max_homopolymer": 2,
@@ -112,7 +122,7 @@ PRESETS = {
         "reverse_tail": "",
         "barcode_length": 14,
         "avoid": {},
-        "min_distance": 3,
+        "min_distance": 5,
         "gc_lo": 0.40,
         "gc_hi": 0.60,
         "max_homopolymer": 2,
@@ -291,6 +301,75 @@ def is_on_target(integrant, guide, offset, length):
     return proto[:len(spacer)] == spacer
 
 
+def read_extra_targets(path):
+    """Members supplied as SEQUENCE, with no alignment behind them.
+
+    Some targets in a panel have no valid protospacer alignment at all -- a
+    Caliper-GW nomination, for instance, is a 40-41 nt window (3 nt + 34 nt target +
+    3 nt) with no PAM to orient on and no CRISPR-Bulge score, because the model has
+    nothing to score. They are REAL panel members: van Bauer asked for them in the
+    ABSOLVE-seq pool (2026-12-22, "we wish to include the 40 nt unaligned targets").
+
+    They cannot come through extract-flanks, which exists to find and align targets.
+    So they are read here as what they already are -- an id and a sequence -- and
+    join the pool at the dedup step, which means they get a barcode from the SAME
+    unique set as every other member and the same oligo construction. Nothing about
+    them is inferred: no alignment, no score, no carriers, and `target_found` says
+    `unaligned` rather than yes or no, because neither is true.
+
+    Accepts TSV or CSV. Needs an id-like and a sequence-like column; anything else it
+    recognises (allele, score) is carried through, and unknown columns are ignored.
+    """
+    if not path:
+        return []
+    with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    if not text.strip():
+        return []
+    head = text.splitlines()[0]
+    delim = "\t" if head.count("\t") >= head.count(",") else ","
+    rows = list(csv.DictReader(io.StringIO(text), delimiter=delim))
+    cols = rows[0].keys() if rows else []
+    id_c = _first_col(cols, ("locus_id", "id", "name", "target_id", "candidate_id"))
+    seq_c = _first_col(cols, ("sequence", "integrant", "seq", "target_sequence"))
+    if not (id_c and seq_c):
+        raise LibraryError(
+            "--extra-targets %s needs an id column (locus_id/id/name) and a sequence "
+            "column (sequence/integrant/seq); found: %s"
+            % (path, ", ".join(list(cols)[:8]) or "nothing"))
+    allele_c = _first_col(cols, ("allele",))
+    score_c = _first_col(cols, ("crispr_bulge_score", "crispr_bulge", "score"))
+    out = []
+    for i, r in enumerate(rows):
+        seq = re.sub(r"[^ACGTNacgtn]", "", str(r.get(seq_c, "")))
+        if not seq:
+            continue
+        ident = str(r.get(id_c, "")).strip() or "extra_%d" % i
+        allele = str(r.get(allele_c, "") or "").strip().lower() if allele_c else ""
+        out.append({
+            "allele": "reference" if allele.startswith("ref") else (
+                "alternative" if allele.startswith("alt") else "unspecified"),
+            "integrant": seq.upper(),
+            "integrant_length": str(len(seq)),
+            "pad_added": "-",
+            "chrom": ident, "target_start": "-", "target_strand": "-",
+            "guide": "-", "variants": "-", "haplotype": "-",
+            # NOT "no": nothing looked for the target here, so neither yes nor no is
+            # true, and "no" would read as "we checked and it is absent".
+            "target_found": "unaligned",
+            "crispr_bulge": (str(r.get(score_c, "")).strip() or "NA") if score_c
+                            else "NA",
+            "above_threshold": "unknown(unaligned)",
+            "is_control": "-",
+            "n_carriers": "0",
+            "has_orderable_carrier": "unknown(unaligned)",
+            "row_id": "-", "fasta_id": "-",
+            "notes": "unaligned target supplied via --extra-targets (%s)"
+                     % os.path.basename(path),
+        })
+    return out
+
+
 def _ref_scores(path):
     """``{(chrom, start): float}`` of the REFERENCE alignment's CRISPR-Bulge score.
 
@@ -448,7 +527,8 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
           pad_with="A", preset_name=None, log=None,
           min_distance=DEFAULT_MIN_DISTANCE, gc_lo=DEFAULT_GC_LO,
           gc_hi=DEFAULT_GC_HI, max_homopolymer=DEFAULT_MAX_HOMOPOLYMER,
-          ref_scores_path=None, ref_min_score=DEFAULT_REF_MIN_SCORE):
+          ref_scores_path=None, ref_min_score=DEFAULT_REF_MIN_SCORE,
+          extra_targets_path=None):
     """Write the library. Returns ``(n_members, n_sites)``."""
     say = log or (lambda m: print(m, file=sys.stderr))
     avoid = DEFAULT_AVOID if avoid is None else avoid
@@ -607,6 +687,15 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
             % (", ".join("%s=%d" % kv for kv in sorted(skipped.items())) or "none read",
                os.path.basename(flanks)))
 
+    # UNALIGNED TARGETS join here -- before dedup, so they draw barcodes from the
+    # SAME unique set as everything else and an unaligned sequence that duplicates an
+    # aligned one collapses into one molecule rather than two identical oligos.
+    extras = read_extra_targets(extra_targets_path)
+    if extras:
+        say("oligo-library: %d unaligned target(s) from %s (no alignment, no score -- "
+            "they are carried as given)" % (len(extras), extra_targets_path))
+        members.extend(extras)
+
     # DEDUPLICATED BY SEQUENCE. Two candidates with the identical integrant are one
     # molecule in the pool: synthesising both wastes a slot and makes the two
     # indistinguishable in the sequencing data, since the read IS the sequence.
@@ -636,9 +725,13 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                                       gc_hi=gc_hi,
                                       max_homopolymer=max_homopolymer)):
         row["barcode"] = bc
-        row["candidate_id"] = "%s_%s_%s" % (row["chrom"], row["target_start"],
-                                            "alt" if row["allele"] == "alternative"
-                                            else "ref")
+        if row["target_found"] == "unaligned":
+            # its id IS its identity; there is no coordinate or allele to build from
+            row["candidate_id"] = row["chrom"]
+        else:
+            row["candidate_id"] = "%s_%s_%s" % (row["chrom"], row["target_start"],
+                                                "alt" if row["allele"] == "alternative"
+                                                else "ref")
         row["forward_oligo"] = "%s%s%s" % (five_prime, "N" * umi_length, forward_tail)
         row["reverse_oligo"] = "%s%s%s%s" % (reverse_head, _revcomp(row["integrant"]),
                                              bc, reverse_tail)
@@ -850,6 +943,12 @@ def main(argv=None):
     p.add_argument("--forward-tail", default=None)
     p.add_argument("--reverse-head", default=None)
     p.add_argument("--reverse-tail", default=None)
+    p.add_argument("--extra-targets", default=None, metavar="TSV/CSV",
+                   help="targets with NO alignment behind them, supplied as id + "
+                        "sequence -- e.g. the 40-41 nt Caliper-GW nominations, which "
+                        "have no PAM to orient on and no CRISPR-Bulge score. They are "
+                        "carried as given, share the barcode space, and are marked "
+                        "target_found=unaligned.")
     p.add_argument("--ref-scores", default=None, metavar="TSV",
                    help="a table carrying the REFERENCE alignment's CRISPR-Bulge "
                         "score -- the report's top1000.tsv or the run's "
@@ -951,7 +1050,8 @@ def main(argv=None):
               min_distance=pick(args.min_distance, "min_distance"),
               gc_lo=gc_lo, gc_hi=gc_hi,
               max_homopolymer=pick(args.max_homopolymer, "max_homopolymer"),
-              ref_scores_path=args.ref_scores, ref_min_score=args.ref_min_score)
+              ref_scores_path=args.ref_scores, ref_min_score=args.ref_min_score,
+              extra_targets_path=args.extra_targets)
     except LibraryError as exc:
         print("Error: %s" % exc, file=sys.stderr)
         return 2
