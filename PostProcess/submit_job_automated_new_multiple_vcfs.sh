@@ -1742,6 +1742,21 @@ while read vcf_f; do
 		_refuse_no_variant_index
 	fi
 	if [ "$vcf_name" != "_" ] && [ "$precomputed_variant" = 1 ]; then
+		# The enrichment this reads was run ELSEWHERE, so STEP 1's reenrichment check --
+		# the one place an enrichment's vintage is read -- is never reached on this path:
+		# the most common install (download --what index, then search) had no check at all.
+		# A dataset enriched by a CRISPRitz of 2.9.1 or earlier kept only the LAST ALT of a
+		# position its VCF writes on several records, which is what the published panels are
+		# normalised to, so a search on it under-reports and says nothing. Refuse, naming
+		# what to remove; remove NOTHING, because a shipped store may be shared between
+		# working directories and its archive may be the only other copy.
+		_pre_libs=("$current_working_directory/genome_library")
+		[ "$ref_lib" -ef "${_pre_libs[0]}" ] || _pre_libs+=("$ref_lib")
+		_pre_why=$(python "$starting_dir/indel_window.py" precomputed "$current_working_directory" "$ref_name" "$vcf_name" "${_pre_libs[@]}")
+		if [ $? = 3 ]; then
+			printf "ERROR: %s\n" "$_pre_why" >&2
+			exit 1
+		fi
 		echo -e "Using precomputed variant index for ${ref_name}+${vcf_name}; skipping genome enrichment (source VCFs not required)"
 		# same dictionary paths the enrichment branch exports; the downstream SNP/INDEL
 		# post-analysis reads these (they were shipped alongside the precomputed index).

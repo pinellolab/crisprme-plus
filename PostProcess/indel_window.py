@@ -661,6 +661,64 @@ def earlier_windows(workdir, genome, dataset, libraries=(), variant=True):
     return found
 
 
+def precomputed_refusal(workdir, genome, dataset, libraries=()):
+    """Why a search must not read a SHIPPED variant dataset ``dataset`` of genome ``genome``
+    in ``workdir``, its enrichment not run here; None where nothing stands in the way.
+
+    WHY THIS EXISTS, and why reenrichment_refusal does not cover it. That one answers "may
+    this search enrich the dataset anew", and a search that reads a PRECOMPUTED index never
+    asks: it skips STEP 1 entirely, because the enriched genome and the variant data were
+    produced at build time and shipped, and the source VCFs are not there to enrich from.
+    So the one check that reads an enrichment's vintage was never reached on the path most
+    installs take -- `download --what index` then a search -- and a dataset enriched by a
+    CRISPRitz of 2.9.1 or earlier was searched with no warning of any kind.
+
+    WHAT IT COSTS. That enricher wrote its SNP dictionary with a plain assignment keyed on
+    "<chrom>,<pos>", so where a VCF writes a position on SEVERAL RECORDS -- what
+    `bcftools norm -m -any` produces, and what the published panels are normalised to --
+    each record overwrote the one before and **only the last ALT of the position survived**.
+    (A record listing several ALTs on ONE line was always split correctly; it is the
+    pre-split form that was lost.) Measured on a published HGDP+1kGP store against the one
+    CRISPRitz 2.10.0 writes: 125,180,264 records against 127,666,429, the earlier a strict
+    SUBSET of the later -- zero positions carrying more than one record on the whole of
+    chr21, where the later holds 36,841 more records. A search on it under-reports, and
+    nothing in its results says so.
+
+    The vintage is read off the dataset's own indel logs, which every enrichment writes and
+    which need no VCF (dataset_windows, engine_window): 2.9.1 and earlier wrote windows of
+    25/27, CRISPRitz 2.10.0 writes 30/30. Logs of two widths mean two enrichments and are
+    refused by reenrichment_refusal's own rule, not here.
+
+    NOTHING IS REMOVED. The refusal names what to remove and leaves it to the user: a
+    shipped store may be shared between working directories, and the archive it came from
+    may be the only copy."""
+    engine = engine_window()
+    log_dir = os.path.join(workdir, "Dictionaries", "log_indels_%s" % dataset)
+    if not os.path.isdir(log_dir):
+        return None
+    try:
+        got = dataset_window(log_dir)
+    except ValueError:
+        return None          # two enrichments: reenrichment_refusal's rule, not this one
+    if got is None or got == engine:
+        return None
+    stores = enrichment_stores(workdir, genome, dataset, libraries)
+    return ("the variant data of %s in place here was enriched by another CRISPRitz: its "
+            "indel logs record fake-indel windows of %s, where the installed CRISPRitz "
+            "writes %s. An enrichment of 2.9.1 or earlier differs in its SNPs, not only in "
+            "its indels: it kept only the LAST ALT of a position its VCF writes on several "
+            "records, which is the form the published panels are normalised to, so this "
+            "search would silently under-report every other ALT there and every haplotype "
+            "that needs one (measured on a published HGDP+1kGP store: 125,180,264 records "
+            "against 127,666,429 for the same panel, the earlier a strict subset). Install "
+            "the dataset's archive of CRISPRme 2.10.0 (docs/PRECOMPUTED_INDEXES.md), or "
+            "build it again from its VCFs with build-index-only. Nothing has been removed: "
+            "what comes from that enrichment is %s -- remove it yourself if this working "
+            "directory is the only thing using it."
+            % (dataset, describe(got), describe(engine),
+               ", ".join("'%s'" % x for x in stores) or "nothing that is still here"))
+
+
 def reenrichment_refusal(workdir, genome, dataset, libraries=(), who="build-index-only",
                          vcf_dir=None):
     """Why ``who`` (build-index-only, or "this search": the search script's STEP 1, where a
@@ -881,16 +939,21 @@ def main(argv):
     <dataset>`` before it builds an index of it from the enrichment in place (STEP 1, and
     STEP 2 before the SNP overlay of the fake-indel genome and its INDELS index:
     fake_genome_refusal). ``--vcf``: the dataset's VCF folder, which tells a sites-only one
-    (sites_only)."""
+    (sites_only). ``indel_window.py precomputed <workdir> <genome> <dataset>
+    [<library>...]`` before it reads a dataset whose enrichment it did NOT run -- a shipped
+    index -- which is the path the other two never cover (precomputed_refusal)."""
     vcf_dir = None
     if len(argv) > 3 and argv[2] == "--vcf":
         vcf_dir, argv = argv[3], argv[:2] + argv[4:]
-    if len(argv) < 5 or argv[1] not in ("reenrichment", "fakecheck"):
+    if len(argv) < 5 or argv[1] not in ("reenrichment", "fakecheck", "precomputed"):
         sys.stderr.write("usage: indel_window.py reenrichment [--vcf <dir>] <workdir> <genome> "
                          "<dataset> [<library>...] | fakecheck [--vcf <dir>] <workdir> "
-                         "<genome> <dataset>\n")
+                         "<genome> <dataset> | precomputed <workdir> <genome> <dataset> "
+                         "[<library>...]\n")
         return 2
-    if argv[1] == "reenrichment":
+    if argv[1] == "precomputed":
+        why = precomputed_refusal(argv[2], argv[3], argv[4], argv[5:])
+    elif argv[1] == "reenrichment":
         why = reenrichment_refusal(argv[2], argv[3], argv[4], argv[5:], who="this search",
                                    vcf_dir=vcf_dir)
     else:

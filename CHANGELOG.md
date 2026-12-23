@@ -15,6 +15,62 @@ and the `release-crisprme` skill.
 
 ### Fixed
 
+- **A search read a stale variant store without a word of warning, and under-reported.**
+  CRISPRitz 2.9.1 and earlier wrote the SNP dictionary with a plain assignment keyed on
+  `"<chrom>,<pos>"`, so where a VCF writes a position on **several records** — what
+  `bcftools norm -m -any` produces, and the form every published panel is normalised to —
+  each record overwrote the one before and **only the last ALT survived**. (A record
+  listing several ALTs on *one* line was always split correctly.) CRISPRitz 2.10.0 merges
+  instead, and this project has pinned it since. But the only check that read an
+  enrichment's vintage ran where a search would **enrich the dataset itself** — and the
+  path most installs take, `download --what index` then a search, skips enrichment
+  entirely, so it reached no check at all. Measured on the two builds of the same
+  HGDP + 1000 Genomes panel: **125,180,264 records against 127,666,429**, the earlier a
+  strict **subset** — zero positions carrying more than one record on the whole of chr21,
+  against 36,841 extra records in the later. A search on the earlier loses every other ALT
+  at such a position and every haplotype that needs one.
+  A search now reads the vintage on the precomputed path too, off the dataset's own indel
+  logs, which need no VCF (25/27 is 2.9.1 and earlier; 30/30 is 2.10.0), and **refuses**,
+  naming the stores to replace. It removes **nothing**: a shipped store may be shared
+  between working directories and its archive may be the only other copy, so the removal
+  is the user's to make. `indel_window.py precomputed <workdir> <genome> <dataset>` runs
+  the same check by hand.
+  The docstring of `genotype_store_source.alleles()` claimed every multiallelic position
+  in a store is a set of separate records; that is true of a 2.10.0 store and false of an
+  earlier one, and it is the sentence that would stop someone investigating. Corrected,
+  with the measurement.
+
+- **`oligo_library.py`'s reference gate never ran, and its barcodes ignored their
+  neighbours.** Four defects, found by comparing a pool this script built against one an
+  independent group designed from the same candidate list — member by member — and all
+  four reproduced on a real 12,246,559-row search.
+  **The reference gate was unreachable.** The bearing test ran first and discarded any row
+  not spelling the row's *displayed* protospacer, which a reference row at a
+  variant-created site always fails — the very fact the counterpart exists to measure. So
+  `--ref-scores` was a **no-op**: the same build with and without it was byte-identical.
+  **75 of 181 sites shipped with no internal control**, among them a site one mismatch
+  from the guide carried by 27 samples. A reference row is now judged on its own
+  `CRISPR_BULGE_score_REF`, as the rule always said; an ALT haplotype that cannot be
+  edited is still dropped; and with no score table a non-bearing reference row is skipped
+  and *said*, rather than admitting the reference half of the run.
+  **Barcodes were checked in isolation and ordered in context.** A barcode sits between
+  the target and a constant handle, so a homopolymer run or a restriction site forming
+  **across** either junction is the barcode's to avoid. Checking the barcode alone left a
+  delivered pool with **91** over-long runs at its junctions and one BsmBI site — the only
+  restriction site in the whole pool. Context can only reject a draw, never reorder the
+  stream, so a run without it is byte-identical to before.
+  **A junction-made site was reported as genomic.** That BsmBI site was logged as being
+  in the integrant's own genomic DNA, "check this one by hand". It was not: it straddled
+  the boundary, and a different barcode removes it. A site **wholly inside** an integrant
+  still gets that note; one that straddles is now a hard error.
+  **Twelve members shared a name with a different molecule** — 219 members under 207 names,
+  because only barcodes were checked for uniqueness. Names now carry the haplotype where a
+  base name is claimed more than once, and a duplicate is refused.
+  On that run the pool goes from 219 members to **230**, meets 21 of 21 stated
+  requirements where it met 18, and contains 185 of the other design's 191 oligos where it
+  contained 174.
+
+
 - **`AF` named two different shapes, and nothing said so.** The 2.10.2 rename
   `MAF` → `AF` was right — it is the alternate-allele frequency and a real run reaches
   0.93, which a minor-allele frequency cannot — but it created a collision the old
@@ -36,6 +92,27 @@ and the `release-crisprme` skill.
   two differ.
 
 ### Added
+
+- **`scripts/oligo_library_check.py`** — reads an oligo pool back and checks it, item by
+  item, against the assay's stated spec: barcode length, pairwise Hamming, GC, homopolymer
+  runs inside the barcode *and across both junctions*, restriction sites on either strand
+  of every oligo and sense cassette, oligo length, the read layout, the exact construction,
+  the reference gate, and the controls. It reads only the delivered file, so a pool can be
+  audited without trusting the tool that built it — and it accepts a vendor order
+  (`Name,Sequence` CSV or FASTA) as well as this project's TSV, so a pool from *another*
+  tool can be audited at all. A record not in the assay's geometry is refused by name
+  rather than mis-sliced, because the barcode is recovered by position. Exit 1 if any
+  required check fails. This is how the four defects above were found.
+
+- **`oligo_library.py --reserve-barcodes`** — a pool that is already ordered, which this
+  run must extend rather than compete with. Barcodes are a deterministic function of each
+  candidate's identity, so two pools designed independently give the same molecule two
+  different barcodes: measured on a real pair, **174 integrants were in both pools and not
+  one shared a barcode**, the closest cross-pool pair being Hamming 3 against a spec of 5 —
+  neither mixable nor demultiplexable against one map. A returning molecule now keeps the
+  barcode it was ordered under and every new one is held at `--min-distance` from all of
+  them. `_check()` also now audits the distance **actually achieved**, including any
+  adopted barcode, instead of trusting the one requested.
 
 - **The minor-allele frequency, stated rather than duplicated.** The score legend and
   the README now give it as `1 − AF` wherever `AF > 0.5`, with what that means: the
