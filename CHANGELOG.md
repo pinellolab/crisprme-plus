@@ -21,10 +21,14 @@ and the `release-crisprme` skill.
   `bcftools norm -m -any` produces, and the form every published panel is normalised to —
   each record overwrote the one before and **only the last ALT survived**. (A record
   listing several ALTs on *one* line was always split correctly.) CRISPRitz 2.10.0 merges
-  instead, and this project has pinned it since. But the only check that read an
-  enrichment's vintage ran where a search would **enrich the dataset itself** — and the
-  path most installs take, `download --what index` then a search, skips enrichment
-  entirely, so it reached no check at all. Measured on the two builds of the same
+  instead, this project has pinned it since, and the whole index set was **rebuilt with it
+  on 2026-11-14/15 and published on 2026-11-18** — so a download today gives the fixed
+  data, under names carrying the guide length (`20-NRR_3_hg38+hg38_HGDP1kGP`, index format
+  2), and `download --what index` offers only those. What was unprotected is an install
+  made **before** that rebuild, or a working directory assembled from one: a search reading
+  a prebuilt index skips enrichment entirely, and the only check that read an enrichment's
+  vintage ran on the enrich path, so such a store was searched with no warning at all.
+  Measured on the two builds of the same
   HGDP + 1000 Genomes panel: **125,180,264 records against 127,666,429**, the earlier a
   strict **subset** — zero positions carrying more than one record on the whole of chr21,
   against 36,841 extra records in the later. A search on the earlier loses every other ALT

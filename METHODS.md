@@ -4487,10 +4487,14 @@ on the whole of chr21, **zero** positions carrying more than one record against 
 extra records in the later. A search on the earlier under-reports every other ALT at such
 a position, and every haplotype that needs one, and nothing in its results says so.
 
-Until 2.10.3 the only check that read an enrichment's vintage ran where a search would
-**enrich the dataset itself**, so the path most installs take — `download --what index`,
-then a search — reached no check at all. From 2.10.3 a search reads the vintage on that
-path too, off the dataset's own indel logs, which need no VCF (2.9.1 and earlier wrote
+A download **today** gives the rebuilt data: the archives are published under names
+carrying the guide length (`20-NRR_3_hg38+hg38_HGDP1kGP`, index format 2) and
+`list_available_downloads("index")` offers only those, so the name alone tells which
+vintage an install has. What was unprotected is an install made **before** the rebuild, or
+a working directory assembled from one. Until 2.10.3 the only check that read an
+enrichment's vintage ran where a search would **enrich the dataset itself**, and a search
+reading a prebuilt index never enriches, so such a store was searched with no warning at
+all. From 2.10.3 a search reads the vintage on that path too, off the dataset's own indel logs, which need no VCF (2.9.1 and earlier wrote
 fake-indel windows of 25/27; 2.10.0 writes 30/30), and **refuses**, naming the dataset's
 enrichment-derived stores so they can be replaced. It removes **nothing**: a shipped store
 may be shared between working directories, and the archive it came from may be the only
