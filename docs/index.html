@@ -99,7 +99,7 @@
         unpacks &mdash; for reference-only) on first launch. Prefer the terminal, or want to script /
         batch analyses? The <strong>Docker quickstart below</strong> and the command line both
         work too. Installed the app with 2.8.1? Its <strong>Update</strong> pulls the new engine
-        only, and your data folder keeps 2.8.1's indexes:
+        only, and your data folder keeps 2.8.1's indexes, which 2.10.3 refuses to search:
         <a href="https://github.com/pinellolab/crisprme-plus/blob/main/install/README.md#for-users">the
         installer's notes</a> say how to move to 2.10.0's.
       </p>
@@ -196,7 +196,8 @@ docker pull pinellolab/crisprme:latest</code></pre>
           update, or an old image will error with <code>download is not an allowed command</code>.
           An image of 2.8.1 does not find the indexes of 2.10.0 (step&nbsp;2 stops with
           <code>No index '20-NRR_3_hg38+hg38_HGDP1kGP' found</code>), and a data folder of 2.8.1
-          keeps its own indexes, which 2.10.0 searches with their limits: see
+          keeps its own indexes, which <strong>2.10.3 refuses to search</strong> &mdash; their
+          enrichment kept only the last ALT of a position written on several records. See
           <a href="https://github.com/pinellolab/crisprme-plus/blob/main/docs/release-notes-2.10.0.md#upgrading-from-281">Upgrading
           from 2.8.1</a> in the release notes.
         </p>

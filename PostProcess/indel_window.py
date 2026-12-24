@@ -814,8 +814,10 @@ def reenrichment_refusal(workdir, genome, dataset, libraries=(), who="build-inde
             "them, with the dataset's dictionaries and indel logs, which the new enrichment "
             "writes again (rm -rf %s), %s (of a published dataset, its archive and "
             "enriched-genome kit of CRISPRme 2.10.0 may be installed instead: "
-            "docs/PRECOMPUTED_INDEXES.md); or put back the enrichment they were built from "
-            "(%s and %s_INDELS), on which they are searched as they are."
+            "docs/PRECOMPUTED_INDEXES.md). Putting back the enrichment they were built "
+            "from (%s and %s_INDELS) no longer makes them searchable: from 2.10.3 a "
+            "search refuses an enrichment of 2.9.1 or earlier outright, because it kept "
+            "only the last ALT of a position written on several records."
             % (dataset, enriched, who, describe(engine), " and ".join(describe(w) for w in other),
                ", ".join(built), " ".join(quote(d) for d in enrichment_stores(
                    workdir, genome, dataset, libraries)), then, enriched, enriched))

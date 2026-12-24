@@ -820,3 +820,91 @@ class TestAnAdoptedBarcodeIsNotWavedThrough(LibraryFixture):
         self.assertFalse([m for m in msgs if "NOTE" in m and "already-ordered" in m], msgs)
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestWhatTheBuildMustNotDieOn(LibraryFixture):
+    """Three ways the build used to abort or silently drop, found in review.
+
+    Each one is a REGRESSION against 2.10.2 introduced by this release's own fixes, so
+    each is pinned here: a pool that merely warned before must not now produce nothing.
+    """
+
+    def test_a_site_against_the_constant_handle_is_a_note_not_a_death(self):
+        """DEFAULT_REVERSE_HEAD ends ...GATCT, so an integrant ending TTAATTA completes
+        PacI across that boundary. The barcode is 30+ nt away and no draw moves it, so
+        raising "the generator is meant to reject such a draw" was both wrong and fatal.
+        """
+        integ = "ACGAAAACCCCGGGGTTTTAAAATG" + "TTAATTA"
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, out, msgs, _t = self._run(rows, {"a": integ})
+        self.assertEqual(len(out), 1, "the build died on a site no barcode can remove")
+        self.assertIn("TTAATTAA", out[0]["reverse_oligo"])
+        self.assertTrue([m for m in msgs if "NOTE" in m and "no barcode can remove" in m],
+                        msgs)
+
+    def test_a_site_spanning_the_barcode_is_still_a_hard_error(self):
+        """The half that must stay fatal: the generator should have rejected the draw."""
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, out, _m, _t = self._run(rows, {"a": INTEGRANT})
+        row = dict(out[0])
+        # rc(INTEGRANT) ends in T; a barcode starting TAATTAA completes PacI across the
+        # boundary -- touching the barcode, so a different barcode removes it
+        self.assertTrue(al._revcomp(row["integrant"]).endswith("T"))
+        row["barcode"] = "TAATTAACGTACGT"
+        row["reverse_oligo"] = (al.DEFAULT_REVERSE_HEAD
+                                + al._revcomp(row["integrant"])
+                                + row["barcode"] + al.DEFAULT_REVERSE_TAIL)
+        self.assertIn("TTAATTAA", row["reverse_oligo"])
+        with self.assertRaises(al.LibraryError) as cm:
+            al._check([row], al.DEFAULT_AVOID, lambda m: None,
+                      reverse_head=al.DEFAULT_REVERSE_HEAD,
+                      reverse_tail=al.DEFAULT_REVERSE_TAIL)
+        self.assertIn("spanning its barcode", str(cm.exception))
+
+    def test_two_molecules_that_cannot_be_told_apart_by_haplotype_still_get_names(self):
+        """Two guides on one coordinate, same allele, same haplotype label. This used to
+        abort the whole library in _check after all the work was done."""
+        a = _flank(fid="a", hap="hap1", found="yes")
+        b = _flank(fid="b", hap="hap1", found="yes")
+        b["target_strand"] = "-"
+        b["row_id"] = "2"
+        _res, out, _m, _t = self._run([a, b],
+                                      {"a": INTEGRANT, "b": INTEGRANT[:-1] + "G"})
+        ids = [r["candidate_id"] for r in out]
+        self.assertEqual(len(set(ids)), 2, ids)
+
+
+class TestTheReferenceGateFlags(LibraryFixture):
+
+    REF_SEQ = "ACG" + "AAAACCCCGGGGTTTTAAAC" + "TGG" + "GATTAC"
+
+    def _rows(self):
+        return ([_flank(fid="r", hap="ref", found="no", variants=""),
+                 _flank(fid="h", hap="hap1", found="yes")],
+                {"r": self.REF_SEQ, "h": INTEGRANT})
+
+    def _scores(self, value="0.5"):
+        p = os.path.join(self.dir, "ref.tsv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Chromosome\tStart_coordinate_(highest_CRISPR_BULGE)\t"
+                     "CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)\n")
+            fh.write("chr1\t99\t%s\n" % value)
+        return p
+
+    def test_ref_min_score_zero_keeps_the_gate_on(self):
+        """`if ref_min:` read 0 as "no table", skipped the row for want of a table that
+        WAS supplied, and so reproduced the very defect the gate exists to fix."""
+        rows, seqs = self._rows()
+        _res, out, _m, _t = self._run(rows, seqs, ref_scores_path=self._scores("0.5"),
+                                      ref_min_score=0)
+        self.assertEqual(sorted(r["allele"] for r in out),
+                         ["alternative", "reference"],
+                         "--ref-min-score 0 silently dropped the reference counterpart")
+
+    def test_include_non_bearing_includes_a_non_bearing_reference(self):
+        """The flag asks for exactly these rows; judging is what it turns off."""
+        rows, seqs = self._rows()
+        _res, out, _m, _t = self._run(rows, seqs, bearing_only=False)
+        self.assertEqual(sorted(r["allele"] for r in out),
+                         ["alternative", "reference"],
+                         "--include-non-bearing dropped the row it was asked for")

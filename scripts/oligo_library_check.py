@@ -208,8 +208,6 @@ def main(argv=None):
     ap.add_argument("--reserved", default=None,
                     help="an already-ordered pool whose barcodes must not be reused "
                          "and must stay >= %d away (check X2)" % MIN_HAM)
-    ap.add_argument("--guide", default=None,
-                    help="spacer, for the on-target control check D10")
     args = ap.parse_args(argv)
 
     P = load_pool(args.panel)

@@ -634,7 +634,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     # is then kept unconditionally, and the header says so, because a gate that
     # silently did not run is worse than none. One that does not spell it has nothing
     # to be judged by and is skipped -- see THE REFERENCE GATE below.
-    ref_min = ref_min_score if ref_scores_path else None
+    ref_min = ref_min_score if ref_scores_path else None   # None == no table == no gate
     reserved_ledger, reserved_barcodes = read_reserved(
         reserve_paths, barcode_length, reverse_head, reverse_tail)
     if reserve_paths:
@@ -730,7 +730,12 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         # it scores low is not a control.
         ref_note = ""
         if allele == "reference" and not _on_target:
-            if ref_min:
+            # `is not None`, NOT truthiness: --ref-min-score 0 means "keep every
+            # reference counterpart the table nominates at all", and reading it as
+            # falsy sent control to the else-branch below, which skips the row for
+            # want of a table that WAS supplied -- reproducing the exact defect this
+            # gate exists to fix, in silence.
+            if ref_min is not None:
                 rs = _ref_lookup(ref_scores, chrom, rec.get("target_start", ""))
                 if rs is None:
                     skipped["reference-no-ref-score"] += 1
@@ -744,7 +749,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                                 "displayed protospacer, because the variant creates "
                                 "or improves the match; kept on its own REFERENCE "
                                 "CRISPR-Bulge score %g" % rs)
-            elif found != "yes":
+            elif found != "yes" and bearing_only:
                 # WITHOUT a score table there is nothing to judge a non-bearing
                 # reference row BY, and admitting it unconditionally would put the
                 # whole reference half of the run into the pool -- the opposite of the
@@ -752,6 +757,10 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                 # CRISPR-Bulge threshold score > 0.0002"). The table is the run's own
                 # integrated_results.tsv, so this asks for nothing new to be
                 # downloaded; it asks for the file the search already wrote.
+                #
+                # `and bearing_only`: --include-non-bearing asks for exactly these rows,
+                # and judging is what the flag turns off. Without it this branch dropped
+                # them anyway, which is a regression against 2.10.2's single gate.
                 skipped["reference-not-bearing-and-no-ref-scores-to-judge-it"] += 1
                 continue
         sites.add((chrom, rec.get("target_start", ""), rec.get("target_strand", ""),
@@ -856,7 +865,34 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         return "%s_%s_%s" % (row["chrom"], row["target_start"],
                              "alt" if row["allele"] == "alternative" else "ref")
 
-    _claimed = collections.Counter(_base_id(r) for r in rows)
+    # The haplotype label alone is not always enough: two guides of a multi-guide panel
+    # can nominate one coordinate, the same start can be hit on both strands, and two
+    # --extra-targets can share an id (where the label is "-" and adds nothing). A
+    # collision used to abort the whole build in _check, after the work was done, with
+    # no way round it but editing the input -- so widen the name until it is unique
+    # instead, using what is already on the row.
+    def _unique_ids(rows):
+        base = [_base_id(r) for r in rows]
+        for extra in (lambda r: r.get("haplotype") or "",
+                      lambda r: (r.get("target_strand") or "").replace("+", "fwd")
+                                                             .replace("-", "rev"),
+                      lambda r: r.get("row_id") or ""):
+            seen = collections.Counter(base)
+            if max(seen.values(), default=0) == 1:
+                break
+            base = [b if seen[b] == 1 else "%s_%s" % (b, extra(r) or "x")
+                    for b, r in zip(base, rows)]
+        # last resort: an ordinal, so the build never dies on a name
+        seen = collections.Counter(base)
+        if max(seen.values(), default=0) > 1:
+            used, out = collections.Counter(), []
+            for b in base:
+                out.append(b if seen[b] == 1 else "%s_%d" % (b, used[b] + 1))
+                used[b] += 1
+            base = out
+        return base
+
+    _ids = _unique_ids(rows)
 
     # The barcode is generated IN CONTEXT: what it will sit between once ordered, so a
     # draw that makes a homopolymer or a restriction site across either junction is
@@ -904,10 +940,8 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     for i, bc in zip(fresh_ix, fresh):
         pinned[i] = bc
 
-    for row, bc in zip(rows, pinned):
-        base = _base_id(row)
-        row["candidate_id"] = base if _claimed[base] == 1 else "%s_%s" % (
-            base, row.get("haplotype") or "hap")
+    for row, bc, cid in zip(rows, pinned, _ids):
+        row["candidate_id"] = cid
         row["barcode"] = bc
         row["forward_oligo"] = "%s%s%s" % (five_prime, "N" * umi_length, forward_tail)
         row["reverse_oligo"] = "%s%s%s%s" % (reverse_head, _revcomp(row["integrant"]),
@@ -1082,27 +1116,36 @@ def _check(rows, avoid, say, min_distance=None, reverse_head="", reverse_tail=""
             # it. One that STRADDLES a junction was made by the barcode meeting the
             # target, and a different barcode removes it -- calling that "genomic" sent
             # a solvable problem to a human as if it were not, on a delivered pool.
-            i, straddles, genomic = r["reverse_oligo"].find(site), False, False
+            # ONLY a hit that touches the BARCODE is the barcode's to fix, and only
+            # those are an error. A hit wholly inside the integrant is the target's own
+            # genomic DNA; one that straddles the constant 5' HANDLE and the integrant
+            # is equally beyond reach -- the barcode sits 30+ nt away and no draw moves
+            # it, so raising "the generator is meant to reject such a draw" there was
+            # wrong, and it killed the whole build. DEFAULT_REVERSE_HEAD ends ...GATCT,
+            # so an integrant ending TTAATTA completes PacI across that boundary; a
+            # pool that merely warned on 2.10.2 would now produce nothing at all.
+            i, barcode_side, immovable = r["reverse_oligo"].find(site), False, False
             while i >= 0:
-                within_bc = lo <= i and i + len(site) <= hi
-                within_target = (len(reverse_head) <= i
-                                 and i + len(site) <= len(reverse_head) + len(rct))
-                if within_target:
-                    genomic = True
-                elif not within_bc:
-                    straddles = True
+                j = i + len(site)
+                touches_bc = i < hi and j > lo
+                within_bc = lo <= i and j <= hi
+                if touches_bc and not within_bc:
+                    barcode_side = True          # the barcode made it: a different one removes it
+                elif not touches_bc:
+                    immovable = True             # genomic, or against a constant handle
                 i = r["reverse_oligo"].find(site, i + 1)
-            if straddles:
+            genomic = immovable
+            if barcode_side:
                 raise LibraryError(
-                    "%s has a %s site (%s) straddling a junction of its barcode. The "
-                    "insert is cloned at BsmBI, so this would cut itself -- and a "
-                    "different barcode removes it, so it must not be shipped. This is "
-                    "a bug: the generator is meant to reject such a draw."
+                    "%s has a %s site (%s) spanning its barcode and a neighbour. A "
+                    "different barcode removes it, so it must not be shipped -- and "
+                    "this is a bug: the generator is meant to reject such a draw."
                     % (r["candidate_id"], enzyme, site))
             if genomic:
-                say("oligo-library: NOTE %s carries a %s site (%s) WHOLLY INSIDE its "
-                    "own genomic integrant -- not at a junction, so no barcode removes "
-                    "it. The insert is cloned at BsmBI, so check this one by hand."
+                say("oligo-library: NOTE %s carries a %s site (%s) that no barcode can "
+                    "remove -- it lies in the integrant's own genomic sequence, or "
+                    "across its boundary with a constant handle. The insert is cloned "
+                    "by Type IIS assembly, so check this one by hand."
                     % (r["candidate_id"], enzyme, site))
 
 
@@ -1293,10 +1336,14 @@ def main(argv=None):
                         "run.")
     p.add_argument("--ref-min-score", type=float, default=DEFAULT_REF_MIN_SCORE,
                    help="a reference counterpart is kept only where the REFERENCE "
-                        "alignment scores above this (default %g). The headline score "
-                        "cannot be used: it is max(ALT, REF) and would pass a site on "
-                        "its variant alignment. The on-target is exempt -- it is a "
-                        "control." % DEFAULT_REF_MIN_SCORE)
+                        "alignment scores above this (default %g); 0 keeps every one "
+                        "the --ref-scores table nominates at all. Only meaningful WITH "
+                        "--ref-scores: with no table there is nothing to judge a "
+                        "non-bearing reference row by, and it is skipped (unless "
+                        "--include-non-bearing). The headline score cannot be used: it "
+                        "is max(ALT, REF) and would pass a site on its variant "
+                        "alignment. The on-target is exempt -- it is a control."
+                        % DEFAULT_REF_MIN_SCORE)
     p.add_argument("--reserve-barcodes", action="append", default=None,
                    metavar="POOL",
                    help="a pool that is already ordered, whose barcodes this run must "
@@ -1323,7 +1370,10 @@ def main(argv=None):
     p.add_argument("--include-non-bearing", action="store_true",
                    help="also emit stand-ins for haplotypes that do NOT contain the "
                         "protospacer+PAM. They cannot be edited, so they measure "
-                        "nothing; off by default.")
+                        "nothing; off by default. It also keeps a non-bearing "
+                        "REFERENCE row that no --ref-scores table can judge -- the "
+                        "reference counterpart at a variant-created site legitimately "
+                        "spells something else, which is the fact it exists to measure.")
     args = p.parse_args(argv)
 
     if args.list_presets:
