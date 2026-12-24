@@ -651,13 +651,29 @@ class TestTheBarcodeIsGeneratedInContext(LibraryFixture):
             self.assertNotIn(al._revcomp(site), row["reverse_oligo"])
         self.assertFalse([m for m in msgs if "NOTE" in m and "BsmBI" in m], msgs)
 
+    # Pinned from the code BEFORE context existed. Comparing barcodes() against itself
+    # with contexts=None would pass however the stream was rewritten -- it is the branch
+    # against the branch. These literals are the only thing that makes the claim
+    # "a run without context is byte-identical to before" testable.
+    BEFORE_CONTEXT = ["CTCTCTAACTGCGT", "GCATCTTACCGTAG", "ACCTACGAAGGACG",
+                      "TCTATGTCCGGATA", "AGGACCACGTGCAA", "AAGGCACTGCTGGT"]
+
+    def test_the_stream_is_what_it_was_before_context_existed(self):
+        names = ["cand_%d" % i for i in range(6)]
+        self.assertEqual(al.barcodes(6, 14, al.DEFAULT_AVOID, names),
+                         self.BEFORE_CONTEXT)
+
     def test_context_only_rejects_a_draw_it_never_reorders_the_stream(self):
-        """Without context the barcodes must be exactly what they were before."""
-        names = ["cand_%d" % i for i in range(40)]
-        plain = al.barcodes(40, 14, al.DEFAULT_AVOID, names)
-        nulls = al.barcodes(40, 14, al.DEFAULT_AVOID, names,
-                            contexts=[(None, None)] * 40)
-        self.assertEqual(plain, nulls)
+        """Passing an all-None context must change nothing at all."""
+        names = ["cand_%d" % i for i in range(6)]
+        self.assertEqual(
+            al.barcodes(6, 14, al.DEFAULT_AVOID, names, contexts=[(None, None)] * 6),
+            self.BEFORE_CONTEXT)
+
+    def test_an_empty_reserved_set_changes_nothing_either(self):
+        names = ["cand_%d" % i for i in range(6)]
+        self.assertEqual(al.barcodes(6, 14, al.DEFAULT_AVOID, names, reserved=[]),
+                         self.BEFORE_CONTEXT)
 
     def test_a_homopolymer_wholly_inside_the_genome_is_not_the_barcodes_problem(self):
         """A run inside the target is the genome's; no barcode removes it."""
