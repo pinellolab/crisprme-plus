@@ -13,6 +13,8 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
+## [2.10.3] - 2026-12-24
+
 ### Fixed
 
 - **A search read a stale variant store without a word of warning, and under-reported.**
@@ -11461,7 +11463,8 @@ below for the full history); the entries here are the changes since `alpha.30`.
 ### Changed
 - Upgraded the DockerHub image with the latest fixes.
 
-[Unreleased]: https://github.com/pinellolab/crisprme-plus/compare/v2.10.2...HEAD
+[Unreleased]: https://github.com/pinellolab/crisprme-plus/compare/v2.10.3...HEAD
+[2.10.3]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.3
 [2.10.2]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.2
 [2.10.1]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.1
 [2.10.0]: https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.0
