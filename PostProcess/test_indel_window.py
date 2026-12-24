@@ -1360,3 +1360,41 @@ class APrecomputedStoreIsCheckedToo(unittest.TestCase):
                                   self.DS]), 0)
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class APrecomputedRefusalOnlyFiresOnTheKnownOldVintage(unittest.TestCase):
+    """It must refuse the enrichment that LOST ALTs, not every unfamiliar window.
+
+    A relative test ("the logs disagree with the installed engine") refuses anything it
+    has not seen: a synthetic fixture, a width from another tool, a future engine's. CI
+    caught exactly that -- three search tests whose fixture writes 25/34 were stopped
+    before they ran. The vintage this guards against is identified by OLD_WINDOW (25/27).
+    """
+
+    DS = "ds"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="precomputed_vintage_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for sub in ("Dictionaries", "Genomes", "genome_library"):
+            os.makedirs(os.path.join(self.tmp, sub))
+
+    def _logs(self, window):
+        d = os.path.join(self.tmp, "Dictionaries", "log_indels_%s" % self.DS)
+        os.makedirs(d, exist_ok=True)
+        with gzip.open(os.path.join(d, "logchr1.txt.gz"), "wt") as fh:
+            fh.write("CHR\tSAMPLES\trsID\tAF\tindel\tFAKEPOS\trefseq\n")
+            fh.write(row("chr1", 100, "A", "AT", window[0], window[1], 1) + "\n")
+
+    def test_an_unfamiliar_window_is_not_refused(self):
+        self._logs((25, 34))
+        self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS),
+                          "a window that is merely unfamiliar must not be refused")
+
+    def test_a_wider_future_window_is_not_refused(self):
+        self._logs((40, 40))
+        self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+    def test_the_known_old_vintage_is_still_refused(self):
+        self._logs(iw.OLD_WINDOW)
+        self.assertIsNotNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))

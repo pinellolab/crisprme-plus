@@ -708,7 +708,13 @@ def precomputed_refusal(workdir, genome, dataset, libraries=()):
         got = dataset_window(log_dir)
     except ValueError:
         return None          # two enrichments: reenrichment_refusal's rule, not this one
-    if got is None or got == engine:
+    # Refuse a KNOWN-OLD vintage, not merely a window the installed engine does not
+    # write. A relative test ("got != engine") refuses anything unfamiliar -- a window of
+    # another width entirely, a fixture, a future engine's -- and that is not what this
+    # is for: it exists to catch the enrichment whose SNP dictionary kept only the last
+    # ALT, and that enrichment is identified by OLD_WINDOW. Anything else is either fine
+    # or is reenrichment_refusal's business.
+    if got != OLD_WINDOW or engine == OLD_WINDOW:
         return None
     stores = enrichment_stores(workdir, genome, dataset, libraries)
     return ("the variant data of %s in place here was enriched by another CRISPRitz: its "
