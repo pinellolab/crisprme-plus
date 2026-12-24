@@ -43,6 +43,13 @@ and the `release-crisprme` skill.
   between working directories and its archive may be the only other copy, so the removal
   is the user's to make. `indel_window.py precomputed <workdir> <genome> <dataset>` runs
   the same check by hand.
+  **The rule is now uniform and the docs say it**: you cannot search an index published
+  before the 2.10.0 rebuild. `README.md` (Upgrading from 2.8.1 and the conda update
+  note), `install/README.md`, `docs/TROUBLESHOOTING.md` §12 and §16 and the HuggingFace
+  data README all said such a folder "is still searched, with its limits"; they now say it
+  is refused, and why. `docs/PRECOMPUTED_INDEXES.md` opens with it, and
+  `docs/TROUBLESHOOTING.md` §18 is the message's own page. Nothing is deleted for the
+  user, in any of them.
   The docstring of `genotype_store_source.alleles()` claimed every multiallelic position
   in a store is a set of separate records; that is true of a 2.10.0 store and false of an
   earlier one, and it is the sentence that would stop someone investigating. Corrected,

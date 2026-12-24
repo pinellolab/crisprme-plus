@@ -105,9 +105,14 @@ that matter most:
 
 An update (the one-click app's **Update**, `docker pull`, or `conda install -n crisprme
 crisprme=2.10.2`) changes CRISPRme, not your data folder: its indexes stay 2.8.1's (index format
-1; 2.8.1's install downloads `NRG_3_hg38+hg38_HGDP1kGP`), which 2.10.2 still searches, with their
-limits (the last ALT of a split site alone, fake-indel windows of 25/27, no site within 2 nt of a
-contig end or an `N` run, and HPRC's v2.0). 2.8.1 cannot read 2.10.0's indexes.
+1; 2.8.1's install downloads `NRG_3_hg38+hg38_HGDP1kGP`). **From 2.10.3 a search REFUSES them**
+and tells you so, rather than running on them: their enrichment kept **only the last ALT** of any
+position the VCF writes on several records — the form the published panels are normalised to — so
+a search on them silently loses every other ALT there and every haplotype that needs one
+(measured on one panel: 125,180,264 records against 127,666,429, a strict subset). They also carry
+fake-indel windows of 25/27, no site within 2 nt of a contig end or an `N` run, and HPRC's v2.0.
+Nothing is deleted for you; the message names what to replace. 2.8.1 cannot read 2.10.0's indexes
+either, so the two releases do not share a data folder in any direction.
 
 - **Install 2.10.0's indexes in a data folder of their own**: `crisprme.py download --what all
   --path <new folder>`, then `crisprme.py download --what index --index-name
@@ -793,8 +798,8 @@ The original CRISPRme 2.1.x line (Python 3.8; last release `crisprme=2.1.14`) ca
 updated in place to CRISPRme+: create a new environment as in §1.1.2.
 
 An update changes the environment, not your data folder: after an update from 2.8.1 its indexes
-are still 2.8.1's, which 2.10.0 searches with their limits. To search 2.10.0's indexes, install
-them in a data folder of their own, as
+are still 2.8.1's, and **2.10.3 refuses to search them** (see the note below on what their
+enrichment lost). Install 2.10.0's indexes in a data folder of their own, as
 [Upgrading from 2.8.1](#upgrading-from-281) says.
 
 **Step 3: Verify the Update**

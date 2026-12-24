@@ -29,8 +29,10 @@ http://localhost:8080; every Start after that is instant. (Manage additional dat
 from the web app's own Settings.)
 
 **Installed with 2.8.1?** **Update** pulls the new engine only. Your data folder keeps 2.8.1's
-indexes, which 2.10.0 still searches with their limits, and an app installed by 2.8.1's
-installer downloads 2.8.1's index on a first Start. To move to 2.10.0's indexes: run the
+indexes, and **from 2.10.3 a search refuses them**: their enrichment kept only the last ALT of a
+position written on several records, so a search on them silently under-reports. An app installed
+by 2.8.1's installer also downloads 2.8.1's index on a first Start, so it needs the same move.
+Nothing is deleted for you. To move to 2.10.0's indexes: run the
 one-line install command above again (it replaces the app); then **Stop** CRISPRme, rename or
 delete the old data folder, and delete `~/CRISPRme/.data_location` (Windows:
 `%USERPROFILE%\CRISPRme\.data_location`). The next **Start** asks where to put the data and

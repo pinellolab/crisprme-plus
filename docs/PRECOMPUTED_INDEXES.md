@@ -51,6 +51,38 @@ token where you see `<vcf>`, and note that the resolver expects these exact name
 This document covers the download → build → publish workflow. It complements
 Section 3.5 of the data-setup guide (`docs/crisprme_data_setup_051826.md`).
 
+## You must use the indexes of 2.10.0. Earlier ones are refused.
+
+From CRISPRme **2.10.3** a search **stops, with a message, on a data folder enriched by a
+CRISPRitz of 2.9.1 or earlier** — every archive published before the 2.10.0 rebuild. It is not a
+style preference: that enricher wrote its SNP dictionary keyed on `"<chrom>,<pos>"` and *assigned*
+rather than merged, so wherever a VCF writes a position on **several records** — which is exactly
+what `bcftools norm -m -any` produces, and the form every published panel is normalised to — each
+record overwrote the one before and **only the last ALT survived**.
+
+Measured on the two builds of the same HGDP + 1000 Genomes panel: **125,180,264 records against
+127,666,429**, the earlier a strict **subset** of the later — zero positions carrying more than
+one record on the whole of chr21, against 36,841 extra records in the later. A search on the
+earlier loses every other ALT at such a position, and every haplotype that needs one, and nothing
+in its results says so. That is why it is a refusal and not a warning.
+
+**Nothing is deleted for you.** The message names the stores that came from that enrichment so you
+can replace them; a shipped store may be shared between data folders, and its archive may be the
+only other copy.
+
+**The fix is to download the dataset again** — the archives below are the rebuilt ones. Or build
+it yourself from its VCFs with `build-index-only`, which uses the installed CRISPRitz.
+
+**Do not identify a vintage by the archive name.** The 2.10.0 archives carry the guide length
+(`20-NRR_3_hg38+hg38_HGDP1kGP`), but that prefix comes from the guide length alone, so an index
+*you* build over an older enrichment carries it too. To test a data folder:
+
+```bash
+cd <repo>/PostProcess && python3 indel_window.py precomputed <DATA FOLDER> hg38 <panel>
+```
+
+Silence means it is fine; exit 3 prints the reason and the list.
+
 ## The indexes of 2.10.0
 
 Every index is of N = 3 (built with `--bDNA 2 --bRNA 2`: up to 2 DNA and 2 RNA bulges, the web's

@@ -186,9 +186,10 @@ The indexes are fetched automatically:
 # lucapinello/crisprme_plus_indices)
 crisprme.py download --what all --path .
 
-# then the recommended variant default's 2.8.1 archive (or any other index by name; under
-# 2.10.0, 20-NRR_3_hg38+hg38_HGDP1kGP fetches its index of format 2)
-crisprme.py download --what index --index-name NRR_3_hg38+hg38_HGDP1kGP --path .
+# then the recommended variant default. Use the 2.10.0 name: the 2.8.1 archives are still
+# fetchable by their own names, but from CRISPRme 2.10.3 a SEARCH REFUSES them -- their
+# enrichment kept only the last ALT of a position written on several records.
+crisprme.py download --what index --index-name 20-NRR_3_hg38+hg38_HGDP1kGP --path .
 ```
 
 Direct download of single files also works (`crisprme.py download` additionally unpacks and
