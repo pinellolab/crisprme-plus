@@ -17,6 +17,20 @@ and the `release-crisprme` skill.
 
 ### Added
 
+- **The output file's own header miscounted the reference members.** The unaligned
+  targets of `--extra-targets` take their allele from that file, which commonly says
+  `REF`, and the header folded them into the reference count: a delivered pool declared
+  "111 reference" when 102 were reference counterparts and 9 were unaligned nominations
+  with no alignment and no site. A reader counted internal controls they did not have.
+  The header now breaks out all three, and says plainly when `crispr_bulge` and
+  `above_threshold` are unpopulated for want of a `--scores` companion.
+
+- **A haplotype that deletes its whole window was counted as "does not bear the target".**
+  The bearing test ran before the has-a-sequence test, so 10 of 1,257 rows on the worked
+  run were labelled for a property they could not have had, and the ALT arithmetic in the
+  documents came out 10 short of the flanks file. They are now counted as
+  `no-sequence-in-the-fasta`, and 1,061 ALT - 934 = 127 bearing closes against the file.
+
 - **The build transcript now reconciles.** The first line counts the FASTA's sequences
   while the loop reads the TSV's rows, and the two differ whenever a haplotype deletes its
   whole window (10 of 1,257 on the worked run) -- so the printed skips could not be made to

@@ -667,6 +667,14 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
             # chr7:66994207 (1 mismatch from the guide, 27 carriers) among them, and
             # made --ref-scores a no-op: the gate below never saw the rows it is for.
             # A reference row is judged by THE REFERENCE GATE, on its own REF score.
+            # A row with NO SEQUENCE is counted as that, not as "does not bear the
+            # target": a haplotype deleting its whole window has nothing to bear it
+            # with. Counting them together put 10 of them under the bearing label on a
+            # real run and made the ALT arithmetic in the docs come out 10 short of the
+            # flanks file, which cost a reviewer an afternoon.
+            if not seqs.get(rec.get("fasta_id", "")):
+                skipped["no-sequence-in-the-fasta"] += 1
+                continue
             skipped["alt-does-not-bear-the-target"] += 1
             continue
         fid = rec.get("fasta_id", "")
@@ -1199,8 +1207,19 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
     line("#   Source sequences: %s" % os.path.basename(fasta))
     line("#   Scores: %s" % (os.path.basename(scores_path) if scores_path else "none"))
     line("#   Roster: %s" % (os.path.basename(roster_path) if roster_path else "none"))
-    line("#   Members: %d (%d alternative-allele, %d reference)"
-         % (len(rows), alt, len(rows) - alt))
+    # The UNALIGNED are counted on their own. They take their allele from the
+    # --extra-targets file, which commonly says REF, so folding them into the reference
+    # count told a reader they had N internal controls when they had N-9: an unaligned
+    # nomination has no alignment and no site, so it is nobody's counterpart.
+    _unaligned = sum(1 for r in rows if r.get("target_found") == "unaligned")
+    _ref = len(rows) - alt - _unaligned
+    line("#   Members: %d (%d alternative-allele, %d reference%s)"
+         % (len(rows), alt, _ref,
+            ", %d unaligned (--extra-targets: no alignment, no site, not a reference "
+            "counterpart)" % _unaligned if _unaligned else ""))
+    if scores_path is None:
+        line("#   The crispr_bulge and above_threshold columns are UNPOPULATED: no")
+        line("#   --scores companion was given, so this file carries no per-member score.")
     line("#")
     line("# THE GEOMETRY IS THE PAPER'S, AND IT IS A FLAG. The integrant is %d nt --"
          % integrant_length)

@@ -51,11 +51,15 @@ crisprme.py extract-flanks \
   --reference Genomes/hg38 \
   --pam-file PAMs/20bp-NRR-SpCas9.txt \
   --block highest_CRISPR_BULGE \
-  --filter 'col("CRISPR_BULGE_score_(highest_CRISPR_BULGE)") >= 0.0002' \
+  --filter 'col("CRISPR_BULGE_score_(highest_CRISPR_BULGE)") >= CB_SENSITIVE' \
   --upstream 3 --downstream 6 --orientation guide \
   --max-haplotypes 0 \
   --out flanks/my_run
 ```
+
+`CB_SENSITIVE` is the fitted 95%-recall CRISPR-Bulge operating point (0.00019 today),
+read from `cb_operating_point` rather than written as a number, so the filter still means
+the same thing after a re-fit.
 
 `3 + 23 + 6` is the ABSOLVE-seq integrant: 3 nt upstream, the protospacer + PAM, 6 nt
 downstream. It is `extract-flanks`' own default window. A different spacer or PAM length
@@ -103,9 +107,12 @@ extract-flanks: genotypes from the genotype store hg38_HGDP1kGP (SNVs + indels)
 ### If you also have targets with no alignment
 
 Nominations from another tool (Caliper-GW, an older list, a hand-curated site) have no
-CRISPRme row and so no flank. Pass them to step 3 with `--extra-targets`, a CSV of
-`id,sequence`. They are carried **verbatim**, marked `target_found = unaligned`, and
-given no invented score.
+CRISPRme row and so no flank. Pass them to step 3 with `--extra-targets`, a CSV **with a
+header row** naming an id column (`locus_id`, `id`, `name`, `target_id` or `candidate_id`)
+and a sequence column (`sequence`, `integrant`, `seq` or `target_sequence`). A headerless
+file is refused, and so is a header with other names — guessing would silently eat your
+first target as the header. They are carried **verbatim**, marked
+`target_found = unaligned`, and given no invented score.
 
 ## Step 3 — the oligo pool
 
@@ -128,7 +135,8 @@ or Docker install it sits beside `crisprme.py`, under `opt/crisprme/scripts/`.
 ```
 oligo-library: 1247 sequence(s) from my_run.fa
 oligo-library: KEPT 13 candidate(s): reference-counterpart-the-variant-improves-on
-oligo-library: skipped 944 candidate(s): alt-does-not-bear-the-target
+oligo-library: skipped 934 candidate(s): alt-does-not-bear-the-target
+oligo-library: skipped 10 candidate(s): no-sequence-in-the-fasta
 oligo-library: skipped 68 candidate(s): reference-no-ref-score
 oligo-library: 9 unaligned target(s) ... carried as given
 oligo-library: 18 candidate(s) share an integrant with another and are written once
@@ -136,7 +144,15 @@ oligo-library: closest two barcodes are Hamming 5 apart (>= 5 was asked for)
 oligo-library: 236 member(s) over 185 site(s) -> my_pool.tsv
 ```
 
-125 alternative-allele, 102 reference, 9 unaligned. Integrant lengths
+125 alternative-allele, 102 reference, 9 unaligned — and the file's own header breaks them
+out the same way, because the unaligned take their allele from the `--extra-targets` file
+(commonly `REF`) and are not reference counterparts to anything.
+
+**You order the `reverse_oligo` column — one oligo per member.** `forward_oligo` is the
+same 61 nt on every row: one universal primer, ordered **once**, carrying `N`x16 for the
+UMI. A pool of 236 members is 236 oligos plus that one primer, not 472.
+
+Integrant lengths
 27 / 30 / 31 / 32 / 33 / 36 / 41 nt.
 
 **186 loci went in and 185 came out.** The one that produced no member is worth a section
@@ -144,7 +160,7 @@ of its own — see "A site with a score and no carrier" below.
 
 **Pass `--ref-scores`.** It is the run's own `integrated_results.tsv`, so it costs no
 download, and without it a reference counterpart at a variant-created site has nothing to
-be judged by and is skipped. On this run it is the difference between 223 members and 236.
+be judged by and is skipped. On this run it is the difference between 224 members and 236.
 
 ### What the preset carries, and where each value comes from
 
@@ -195,7 +211,7 @@ records the filler per row. Which is right is a property of your vector, not of 
 stands for is named in `notes`.
 
 **Not every haplotype bears the target.** A variant can destroy the protospacer match;
-`target_found = no`. Those are skipped by default — **944 of the 1,061** observed ALT
+`target_found = no`. Those are skipped by default — **934 of the 1,061** observed ALT
 haplotypes here, correctly,
 since a sequence that does not contain the protospacer cannot be edited and so measures
 nothing.
@@ -243,6 +259,29 @@ Both are removed by choosing a different barcode, so neither should ever ship. N
 corollary: a site reported as "in the integrant's own genomic DNA" is only genuinely
 undesignable if it lies **wholly inside** the integrant. One that straddles a junction is
 the design's, not the genome's.
+
+---
+
+## Check the pool before you order it
+
+```bash
+python3 scripts/oligo_library_check.py my_pool.tsv --ref-scores Results/my_run/*_integrated_results.tsv
+```
+
+It reads a pool back and recomputes every requirement from the sequences — barcode length,
+pairwise Hamming, GC, homopolymer runs inside the barcode **and across both junctions**,
+restriction sites on either strand of every oligo and sense cassette, oligo length, the
+read layout, the exact construction, the reference gate and the controls. Exit 1 if any
+required check fails.
+
+It reads only the delivered file, so it can audit a pool **this tool did not build** — a
+vendor order (`Name,Sequence` CSV or FASTA) in the assay's geometry works too. That is the
+point: it is how four defects in the builder were found, by auditing its output against a
+pool an independent group had designed.
+
+Add `--reserved <an already-ordered pool>` when you are extending an order: it checks that
+no reserved barcode landed on a different molecule, that every new one is far enough from
+all of them, and that the combined set still resolves.
 
 ---
 
