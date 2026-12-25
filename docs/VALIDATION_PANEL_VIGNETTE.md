@@ -2,8 +2,13 @@
 
 Three commands, for **any** guide. The worked numbers are from a real run — **SBDSP1**
 (`ACTGAAATCTGTAAGCAGGC`) against HGDP + 1000 Genomes, NRR PAM, 6 mismatches, 1 DNA +
-1 RNA bulge, `--max-total-edits 8`, `--per-sample`. That search took ~34 h and produced
-a 12,246,559-row `integrated_results.tsv`. Every number below is measured from it.
+1 RNA bulge, `--max-total-edits 8`, `--per-sample`. That search took ~36 h and produced
+a **12,297,250-row** `integrated_results.tsv`. Every number below is measured from it.
+
+> An independent run of the same guide at the same parameters, on another machine and a
+> different CRISPRme version, reported **12,297,246** rows — four apart in 12.3 million.
+> That is what agreement looks like, and it is worth establishing before trusting any
+> number downstream.
 
 This is the path for **stand-in** assays — ABSOLVE-seq, ONE-seq and the like — which do
 not amplify the genome. They *synthesise* each candidate off-target as a short oligo, put
@@ -58,17 +63,18 @@ changes it — re-cut the flanks and pass `--integrant-length` in step 3.
 > ### `--max-haplotypes 0` is the flag that matters
 >
 > It writes one flank per *distinct observed haplotype*, each with its carriers. On the
-> worked run: **498 sequences for 181 loci**, of which **121 ALT haplotypes bear the
-> target**.
+> worked run: **1,247 sequences for 186 loci**, of which **127 ALT haplotypes bear the
+> target** — out of 1,061 ALT haplotypes observed. Most observed haplotypes do NOT bear
+> the target: a variant can just as easily destroy the match as create it.
 >
 > `--max-haplotypes 1` keeps one. The sort key is **bearing-first, then carriers** — a
 > haplotype that spells the displayed protospacer always outranks one that does not,
 > however many people carry it. Measured on this run it never chose wrongly in that
 > sense: **0 times out of 33**.
 >
-> What it *does* cost is the rest of them: **13 of 121 target-bearing ALT haplotypes
-> (10.7%)**, across 9 of 108 loci. One locus here carries four distinct haplotypes with
-> 6,808 / 7 / 1 / 1 carriers; at `1` you order the first and lose the other three.
+> What it *does* cost is the rest of them. One locus here carries four distinct
+> target-bearing haplotypes with 6,808 / 7 / 1 / 1 carriers; at `--max-haplotypes 1` you
+> order the first and lose the other three.
 >
 > Nothing is hidden either way — `flank_alt_count` is always the true total.
 
@@ -113,22 +119,25 @@ python3 scripts/oligo_library.py \
 ```
 
 ```
-oligo-library: 498 sequence(s) from my_run.fa
-oligo-library: KEPT 12 candidate(s): reference-counterpart-the-variant-improves-on
-oligo-library: skipped 196 candidate(s): alt-does-not-bear-the-target
-oligo-library: skipped 63 candidate(s): reference-no-ref-score
+oligo-library: 1247 sequence(s) from my_run.fa
+oligo-library: KEPT 13 candidate(s): reference-counterpart-the-variant-improves-on
+oligo-library: skipped 944 candidate(s): alt-does-not-bear-the-target
+oligo-library: skipped 68 candidate(s): reference-no-ref-score
 oligo-library: 9 unaligned target(s) ... carried as given
 oligo-library: 18 candidate(s) share an integrant with another and are written once
 oligo-library: closest two barcodes are Hamming 5 apart (>= 5 was asked for)
-oligo-library: 230 member(s) over 181 site(s) -> my_pool.tsv
+oligo-library: 236 member(s) over 185 site(s) -> my_pool.tsv
 ```
 
-119 alternative-allele, 102 reference, 9 unaligned. Integrant lengths
+125 alternative-allele, 102 reference, 9 unaligned. Integrant lengths
 27 / 30 / 31 / 32 / 33 / 36 / 41 nt.
+
+**186 loci went in and 185 came out.** The one that produced no member is worth a section
+of its own — see "A site with a score and no carrier" below.
 
 **Pass `--ref-scores`.** It is the run's own `integrated_results.tsv`, so it costs no
 download, and without it a reference counterpart at a variant-created site has nothing to
-be judged by and is skipped. On this run it is the difference between 219 members and 230.
+be judged by and is skipped. On this run it is the difference between 223 members and 236.
 
 ### What the preset carries, and where each value comes from
 
@@ -179,7 +188,8 @@ records the filler per row. Which is right is a property of your vector, not of 
 stands for is named in `notes`.
 
 **Not every haplotype bears the target.** A variant can destroy the protospacer match;
-`target_found = no`. Those are skipped by default — **196 ALT haplotypes** here, correctly,
+`target_found = no`. Those are skipped by default — **944 of the 1,061** observed ALT
+haplotypes here, correctly,
 since a sequence that does not contain the protospacer cannot be edited and so measures
 nothing.
 
@@ -206,7 +216,7 @@ the variant's protospacer.**
 `target_found` asks whether a sequence spells the row's *displayed* protospacer. At a site
 where the variant CREATES or IMPROVES the match, the reference legitimately spells
 something else — which is the very fact the counterpart exists to measure. Judging it by
-that flag discarded **75 of 181** reference sequences on the worked run, among them a
+that flag discarded **81 of 186** reference sequences on the worked run, among them a
 1-mismatch site carried by 27 samples, and it made `--ref-scores` a no-op.
 
 The rule the wet lab actually asked for is "a reference counterpart only where the
@@ -226,6 +236,48 @@ Both are removed by choosing a different barcode, so neither should ever ship. N
 corollary: a site reported as "in the integrant's own genomic DNA" is only genuinely
 undesignable if it lies **wholly inside** the integrant. One that straddles a junction is
 the design's, not the genome's.
+
+---
+
+## A site with a score and no carrier
+
+One locus of the 186 produced no pool member, and it is the most instructive row in the
+run. `chr14:105863456` is reported with `CRISPR-Bulge = 0.0032` — comfortably above the
+threshold — over an alignment needing **18 variants**, all of them inside the 23 nt
+protospacer. The sequence is real: apply those 18 to hg38 and you get the reported
+protospacer back, base for base.
+
+But ask who carries it:
+
+```
+observed haplotypes at chr14:105863457          734
+  bearing the reported protospacer                0
+carriers summed over all haplotypes           3,200
+most of the 18 variants on any ONE haplotype      5   (one person)
+```
+
+```
+0 of the 18 : 401 haplotypes      3 of the 18 :   8
+1 of the 18 : 249                 4 of the 18 :   1
+2 of the 18 :  74                 5 of the 18 :   1
+```
+
+The score is real and the sequence is real, but **the haplotype is not**. The search
+assembles it from a variant genome where each position carries its ALT independently;
+no individual in 4,091 samples has all 18 in cis. The closest anyone comes is 5 of 18.
+
+This is what the per-haplotype path is *for*. A site-level table cannot tell you this —
+it reports a score and an alignment, and both are correct. Only enumerating the observed
+haplotypes shows that the thing being scored is a combination nobody has.
+
+**It is not automatically wrong to order it.** A stand-in assay synthesises its targets,
+so a haplotype nobody carries is as testable as one a cell line has — that is half the
+point of the method. But it is a different claim from "this off-target exists in people",
+and the two should not be confused in a panel that goes to a wet lab. The tool declines
+to emit it and says why; the decision is the experimenter's.
+
+If you want it anyway, take the reported protospacer from the results table and build the
+integrant by hand, knowing what it is.
 
 ---
 

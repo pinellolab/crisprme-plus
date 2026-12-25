@@ -15,6 +15,20 @@ and the `release-crisprme` skill.
 
 ## [2.10.3] - 2026-12-24
 
+### Added
+
+- **METHODS and the validation-panel vignette now say that a score is not a carrier.**
+  A site can be reported with a real alignment and a real score over a haplotype **nobody
+  has**: the variant-aware search assembles it from a genome coding each position's ALT
+  independently, which is sound for finding candidates and silent about cis. Measured on
+  the worked run, `chr14:105863456` scores 0.0032 over an alignment needing **18 variants**
+  — the sequence reconstructs from hg38 plus those 18 base for base — and of the **734
+  observed haplotypes** there, **none** carries the combination; the closest carries
+  **5 of 18**, in one person. Only the per-haplotype enumeration tells the two apart, and
+  a panel that confuses them tells a wet lab that an off-target exists in people when it
+  does not. The pool builder declines to emit such a target and says why; a stand-in assay
+  may still legitimately test it, which is the experimenter's call to make knowingly.
+
 ### Fixed
 
 - **A search read a stale variant store without a word of warning, and under-reported.**

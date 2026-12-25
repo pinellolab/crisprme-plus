@@ -2919,6 +2919,19 @@ an empty list (an empty list would mean "there are none"), and `--include-filter
 refused against a store rather than quietly writing a PASS-only sequence under a flag
 that promises the opposite.
 
+**A SCORE IS NOT A CARRIER.** `extract-flanks` enumerates the observed haplotypes at a
+site, and a site can be reported — correctly, with a real alignment and a real score —
+over a haplotype **nobody has**. On the measured run, `chr14:105863456` scores 0.0032
+over an alignment needing 18 variants, all inside the protospacer: the sequence
+reconstructs from hg38 + those 18 base for base, and of the **734 observed haplotypes**
+there, **none** carries the combination; the closest carries **5 of 18**, in one person.
+The variant-aware search assembles it from a genome coding each position's ALT
+independently, which is sound for finding candidates and silent about cis. Only the
+per-haplotype enumeration distinguishes "this alignment scores well" from "someone has
+this sequence". A stand-in assay may legitimately test such a target — it synthesises
+what it tests — but that is a different claim from an off-target observed in people, and
+the pool builder declines to emit it rather than conflate them.
+
 **The stand-in pool, and two rules it took a second design to get right.** From 2.10.3
 `scripts/oligo_library.py` turns the flanks into an orderable pool, and
 `scripts/oligo_library_check.py` reads a pool back and checks it against the assay's spec
@@ -2931,8 +2944,8 @@ pool 18/18 and ours 18/21, and all three failures were real.
 variant's protospacer.* `extract-flanks`' `target_found` asks whether a sequence spells
 the row's **displayed** protospacer; at a site where the variant *creates or improves* the
 match the reference legitimately spells something else — which is the very fact the
-counterpart exists to measure. Judging a reference row by that flag discarded **75 of 181**
-reference sequences on a delivered run, among them a site **one mismatch** from the guide
+counterpart exists to measure. Judging a reference row by that flag discarded **81 of 186**
+reference sequences on a measured run, among them a site **one mismatch** from the guide
 carried by 27 samples, and it made `--ref-scores` a no-op. The rule the assay states is
 "a reference counterpart only where the reference version is itself nominated above the
 threshold", and that is a different number — the `CRISPR_BULGE_score_REF` column, not the
@@ -2942,7 +2955,10 @@ headline one, which is `max(ALT, REF)` and would pass a site on its variant alig
 and a constant handle, so a homopolymer run or a restriction site that forms **across**
 either junction is the barcode's to avoid, and a different barcode removes it. Checking
 the barcode alone left that delivered pool with **91** over-long runs at its junctions and
-one BsmBI site — the only restriction site in the whole pool. The corollary matters for
+one BsmBI site — the only restriction site in the whole pool. A site that touches no
+barcode base is a different matter: one wholly inside the integrant is the genome's, and
+one spanning the integrant and a constant handle is equally beyond reach, so both are
+reported rather than refused. The corollary matters for
 what a tool tells a human: a site is the *genome's*, and undesignable, only when it lies
 **wholly inside** the integrant; one that straddles a junction is the design's.
 
