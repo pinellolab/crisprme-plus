@@ -45,6 +45,7 @@ crisprme.py complete-search \
 ## Step 2 — the flanking sequence, for **every** haplotype
 
 ```bash
+mkdir -p flanks          # extract-flanks will NOT create it, and it fails at the END
 crisprme.py extract-flanks \
   --results Results/my_run \
   --reference Genomes/hg38 \
@@ -69,8 +70,8 @@ changes it — re-cut the flanks and pass `--integrant-length` in step 3.
 >
 > `--max-haplotypes 1` keeps one. The sort key is **bearing-first, then carriers** — a
 > haplotype that spells the displayed protospacer always outranks one that does not,
-> however many people carry it. Measured on this run it never chose wrongly in that
-> sense: **0 times out of 33**.
+> however many people carry it. On the smaller run this was measured on it never once
+> chose a non-bearing haplotype over a bearing one.
 >
 > What it *does* cost is the rest of them. One locus here carries four distinct
 > target-bearing haplotypes with 6,808 / 7 / 1 / 1 carriers; at `--max-haplotypes 1` you
@@ -117,6 +118,12 @@ python3 scripts/oligo_library.py \
   --ref-scores Results/my_run/*_integrated_results.tsv \
   --out my_pool.tsv
 ```
+
+`--extra-targets` is **optional** — drop it if you have no unaligned nominations.
+
+Steps 1 and 2 run from the CRISPRme **working directory** (`Genomes/`, `PAMs/`,
+`Results/` are relative to it); this one is a script in the **source tree**. In a conda
+or Docker install it sits beside `crisprme.py`, under `opt/crisprme/scripts/`.
 
 ```
 oligo-library: 1247 sequence(s) from my_run.fa
@@ -293,10 +300,14 @@ python3 scripts/oligo_library.py ... --reserve-barcodes already_ordered.csv
 ```
 
 A molecule in both keeps the barcode it was ordered under; every new one is kept
-`--min-distance` from all of them. On that pair: 185 members kept their ordered barcode,
-45 were new, and the combined 236-barcode pool still resolves at Hamming 5. It accepts
-this tool's TSV or a vendor order in the assay's geometry, and refuses a record of another
-shape by name rather than mis-slicing it.
+`--min-distance` from all of them. The flag is **repeatable**, and it needs to be: on the
+worked run, reserving only the first of two already-ordered pools left one returning
+molecule with a new barcode, because the greedy chain shifts when the member set grows.
+Reserving both pinned **231 of 236** members and generated 5 fresh barcodes, with the
+combined set still resolving at Hamming 5.
+
+It accepts this tool's TSV or a vendor order in the assay's geometry, and refuses a record
+of another shape by name rather than mis-slicing it.
 
 ---
 

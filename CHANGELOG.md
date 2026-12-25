@@ -17,6 +17,14 @@ and the `release-crisprme` skill.
 
 ### Added
 
+- **The build transcript now reconciles.** The first line counts the FASTA's sequences
+  while the loop reads the TSV's rows, and the two differ whenever a haplotype deletes its
+  whole window (10 of 1,257 on the worked run) -- so the printed skips could not be made to
+  add up to the member count. A reviewer auditing the numbers concluded a skip count must
+  be wrong when it was right. A balance line now states
+  `N flank row(s) read - N skipped + N unaligned - N collapsed = N member(s)`, which closes
+  by construction.
+
 - **METHODS and the validation-panel vignette now say that a score is not a carrier.**
   A site can be reported with a real alignment and a real score over a haplotype **nobody
   has**: the variant-aware search assembles it from a genome coding each position's ALT

@@ -646,7 +646,10 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     kept = collections.Counter()
     off_length = collections.Counter()
     padded = collections.Counter()
+    n_rows = 0
+    n_extra = 0
     for rec in read_tsv(flanks):
+        n_rows += 1
         found = (rec.get("target_found") or "").strip().lower()
         hap = rec.get("haplotype", "") or "-"
         allele = "reference" if hap.lower() in ("ref", "reference") else "alternative"
@@ -825,6 +828,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     if extras:
         say("oligo-library: %d unaligned target(s) from %s (no alignment, no score -- "
             "they are carried as given)" % (len(extras), extra_targets_path))
+        n_extra = len(extras)
         members.extend(extras)
 
     # DEDUPLICATED BY SEQUENCE. Two candidates with the identical integrant are one
@@ -970,6 +974,15 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         for row in rows:
             writer.writerow(row)
 
+    # THE TRANSCRIPT MUST RECONCILE. The first line counts the FASTA's sequences, but the
+    # loop reads the TSV's ROWS, and the two differ whenever a haplotype deletes its whole
+    # window (10 of 1,257 on a real run). A reader auditing an order then cannot make the
+    # numbers add up -- measured: a reviewer concluded a skip count must be wrong when it
+    # was right. State the row count and the balance, so the arithmetic closes on the page.
+    _skipped = sum(skipped.values())
+    say("oligo-library: %d flank row(s) read - %d skipped + %d unaligned - %d collapsed "
+        "= %d member(s)" % (n_rows, _skipped, n_extra, dupes,
+                            n_rows - _skipped + n_extra - dupes))
     say("oligo-library: %d member(s) over %d site(s) -> %s"
         % (len(rows), len(sites), out_path))
     return len(rows), len(sites)
