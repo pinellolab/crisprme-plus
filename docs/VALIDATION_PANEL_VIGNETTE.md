@@ -234,7 +234,9 @@ cuts the insert it labels. Checking one strand is not enough.
 not uniform: 27–41 nt here. These are exactly the candidates an indel-aware tool exists to
 surface. `--length-policy drop` makes the pool uniform and loses them; `pad` gives a uniform pool
 *and* keeps the SHORT ones, recording the filler per row — a candidate longer than nominal
-still cannot be padded and is dropped (109 of the 236 here). Which is right is a property of your vector, not of this file.
+still cannot be padded and is dropped -- `pad` gives 147 members here where `variable`
+gives 236, and `drop` gives 118. Which is right is a property of your vector, not of this
+file.
 
 **Identical integrants collapse.** Two candidates with the same integrant are one molecule
 — the read *is* the sequence, so they could not be told apart. Every site a shared molecule

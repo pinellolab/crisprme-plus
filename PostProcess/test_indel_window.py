@@ -1450,11 +1450,18 @@ class TestThePrecomputedSelfTestSaysWhatItChecked(unittest.TestCase):
         self.assertIn("NOT CHECKED", iw.precomputed_status(self.dir, "hg38_HGDP1kG"))
 
     def test_a_current_enrichment_says_OK_and_names_both_windows(self):
+        """And names them the way every other message does. `%s` on the (left, right)
+        tuple printed "windows of (30, 30)" in the ONE line section 18 tells a user to
+        read by hand, while the refusal beside it said 30/30."""
         self._logs("ds", iw.engine_window())
         out = iw.precomputed_status(self.dir, "ds")
         self.assertTrue(out.startswith("OK:"), out)
-        self.assertIn(str(iw.engine_window()), out)
-        self.assertIn(str(iw.OLD_WINDOW), out)
+        self.assertIn(iw.describe(iw.engine_window()), out)
+        self.assertIn(iw.describe(iw.OLD_WINDOW), out)
+        self.assertNotIn("(", out.split("stands in the way")[0].replace("(30,", "X"),
+                         "a raw tuple reached the line a user is told to read: " + out)
+        for raw in (str(iw.engine_window()), str(iw.OLD_WINDOW)):
+            self.assertNotIn(raw, out, "raw tuple %s in: %s" % (raw, out))
 
     def test_the_cli_prints_it_and_still_exits_zero(self):
         self._logs("ds", iw.engine_window())
@@ -1466,6 +1473,33 @@ class TestThePrecomputedSelfTestSaysWhatItChecked(unittest.TestCase):
             sys.stdout = keep
         self.assertEqual(rc, 0)
         self.assertIn("OK:", buf.getvalue())
+
+    def test_logs_that_record_no_fake_indel_do_not_crash_the_search(self):
+        """The one that got through. dataset_window returns None when the logs hold no
+        fake-indel row -- a dataset whose VCFs carry no indel looks exactly like this --
+        and describe(None) raises TypeError, so main() died and the pipeline's precomputed
+        check took the search down with it. CI caught it as StopIteration in
+        test_index_resolution: the search never ran at all.
+
+        Before describe() the line read "windows of None", which was wrong more quietly.
+        There is no window here, so there is no vintage, and OK would claim a check that
+        did not happen."""
+        d = os.path.join(self.dir, "Dictionaries", "log_indels_ds")
+        os.makedirs(d, exist_ok=True)
+        with gzip.open(os.path.join(d, "logchr1.txt.gz"), "wt") as fh:
+            fh.write("CHR\tSAMPLES\trsID\tAF\tindel\tFAKEPOS\trefseq\n")
+        self.assertIsNone(iw.dataset_window(d), "fixture no longer makes a None window")
+        out = iw.precomputed_status(self.dir, "ds")          # must not raise
+        self.assertIn("NOT CHECKED", out)
+        self.assertNotIn("None", out)
+        self.assertIsNone(iw.precomputed_refusal(self.dir, "hg38", "ds"))
+        buf = io.StringIO()
+        keep, sys.stdout = sys.stdout, buf
+        try:
+            rc = iw.main(["indel_window.py", "precomputed", self.dir, "hg38", "ds"])
+        finally:
+            sys.stdout = keep
+        self.assertEqual(rc, 0, "the CLI must not crash the search over an empty log")
 
     def test_a_known_old_enrichment_still_refuses(self):
         """The statement must not have replaced the refusal."""

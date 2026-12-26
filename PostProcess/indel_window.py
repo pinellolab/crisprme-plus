@@ -684,10 +684,23 @@ def precomputed_status(workdir, dataset):
         return ("NOT CHECKED: %s records fake-indel windows of more than one width, "
                 "which means two enrichments. That is reenrichment_refusal's rule, not "
                 "this one's -- run `indel_window.py reenrichment` on it." % log_dir)
+    if got is None:
+        # The logs are THERE and record no fake indel -- a dataset whose VCFs carry none,
+        # or one whose indel pass wrote nothing. There is no window to read, so there is
+        # no vintage to judge; saying OK here would claim a check that did not happen,
+        # and the previous wording said "windows of None".
+        return ("NOT CHECKED: %s records no fake indel, so it states no window and there "
+                "is no vintage to read from it. A dataset whose VCFs carry no indel looks "
+                "exactly like this; so does an indel pass that wrote nothing."
+                % log_dir)
+    # describe(), as every other message here does. Raw %s on the (left, right) tuple
+    # printed "windows of (30, 30)" in the ONE line a user is told to read by hand
+    # (TROUBLESHOOTING section 18: "Read the line it prints, not the exit status"),
+    # while the refusal beside it, the docs and METHODS all say 30/30.
     return ("OK: %r was enriched with fake-indel windows of %s; the installed CRISPRitz "
             "writes %s, and the lossy SNP dictionary this checks for is %s. Nothing here "
             "stands in the way of a search."
-            % (dataset, got, engine_window(), OLD_WINDOW))
+            % (dataset, describe(got), describe(engine_window()), describe(OLD_WINDOW)))
 
 
 def precomputed_refusal(workdir, genome, dataset, libraries=()):

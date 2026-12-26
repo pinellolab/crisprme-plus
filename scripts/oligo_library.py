@@ -1544,7 +1544,8 @@ def main(argv=None):
                         "extending them with --pad-with, which is NOT genomic sequence "
                         "and is recorded in the pad_added column; a candidate LONGER "
                         "than the nominal length cannot be padded and is still dropped "
-                        "(109 of the delivered 236). Which one is right is a property of "
+                        "(on the delivered run: 236 members under 'variable', 147 under "
+                        "'pad', 118 under 'drop'). Which one is right is a property of "
                         "your vector, so there is no safe default beyond keeping "
                         "everything and saying so.")
     p.add_argument("--pad-with", default="A",

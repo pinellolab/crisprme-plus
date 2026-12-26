@@ -265,6 +265,35 @@ class TheVersionSweepComparesLikeWithLike(unittest.TestCase):
         self.assertEqual(header.group(1), version.group(1),
                          "the Dockerfile's header comment names another release than crisprme.py")
 
+    def test_methods_names_this_release_everywhere_in_its_own_opening_sentence(self):
+        """METHODS.md opens by telling the reader which label this release's changes carry.
+        The sentence spans two lines and names the version THREE times -- "is X", "since X",
+        and the bare "X" that the per-change markers actually use. A sweep that edits by
+        line, or by the longest matching phrase, moves the first two and leaves the third:
+        2.10.3 shipped to a release gate reading 'the current release is 2.10.3, whose
+        changes are marked "since 2.10.3" or "2.10.2"', which points a reader at a section
+        saying nothing changed. Every tag from v2.10.0 on pairs the number with itself.
+
+        docs/RELEASE_CHECKLIST.md Gate A names METHODS.md a release surface and forbids a
+        stale string of an earlier release outside historical context -- "the previous
+        release's above all". Nothing enforced it; this does.
+        """
+        version = re.search(r'^version = "(\d+\.\d+\.\d+)"',
+                            (REPO / "crisprme.py").read_text(encoding="utf-8"), flags=re.M)
+        self.assertIsNotNone(version, "crisprme.py has no version line")
+        v = version.group(1)
+        methods = (REPO / "METHODS.md").read_text(encoding="utf-8")
+        m = re.search(r"the current release is (\d+\.\d+\.\d+), whose changes are\s+"
+                      r'marked "since (\d+\.\d+\.\d+)" or\s+"(\d+\.\d+\.\d+)"', methods)
+        self.assertIsNotNone(
+            m, "METHODS.md's opening no longer has the 'current release is X, whose "
+               "changes are marked ...' sentence this checks -- if it was reworded, "
+               "reword this test with it rather than deleting it")
+        self.assertEqual([m.group(1), m.group(2), m.group(3)], [v, v, v],
+                         "METHODS.md's opening sentence names %s / %s / %s where "
+                         "crisprme.py says %s -- the version sweep missed an occurrence"
+                         % (m.group(1), m.group(2), m.group(3), v))
+
     def test_the_release_docs_bump_the_header_and_nothing_else_of_the_dockerfile(self):
         """RELEASING.md and the release skill said the Dockerfile carries no CRISPRme version
         (the skill: 'Dockerfile -> nothing', and a bump whose diff 'must show ONLY
