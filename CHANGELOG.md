@@ -13,7 +13,7 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
-## [2.10.3] - 2026-12-25
+## [2.10.3] - 2026-12-26
 
 ### Added
 
