@@ -202,7 +202,8 @@ be judged by and is skipped. On this run it is the difference between 224 member
 | forbidden sites | BsmBI `CGTCTC` **and `GAGACG`**, PacI, AsiSI — both strands | Golden Gate |
 
 Hamming ≥ 5 means a read with up to **two** substitutions still resolves to one member.
-At 14 nt the generator produces 5,000 barcodes in ~29 s; at 9 nt it tops out near 105,
+At 14 nt the generator produces 5,000 barcodes in ~29 s; at 9 nt it carries 103 and
+refuses at 104,
 which is why the length was raised. (Barcodes are a deterministic function of each
 candidate's identity, so that capacity depends on the candidate *names* as well as the
 constraints — and so re-running the build gives the same candidate the same barcode,
@@ -308,7 +309,7 @@ It reads a pool back and recomputes every requirement from the sequences — bar
 pairwise Hamming, GC, homopolymer runs inside the barcode **and across both junctions**,
 restriction sites on either strand of every oligo, oligo length, the read layout, the
 exact construction, the reference gate and the controls. Exit 1 if any required check
-fails: **22 of 22** on this pool.
+fails: **24 of 24** on this pool.
 
 A restriction site is classified by **what it touches**, because that decides whether
 anything can be done about it. One touching the barcode is the barcode's and **fails**
@@ -317,8 +318,9 @@ straddling the integrant and a constant handle — is beyond any barcode's reach
 reported as `D5-dna INFO`, never a failure. Failing an order on the second asks for a
 redraw that cannot help.
 
-A vendor order gets **18 of 18**, not 18 of 22: five checks (`D8`, `D9`, `D10`, `T1`,
-`T2`) need columns only this tool's TSV carries, so they are not run rather than passed.
+A vendor order gets **21 of 21**, not 21 of 24: three checks (`D8`, `D10`, `T1`) need
+columns only this tool's TSV carries, so they are not run rather than passed, and `D9`
+and `T2` fall back to INFO. A total is only comparable against another of the same shape.
 
 It reads only the delivered file, so it can audit a pool **this tool did not build** — a
 vendor order (`Name,Sequence` CSV or FASTA) in the assay's geometry works too. That is the

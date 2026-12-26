@@ -1396,6 +1396,28 @@ class APrecomputedRefusalOnlyFiresOnTheKnownOldVintage(unittest.TestCase):
         self._logs(iw.OLD_WINDOW)
         self.assertIsNotNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
 
+    def test_an_install_whose_own_crispritz_is_the_old_one_is_not_refused(self):
+        """`or engine == OLD_WINDOW`. Without it the refusal would read "records 25/27,
+        where the installed CRISPRitz writes 25/27" and point at nothing -- there is no
+        newer enrichment available to that install. Unreachable without a stub, because
+        engine_window() needs a crispritz on PATH."""
+        self._logs(iw.OLD_WINDOW)
+        with mock.patch.object(iw, "engine_window", lambda *a, **k: iw.OLD_WINDOW):
+            self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+    def test_a_sites_only_dataset_is_not_judged_on_its_kits_indel_logs(self):
+        """Its logs come from an enriched-genome kit, not from an enrichment of its
+        VCFs, so their window says nothing about which CRISPRitz wrote the SNP
+        dictionary -- and reenrichment_refusal's own rule is that such a kit is KEPT.
+        Judging it here would tell a user to remove the very logs the other refusal
+        tells them to put back."""
+        self._logs(iw.OLD_WINDOW)
+        self.assertIsNotNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+        with mock.patch.object(iw, "sites_only", lambda *a, **k: True):
+            self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+            self.assertIn("NOT APPLICABLE",
+                          iw.precomputed_status(self.tmp, self.DS))
+
 
 class TestThePrecomputedSelfTestSaysWhatItChecked(unittest.TestCase):
     """docs/PRECOMPUTED_INDEXES.md and docs/TROUBLESHOOTING.md both tell the reader

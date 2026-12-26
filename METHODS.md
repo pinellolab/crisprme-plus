@@ -2938,10 +2938,12 @@ the pool builder declines to emit it rather than conflate them.
 — either this tool's output or a vendor order, so a pool from another tool can be audited
 too. Both rules below were found by comparing a pool this project built against one an
 independent group designed from the same candidate list: the checker scored the other
-pool 18/18 and ours 18/21, and all three failures were real. (Those two totals are not
-like for like. A vendor order carries no CRISPRme columns, so five checks that need this
-tool's TSV -- D8, D9, D10, T1, T2 -- cannot run on it and 18 is the whole set available;
-on this project's own TSV the set is 22.)
+pool 18/18 and ours 18/21, and all three failures were real. (Those two totals were not
+like for like, which is a trap the totals invite: a vendor order carries no CRISPRme
+columns, so the checks that need this tool's TSV -- D8, D10, T1, and the fallbacks of D9
+and T2 -- cannot run on it, and its denominator is smaller for that reason alone. The set
+has since grown; what matters is that a total is only comparable against another of the
+same shape.)
 
 *A reference counterpart is judged on the REFERENCE score, not on whether it spells the
 variant's protospacer.* `extract-flanks`' `target_found` asks whether a sequence spells

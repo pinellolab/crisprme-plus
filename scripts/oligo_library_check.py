@@ -128,9 +128,14 @@ def load_pool(path):
         with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
             rows = list(csv.DictReader([l for l in fh if not l.startswith("#")],
                                        delimiter="\t"))
-        return [{"name": r["candidate_id"], "barcode_rev": r["barcode"],
-                 "barcode_sense": rc(r["barcode"]), "target": r["integrant"].upper(),
-                 "oligo": r["reverse_oligo"], "row": r} for r in rows]
+        # UPPERCASED HERE, once. A pool written in lower case is the same molecules,
+        # but every test below compares against upper-case constants, so it used to be
+        # diagnosed as a GC of 0.000 and a geometry that does not match -- a wrong
+        # answer with a confident label, on a file that is in fact fine.
+        return [{"name": r["candidate_id"], "barcode_rev": r["barcode"].strip().upper(),
+                 "barcode_sense": rc(r["barcode"].strip().upper()),
+                 "target": r["integrant"].strip().upper(),
+                 "oligo": r["reverse_oligo"].strip().upper(), "row": r} for r in rows]
     # vendor order: CSV with Name,Sequence[,...] or FASTA
     oligos = []
     if path.lower().endswith((".fa", ".fasta")):
@@ -145,6 +150,7 @@ def load_pool(path):
                 buf.append(line)
         if name:
             oligos.append((name, "".join(buf)))
+        oligos = [(nm, sq.strip().upper()) for nm, sq in oligos]
     else:
         with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
             rdr = csv.DictReader(fh)
@@ -224,6 +230,15 @@ def main(argv=None):
     R = Report()
     n = len(P)
     print("pool: %s   %d member(s)" % (os.path.basename(args.panel), n))
+    # AN EMPTY POOL IS NOT A PASSING POOL. Every check below is vacuously true of no
+    # members, and min() over no pairs raised an uncaught ValueError anyway -- a
+    # traceback reads as a broken tool, not as "you have nothing to order".
+    if not P:
+        raise SystemExit(
+            "%s holds no members. Nothing can be checked, and an empty pool is not a "
+            "pool that passed -- if this is our TSV, every row may have been filtered "
+            "out; if it is a vendor order, check the Name and Sequence columns."
+            % args.panel)
 
     # ---------------- Dan: the barcode spec ----------------
     lens = sorted({len(p["barcode_rev"]) for p in P})
@@ -258,6 +273,26 @@ def main(argv=None):
     bad = [p["name"] for p in P if maxhomo(p["barcode_rev"]) > MAX_HOMO]
     R.add("D4", "Dan", "homopolymer <= %d inside the barcode" % MAX_HOMO, not bad,
           "max run %d, %d violation(s)" % (max(maxhomo(b) for b in bcs), len(bad)))
+
+    # AN AMBIGUITY CODE IS A MIXTURE, NOT A MOLECULE. An N in an oligo is 4 molecules
+    # ordered under one name and one barcode; the builder refuses one, and an auditor
+    # that passes a pool holding one is worse than no auditor. (A pool written in lower
+    # case is fine -- load_pool uppercases.)
+    nonacgt = sorted({(p["name"], ch) for p in P for ch in set(p["oligo"])
+                      if ch not in "ACGT"})
+    R.add("D7", "Dan", "every ordered base is A, C, G or T", not nonacgt,
+          "%d oligo(s) carry an ambiguity code%s"
+          % (len({x[0] for x in nonacgt}),
+             "  e.g. " + str(nonacgt[:3]) if nonacgt else ""))
+
+    # TWO MOLECULES WITH ONE SEQUENCE CANNOT BE TOLD APART, because the read IS the
+    # sequence. The builder collapses them into one member; a pool from another tool may
+    # not, and the two would then split the reads of one molecule between two names.
+    integ = Counter(p["target"] for p in P)
+    dupi = sorted(k for k, c in integ.items() if c > 1)
+    R.add("D2d", "Dan", "integrants are distinct (the read IS the sequence)", not dupi,
+          "%d distinct of %d%s" % (len(integ), n,
+                                   "  e.g. " + str(dupi[:2]) if dupi else ""))
 
     # ---------------- Dan: restriction sites, both strands ----------------
     for nm, site in sorted(FORBIDDEN.items()):

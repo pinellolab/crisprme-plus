@@ -44,6 +44,22 @@ and the `release-crisprme` skill.
   own panel and carries no denominator, what each `allele` value means, and what `notes`
   can hold. A column of bare numbers invites the wrong unit.
 
+- **Three more things `oligo_library_check.py` would have passed.** It is the auditor
+  shipped to catch the builder being wrong, so "the builder would never emit that" is not
+  an answer — the pools it exists to read come from other tools. A pool with an `N` in an
+  oligo or a barcode scored full marks: an ambiguity code is 4ⁿ molecules under one name
+  and one barcode, and the builder refuses one (`D7`). Two members with the identical
+  integrant scored full marks: the read *is* the sequence, so they split one molecule's
+  reads between two names, and the builder collapses them (`D2d`). An empty pool scored
+  full marks on the way to an uncaught `ValueError` from `min()` over no pairs; it is now
+  refused, because no members is not a pool that passed.
+
+- **A pool written in lower case is the same pool.** The vendor-CSV path uppercased; the
+  FASTA path and our own TSV's `barcode` / `integrant` / `reverse_oligo` columns did not,
+  so the same molecules were diagnosed as `D3 ... GC in [0.40, 0.60] FAIL 0.000-0.000`
+  and a geometry that does not match — a wrong answer with a confident label on a file
+  that is fine.
+
 - **`oligo_library_check.py` checks that two molecules do not share a name** (`D2c`). The
   name is the only handle the vendor, the plate map and the sequencing readout share; a
   delivered pool once had **219 members under 207 names**. The builder has refused this
@@ -158,6 +174,18 @@ and the `release-crisprme` skill.
   none, and the header printed `the integrant is 0 nt -- 3 nt upstream + 20 nt protospacer
   + 3 nt PAM + 6 nt downstream` under a heading reading *THE GEOMETRY IS THE PAPER'S*,
   describing a pool that does not exist in the file a vendor is sent.
+
+- **A test that could not fail, and five branches no test reached.** The guard for
+  `--reserve-barcodes`' own promise — that a new barcode is held clear of every reserved
+  one — asserted a Hamming distance that one reserved barcode and a hash-derived 14-mer
+  satisfy by chance: deleting `reserved=` from the generator call left all 68 tests green.
+  It now reserves the draw the generator would otherwise make. Also now covered: the
+  adopted-barcode NOTE's *junction* half (a barcode can be fine in isolation and wrong
+  against this integrant — the whole reason the generator takes a context), the
+  `sites_only` exemption, the escape for an install whose own CRISPRitz is the old one,
+  and `oligo_library_check`'s too-short-to-hold-a-barcode refusal. The 9 nt capacity
+  ceiling is pinned at both ends (carries 103, refuses at 104) instead of only at 200,
+  where it could drift anywhere underneath.
 
 - **Eight tests never ran when their file was run directly.** `if __name__ == "__main__"`
   sat mid-file in `test_oligo_library.py` and `test_indel_window.py`, with test classes

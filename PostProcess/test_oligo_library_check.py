@@ -122,7 +122,10 @@ class TestItPassesAPoolThatMeetsTheSpec(CheckFixture):
     def test_a_clean_pool_passes(self):
         code, text = self._run(self._csv(self.GOOD))
         self.assertEqual(code, 0, text)
-        self.assertIn("required checks passed", text)
+        # NOT just "required checks passed": the renderer prints that string in BOTH
+        # cases -- a failing run reads "17 of 18 required checks passed   >>> 1 FAILED".
+        self.assertRegex(text, r"\b(\d+) of \1 required checks passed")
+        self.assertNotIn(">>>", text)
         self.assertNotIn("FAIL", text)
 
 
@@ -331,6 +334,78 @@ class TestTwoMoleculesCannotShareAName(CheckFixture):
         code, text = self._run(self._csv(self.GOOD))
         self.assertEqual(self.verdict(text, "D2c"), "PASS", text)
         self.assertEqual(code, 0)
+
+
+class TestWhatAPoolMustNotGetAwayWith(CheckFixture):
+    """Constructed defects the checker did NOT claim to catch, each one a thing a lab
+    would act on. A pool from another tool is exactly what this script exists to audit,
+    so "the builder would never emit that" is not an answer."""
+
+    def test_an_ambiguity_code_fails(self):
+        bad = list(self.GOOD)
+        bad[0] = ("ACGNNAAACCCCGGGGTTTTAAAATGGGATTAC", "AGTGGCGTATCCAT")
+        code, text = self._run(self._csv(bad))
+        self.assertEqual(self.verdict(text, "D7"), "FAIL", text)
+        self.assertEqual(code, 1)
+
+    def test_an_ambiguity_code_in_the_barcode_fails(self):
+        bad = list(self.GOOD)
+        bad[0] = (bad[0][0], "AGTGGCGTATCCNN")
+        code, text = self._run(self._csv(bad))
+        self.assertEqual(self.verdict(text, "D7"), "FAIL", text)
+        self.assertEqual(code, 1)
+
+    def test_two_members_with_one_integrant_fail(self):
+        bad = list(self.GOOD)
+        bad[1] = (bad[0][0], bad[1][1])      # same target, different barcode
+        code, text = self._run(self._csv(bad))
+        self.assertEqual(self.verdict(text, "D2d"), "FAIL", text)
+        self.assertEqual(code, 1)
+
+    def test_our_own_tsv_written_in_lower_case_is_the_same_pool(self):
+        """It is the same molecules. It used to be diagnosed as GC 0.000 and a geometry
+        that does not match -- a wrong answer with a confident label. The vendor-CSV path
+        already uppercased; the TSV columns and the FASTA path did not."""
+        p = os.path.join(self.dir, "lower.tsv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(["candidate_id", "allele", "barcode", "integrant",
+                                "integrant_length", "reverse_oligo", "target_found",
+                                "is_control", "chrom", "target_start"]) + "\n")
+            for i, (t, b) in enumerate(self.GOOD):
+                fh.write("\t".join(["m%d" % i, "alternative", b.lower(), t.lower(),
+                                    str(len(t)), _oligo(t, b).lower(), "yes",
+                                    "on-target" if i == 0 else "-",
+                                    "chr1", str(100 + i)]) + "\n")
+        code, text = self._run(p)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.verdict(text, "D3"), "PASS", text)
+        self.assertEqual(self.verdict(text, "J1"), "PASS", text)
+
+    def test_a_lower_case_fasta_is_the_same_pool(self):
+        p = os.path.join(self.dir, "lower.fa")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            for i, (t, b) in enumerate(self.GOOD):
+                fh.write(">m%d\n%s\n" % (i, _oligo(t, b).lower()))
+        code, text = self._run(p)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.verdict(text, "D3"), "PASS", text)
+
+    def test_an_empty_pool_is_refused_not_passed(self):
+        p = os.path.join(self.dir, "empty.csv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\n")
+        with self.assertRaises(SystemExit) as cm:
+            self._run(p)
+        self.assertIn("no members", str(cm.exception))
+
+    def test_an_oligo_too_short_to_hold_a_target_is_refused(self):
+        p = os.path.join(self.dir, "short.csv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\nx,%s\n"
+                     % (ck.FWD_HANDLE + "ACGTACGTAC" + ck.REV_HANDLE))
+        with self.assertRaises(SystemExit) as cm:
+            self._run(p)
+        self.assertIn("too short to hold a target", str(cm.exception))
 
 
 if __name__ == "__main__":

@@ -342,14 +342,21 @@ class TestTheBarcodes(LibraryFixture):
         """The whole reason the tBC grew from the paper's 9 nt.
 
         Lin predicted (Slack 2026-12-21) that 9 nt "maxes out at ~134 barcodes at
-        Hamming >= 5" once GC and homopolymer filters apply. Measured here: it refuses
-        at 103. So 9 nt cannot carry even a 200-member pool, let alone the 1k-10k ones
-        this is for -- and it REFUSES rather than quietly relaxing a constraint the
-        wet lab asked for, which is the behaviour that makes the number trustworthy.
+        Hamming >= 5" once GC and homopolymer filters apply. Measured here, by binary
+        search over the same names: it CARRIES 103 and REFUSES at 104. So 9 nt cannot
+        carry even a 200-member pool, let alone the 1k-10k ones this is for -- and it
+        refuses rather than quietly relaxing a constraint the wet lab asked for, which
+        is the behaviour that makes the number trustworthy. The two numbers are pinned
+        below, because an assertion only at 200 lets the ceiling drift anywhere under it.
         """
         self.assertEqual(al.DEFAULT_BARCODE_LENGTH, 14)
+        names = ["c%d" % i for i in range(200)]
+        self.assertEqual(len(set(al.barcodes(103, 9, al.DEFAULT_AVOID, names[:103]))),
+                         103)
         with self.assertRaises(al.LibraryError):
-            al.barcodes(200, 9, al.DEFAULT_AVOID, ["c%d" % i for i in range(200)])
+            al.barcodes(104, 9, al.DEFAULT_AVOID, names[:104])
+        with self.assertRaises(al.LibraryError):
+            al.barcodes(200, 9, al.DEFAULT_AVOID, names)
         # and 14 nt carries it comfortably
         got = al.barcodes(200, 14, al.DEFAULT_AVOID, ["c%d" % i for i in range(200)])
         self.assertEqual(len(set(got)), 200)
@@ -766,6 +773,73 @@ class TestExtendingAnAlreadyOrderedPool(LibraryFixture):
                                 al.DEFAULT_MIN_DISTANCE)
         self.assertTrue(any("kept the barcode they were ordered under" in m
                             for m in msgs), msgs)
+        self.assertIn("ALREADY-ORDERED", keep["notes"])
+        self.assertNotIn("ALREADY-ORDERED", new["notes"])
+        self.assertNotIn(new["barcode"], {first[0]["barcode"]})
+
+    def test_a_new_member_does_not_take_a_barcode_already_spoken_for(self):
+        """Dropping `reserved=` from build()'s call to the generator left every other
+        assertion in this class green: one reserved barcode and a hash-derived 14-mer
+        land ~10 apart by chance, so nothing could see whether the generator had been
+        told. Reserve the draw it WOULD make, under a different molecule, and it has to
+        pick something else."""
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, plain, _m, _t = self._run(rows, {"a": INTEGRANT})
+        taken = plain[0]["barcode"]
+
+        other = "TTA" + "AAAACCCCGGGGTTTTAAAA" + "AGG" + "CCGTAC"
+        p = os.path.join(self.dir, "ordered.csv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\nelsewhere,%s\n"
+                     % (al.DEFAULT_REVERSE_HEAD + al._revcomp(other) + taken
+                        + al.DEFAULT_REVERSE_TAIL))
+        _res2, out2, _m2, _t2 = self._run(rows, {"a": INTEGRANT}, reserve_paths=[p])
+        self.assertEqual(len(out2), 1)
+        self.assertNotEqual(out2[0]["barcode"], taken,
+                            "a barcode already on another molecule was handed out again")
+        self.assertGreaterEqual(al._hamming(out2[0]["barcode"], taken),
+                                al.DEFAULT_MIN_DISTANCE)
+
+    def test_the_reserved_set_really_displaces_a_draw(self):
+        """The distance assertion above passes WITHOUT the reserved set: one barcode and
+        a hash-derived 14-mer land ~10 apart by chance, so it cannot see whether the
+        generator was told about the reservation at all. This can: reserve the draw the
+        generator would otherwise have made, and require a different one.
+        """
+        names = ["only"]
+        would = al.barcodes(1, al.DEFAULT_BARCODE_LENGTH, al.DEFAULT_AVOID, names)
+        instead = al.barcodes(1, al.DEFAULT_BARCODE_LENGTH, al.DEFAULT_AVOID, names,
+                              reserved=[would[0]])
+        self.assertNotEqual(instead[0], would[0],
+                            "the generator re-used a barcode it was told was taken")
+        self.assertGreaterEqual(al._hamming(instead[0], would[0]),
+                                al.DEFAULT_MIN_DISTANCE)
+
+    def test_an_adopted_barcode_that_fails_only_at_its_junctions_is_flagged(self):
+        """The other half of the adopted-barcode NOTE. A barcode can be fine in
+        isolation and wrong against THIS integrant -- that is the whole reason the
+        generator takes a context, and nothing covered it."""
+        bad = None
+        for cand in ("TTCGATCGATCGAT", "ACGATCGATCGATC", "GATCGATCGATCGA"):
+            if (al._barcode_ok(cand, al.DEFAULT_AVOID, al.DEFAULT_GC_LO,
+                               al.DEFAULT_GC_HI, al.DEFAULT_MAX_HOMOPOLYMER)
+                    and not al._junction_ok(cand, al._revcomp(INTEGRANT),
+                                            al.DEFAULT_REVERSE_TAIL, al.DEFAULT_AVOID,
+                                            al.DEFAULT_MAX_HOMOPOLYMER)):
+                bad = cand
+                break
+        self.assertIsNotNone(bad, "no fixture barcode isolates the junction rule")
+        p = os.path.join(self.dir, "ordered.csv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\nx,%s\n"
+                     % (al.DEFAULT_REVERSE_HEAD + al._revcomp(INTEGRANT) + bad
+                        + al.DEFAULT_REVERSE_TAIL))
+        _res, out, msgs, _t = self._run([_flank(fid="a", hap="hap1", found="yes")],
+                                        {"a": INTEGRANT}, reserve_paths=[p])
+        self.assertEqual(out[0]["barcode"], bad, "it must still be kept")
+        note = [m for m in msgs if "does not meet" in m]
+        self.assertTrue(note, msgs)
+        self.assertIn("junctions it makes with THIS integrant", note[0])
 
     def test_an_order_of_another_shape_is_refused_not_mis_sliced(self):
         p = os.path.join(self.dir, "bad.csv")
