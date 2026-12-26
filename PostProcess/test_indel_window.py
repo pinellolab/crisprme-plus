@@ -1450,11 +1450,18 @@ class TestThePrecomputedSelfTestSaysWhatItChecked(unittest.TestCase):
         self.assertIn("NOT CHECKED", iw.precomputed_status(self.dir, "hg38_HGDP1kG"))
 
     def test_a_current_enrichment_says_OK_and_names_both_windows(self):
+        """And names them the way every other message does. `%s` on the (left, right)
+        tuple printed "windows of (30, 30)" in the ONE line section 18 tells a user to
+        read by hand, while the refusal beside it said 30/30."""
         self._logs("ds", iw.engine_window())
         out = iw.precomputed_status(self.dir, "ds")
         self.assertTrue(out.startswith("OK:"), out)
-        self.assertIn(str(iw.engine_window()), out)
-        self.assertIn(str(iw.OLD_WINDOW), out)
+        self.assertIn(iw.describe(iw.engine_window()), out)
+        self.assertIn(iw.describe(iw.OLD_WINDOW), out)
+        self.assertNotIn("(", out.split("stands in the way")[0].replace("(30,", "X"),
+                         "a raw tuple reached the line a user is told to read: " + out)
+        for raw in (str(iw.engine_window()), str(iw.OLD_WINDOW)):
+            self.assertNotIn(raw, out, "raw tuple %s in: %s" % (raw, out))
 
     def test_the_cli_prints_it_and_still_exits_zero(self):
         self._logs("ds", iw.engine_window())

@@ -2,7 +2,7 @@
 
 This document describes the methods introduced in **CRISPRme+** (the 2.3 through 2.10
 line: the current release is 2.10.3, whose changes are marked "since 2.10.3" or
-"2.10.2"; 2.10.1's carry its own number, and so on back), intended as a self-contained technical reference and as
+"2.10.3"; 2.10.2's and 2.10.1's carry their own numbers, and so on back), intended as a self-contained technical reference and as
 source material for the Methods section of the manuscript. It focuses on what is **new or
 changed** relative to the original CRISPRme (Cancellieri, Zeng, Lin et al.,
 *Nature Genetics* 2023); the core enumeration of candidate off-targets by

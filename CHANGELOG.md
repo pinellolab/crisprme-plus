@@ -24,8 +24,10 @@ and the `release-crisprme` skill.
   while looking exactly like a pool whose references all scored low: the build exits 0,
   the header says `0 reference`, and `oligo_library_check`'s D9 passes *because* having no
   reference members satisfies it. Measured: stripping the `chr` prefix from the worked
-  run's table takes it from 236 members with 102 reference to **127 with none**, green on
-  both tools. A partial join below half now warns for the same reason.
+  run's table takes it from 236 members with 103 reference to **136 with 1** -- and that
+  one is the on-target control, which the gate exempts, so every site that had an internal
+  control loses it. Both tools stay green: the build exits 0 and the checker passes 24 of
+  24. A partial join below half now warns for the same reason.
 
 - **The pool's header records the reference gate**, which is the one input that changes
   *who is in the pool*: `--ref-scores` is worth **12 members** on the worked run
@@ -44,6 +46,16 @@ and the `release-crisprme` skill.
   own panel and carries no denominator, what each `allele` value means, and what `notes`
   can hold. A column of bare numbers invites the wrong unit.
 
+- **A release-surface guard for `METHODS.md`'s opening sentence.** It names the version
+  three times — "is X", "since X", and the bare "X" the per-change markers use — across
+  two lines, so a sweep that edits by line or by longest-matching-phrase moves two and
+  leaves one. This release reached its own pre-tag gate reading *"the current release is
+  2.10.3, whose changes are marked 'since 2.10.3' or '2.10.2'"*, which points a reader at
+  a section saying nothing changed. `docs/RELEASE_CHECKLIST.md` Gate A has always named
+  METHODS a release surface and forbidden a stale earlier version there — "the previous
+  release's above all" — and nothing enforced it. Now `test_install_from_source` does,
+  beside the Dockerfile-header check it already made.
+
 - **Three more things `oligo_library_check.py` would have passed.** It is the auditor
   shipped to catch the builder being wrong, so "the builder would never emit that" is not
   an answer — the pools it exists to read come from other tools. A pool with an `N` in an
@@ -53,6 +65,12 @@ and the `release-crisprme` skill.
   reads between two names, and the builder collapses them (`D2d`). An empty pool scored
   full marks on the way to an uncaught `ValueError` from `min()` over no pairs; it is now
   refused, because no members is not a pool that passed.
+
+- **The `precomputed` self-test printed a raw Python tuple.** Its `OK:` line read
+  `windows of (30, 30)` where the refusal beside it, `docs/TROUBLESHOOTING.md` §18 and
+  METHODS all say `30/30` — in the one line §18 tells a user to read by hand ("Read the
+  line it prints, not the exit status"). Every other message in the module already went
+  through `describe()`.
 
 - **A pool written in lower case is the same pool.** The vendor-CSV path uppercased; the
   FASTA path and our own TSV's `barcode` / `integrant` / `reverse_oligo` columns did not,
@@ -271,7 +289,9 @@ and the `release-crisprme` skill.
 - **`oligo_library.py`'s reference gate never ran, and its barcodes ignored their
   neighbours.** Four defects, found by comparing a pool this script built against one an
   independent group designed from the same candidate list — member by member — and all
-  four reproduced on a real 12,246,559-row search.
+  four reproduced on a real 12,246,559-row search. (That is the run made before the stale
+  genotype store was found, which is where the four were caught; the corrected search of
+  the same guide and parameters reports 12,297,250.)
   **The reference gate was unreachable.** The bearing test ran first and discarded any row
   not spelling the row's *displayed* protospacer, which a reference row at a
   variant-created site always fails — the very fact the counterpart exists to measure. So
