@@ -1,14 +1,20 @@
 # From a CRISPRme+ run to an orderable oligo pool
 
-A worked example, end to end, on a real guide: **SBDSP1** (`ACTGAAATCTGTAAGCAGGC`),
-searched against HGDP + 1000 Genomes. Every number below is from that run, not an
-illustration.
+Three commands, for **any** guide. The worked numbers are from a real run — **SBDSP1**
+(`ACTGAAATCTGTAAGCAGGC`) against HGDP + 1000 Genomes, NRR PAM, 6 mismatches, 1 DNA +
+1 RNA bulge, `--max-total-edits 8`, `--per-sample`. That search took ~36 h and produced
+a **12,297,250-row** `integrated_results.tsv`. Every number below is measured from it.
 
-This is the path for **stand-in** assays — ABSOLVE-seq, ONE-seq and the like — which
-do not amplify the genome. They *synthesise* each candidate off-target as a short
-oligo, put the pool into cells, edit, and sequence. The consequence that matters:
-**a haplotype nobody carries is as testable as one a cell line already has**, which is
-the half of the validation problem a carrier roster cannot reach.
+> An independent run of the same guide at the same parameters, on another machine and a
+> different CRISPRme version, reported **12,297,246** rows — four apart in 12.3 million.
+> That is what agreement looks like, and it is worth establishing before trusting any
+> number downstream.
+
+This is the path for **stand-in** assays — ABSOLVE-seq, ONE-seq and the like — which do
+not amplify the genome. They *synthesise* each candidate off-target as a short oligo, put
+the pool into cells, edit, and sequence. The consequence that matters: **a haplotype
+nobody carries is as testable as one a cell line already has**, which is the half of the
+validation problem a carrier roster cannot reach.
 
 > Amplicon-seq is a different path. It needs primers around a genomic locus in real
 > carriers, so it starts from `scripts/carrier_roster.py` and
@@ -18,57 +24,80 @@ the half of the validation problem a carrier roster cannot reach.
 
 ## Step 1 — the search
 
-Nothing special; this is an ordinary `complete-search`.
+Nothing special; this is an ordinary `complete-search`. Use **your** guide, PAM and edit
+budget — the pool inherits whatever the search found, so this is where the panel's scope
+is actually decided.
 
 ```bash
 crisprme.py complete-search \
   --genome Genomes/hg38 \
   --vcf list_vcf.txt --samplesID list_samplesID.txt \
-  --pam PAMs/20bp-NRG-SpCas9.txt --guide guide.txt \
+  --pam PAMs/20bp-NRR-SpCas9.txt --guide guide.txt \
   --annotation Annotations/dhs+encode_screenv4+gencode+cosmic.hg38.bed.gz \
   --gene_annotation Annotations/gencode.protein_coding.bed.gz \
   --index-path genome_library --per-sample \
-  --mm 4 --bDNA 1 --bRNA 1 --max-total-edits 6 \
-  --thread 16 --output my_run
+  --mm 6 --bDNA 1 --bRNA 1 --max-total-edits 8 \
+  --thread 192 --output my_run
 ```
+
+`--per-sample` is required: without it there are no haplotypes to extract in step 2.
 
 ## Step 2 — the flanking sequence, for **every** haplotype
 
 ```bash
+mkdir -p flanks          # extract-flanks will NOT create it, and it fails at the END
 crisprme.py extract-flanks \
   --results Results/my_run \
   --reference Genomes/hg38 \
-  --pam-file PAMs/20bp-NRG-SpCas9.txt \
+  --pam-file PAMs/20bp-NRR-SpCas9.txt \
   --block highest_CRISPR_BULGE \
-  --filter 'col("CRISPR_BULGE_score_(highest_CRISPR_BULGE)") >= 0.0002' \
+  --filter 'col("CRISPR_BULGE_score_(highest_CRISPR_BULGE)") >= CB_SENSITIVE' \
   --upstream 3 --downstream 6 --orientation guide \
   --max-haplotypes 0 \
-  --out flanks/sbdsp1
+  --out flanks/my_run
 ```
 
-`3 + 23 + 6` is the ABSOLVE-seq integrant: 3 nt upstream, the protospacer + PAM, 6 nt
-downstream. It is `extract-flanks`' own default window.
+`CB_SENSITIVE` is the fitted 95%-recall CRISPR-Bulge operating point (0.00019 today),
+read from `cb_operating_point` rather than written as a number, so the filter still means
+the same thing after a re-fit.
 
-> **`--max-haplotypes 0` is the important flag.** It writes one flank per *distinct
-> observed haplotype*, each with its carriers. On this run:
+`3 + 23 + 6` is the ABSOLVE-seq integrant: 3 nt upstream, the protospacer + PAM, 6 nt
+downstream. It is `extract-flanks`' own default window. A different spacer or PAM length
+changes it — re-cut the flanks and pass `--integrant-length` in step 3.
+
+> ### `--max-haplotypes 0` is the flag that matters
 >
-> ```
-> 416 sequence(s) for 155 row(s); 118 row(s) have more than one distinct
-> haplotype, 77 have more than one distinct ALT sequence
-> ```
+> It writes one flank per *distinct observed haplotype*, each with its carriers. On the
+> worked run: **1,247 sequences for 186 loci**, of which **127 ALT haplotypes bear the
+> target** — out of 1,061 ALT haplotypes observed. Most observed haplotypes do NOT bear
+> the target: a variant can just as easily destroy the match as create it.
 >
-> With `--max-haplotypes 1` you get the **most carried** haplotype only — one ALT per
-> locus. Two things follow, and both have bitten a real order:
+> `--max-haplotypes 1` keeps one. The sort key is **bearing-first, then carriers** — a
+> haplotype that spells the displayed protospacer always outranks one that does not,
+> however many people carry it. On the smaller run this was measured on it never once
+> chose a non-bearing haplotype over a bearing one.
 >
-> 1. **Every other qualifying ALT haplotype is lost.** On this run that is 35 oligos
->    across 25 sites — about a fifth of the pool.
-> 2. **The flank can disagree with the row you join it to.** `--max-haplotypes 1`
->    keeps the most-carried haplotype, while the integrated row reports the
->    highest-scoring one. On this run those are different haplotypes at **145 of 361**
->    multi-haplotype sites, and the flank then does not contain the protospacer the
->    row reports.
+> What it *does* cost is the rest of them. One locus here carries four distinct
+> target-bearing haplotypes with 6,808 / 7 / 1 / 1 carriers; at `--max-haplotypes 1` you
+> order the first and lose the other three.
 >
-> No `complete-search` option is needed for this. The capability is the flag.
+> Nothing is hidden either way — `flank_alt_count` is always the true total.
+
+> ### `--block` must name the same axis as `--filter`
+>
+> Each site has several alignments, and the one CRISPRme *displays* is the highest-CFD
+> one. If you filter on `CRISPR_BULGE` but leave the block on CFD, the sequence you get
+> and the score you joined it to come from **different alignments** — a different
+> alignment on **133 of 187 rows** on a measured panel.
+>
+> This is also why `flank_alt` in `--annotate-table` output is not a score-selected
+> sequence. It is `hap1`, chosen by whether the haplotype spells the *displayed*
+> protospacer. On one measured panel `flank_alt` was the scored haplotype on 66 of 81
+> ALT rows and demonstrably **not** on 8, where it was 61× and 76,161× lower-scoring. On
+> the remaining **7** no haplotype in the window reproduces the row's score at all, so
+> those are *unknown*, not agreeing: **8 is a lower bound on the disagreement, not 8/81.**
+> **To order one oligo per site from a score, build from the `.tsv`/`.fa` — or take the
+> matching element of `flank_alt_all` — never `flank_alt`.**
 
 Genotypes come from the run's own **genotype store** — no VCF download:
 
@@ -77,22 +106,89 @@ extract-flanks: genotypes from the genotype store hg38_HGDP1kGP (SNVs + indels)
   -- the same records the search read, so no VCF download is needed
 ```
 
+### If you also have targets with no alignment
+
+Nominations from another tool (Caliper-GW, an older list, a hand-curated site) have no
+CRISPRme row and so no flank. Pass them to step 3 with `--extra-targets`, a CSV **with a
+header row** naming an id column (`locus_id`, `id`, `name`, `target_id` or `candidate_id`)
+and a sequence column (`sequence`, `integrant`, `seq` or `target_sequence`). A headerless
+file is refused, and so is a header with other names — guessing would silently eat your
+first target as the header. They are carried **verbatim**, marked
+`target_found = unaligned`, and given no invented score.
+
 ## Step 3 — the oligo pool
 
 ```bash
 python3 scripts/oligo_library.py \
-  --flanks flanks/sbdsp1.tsv \
-  --fasta  flanks/sbdsp1.fa \
+  --flanks flanks/my_run.tsv \
+  --fasta  flanks/my_run.fa \
   --preset absolve-seq \
+  --extra-targets caliper_unaligned.csv \
   --ref-scores Results/my_run/*_integrated_results.tsv \
-  --out sbdsp1_library.tsv
+  --out my_pool.tsv \
+  --vendor-csv my_order.csv
 ```
 
+`my_pool.tsv` is the record — every column, every coordinate, every carrier. `my_order.csv`
+is what you send: `Name,Sequence,Length_nt`, one row per member. **Both are written by that
+one command**; there is no separate export step and nothing to hand-edit.
+
+`--extra-targets` is **optional** — drop it if you have no unaligned nominations.
+
+Steps 1 and 2 run from the CRISPRme **working directory** (`Genomes/`, `PAMs/`,
+`Results/` are relative to it); this one is a script in the **source tree**. In a conda
+or Docker install it sits beside `crisprme.py`, under `opt/crisprme/scripts/`.
+
 ```
-177 member(s) over 155 site(s)
+oligo-library: 1247 sequence(s) from my_run.fa
+oligo-library: KEPT 13 candidate(s): reference-counterpart-the-variant-improves-on
+oligo-library: skipped 934 candidate(s): alt-does-not-bear-the-target
+oligo-library: skipped 10 candidate(s): no-sequence-in-the-fasta
+oligo-library: skipped 68 candidate(s): reference-below-0.0002
+oligo-library: 9 unaligned target(s) from caliper_unaligned.csv (no alignment, no score
+  -- they are carried as given)
+oligo-library: 18 candidate(s) share an integrant with another and are written once, ...
+oligo-library: 127 member(s) are not the nominal 32 nt (27nt=1, 30nt=1, 31nt=27, 33nt=88,
+  36nt=1, 41nt=9). ... They are KEPT at their own lengths, so the pool is MIXED-LENGTH.
+oligo-library: closest two barcodes are Hamming 5 apart (>= 5 was asked for), so a read
+  with up to 2 substitution(s) still resolves to one member
+oligo-library: WARNING the integrants are not all one length (27, 30, 31, 32, 33, 36, 41).
+oligo-library: 1257 flank row(s) read - 1012 skipped + 9 unaligned - 18 collapsed
+  = 236 member(s)
+oligo-library: 236 member(s) over 185 site(s) -> my_pool.tsv
 ```
 
-96 alternative-allele, 81 reference. Integrant lengths 30 / 31 / 32 / 33 / 36 nt.
+**Make that balance line close before you order.** It is the last line but one, and it is
+the only one that reconciles: the first line counts the FASTA's *sequences*, the loop reads
+the TSV's *rows*, and the two differ whenever a haplotype deletes its whole window (10 of
+1,257 here). `1257 - 1012 + 9 - 18 = 236`.
+
+124 alternative-allele, 103 reference, 9 unaligned — and the file's own header breaks them
+out the same way. An unaligned nomination has no alignment, so it is neither a site's
+reference counterpart nor an alternative allele at one, whatever the `--extra-targets` file
+says: its `allele` column reads `unspecified`.
+
+`reference-below-0.0002` is **not** the same skip as `reference-no-ref-score`. The first
+says the site's own REFERENCE alignment was scored and did not clear the gate; the second
+says the table you passed does not mention the site at all, which is usually a table from
+another run, a different window, or a pass-list rather than the run's full
+`integrated_results.tsv`. Pass the whole file: a table holding only the sites that already
+clear the gate makes the check agree with itself by construction.
+
+**`--vendor-csv` writes the `reverse_oligo` column — one oligo per member.**
+`forward_oligo` is the same 61 nt on every row: one universal primer, ordered **once**,
+carrying `N`x16 for the UMI, and it is deliberately NOT in the order file. A pool of 236
+members is 236 oligos plus that one primer, not 472.
+
+Integrant lengths
+27 / 30 / 31 / 32 / 33 / 36 / 41 nt.
+
+**186 loci went in and 185 came out.** The one that produced no member is worth a section
+of its own — see "A site with a score and no carrier" below.
+
+**Pass `--ref-scores`.** It is the run's own `integrated_results.tsv`, so it costs no
+download, and without it a reference counterpart at a variant-created site has nothing to
+be judged by and is skipped. On this run it is the difference between 224 members and 236.
 
 ### What the preset carries, and where each value comes from
 
@@ -100,10 +196,18 @@ python3 scripts/oligo_library.py \
 |---|---|---|
 | integrant | 32 nt = 3 + 20 + 3 + 6 | Lin et al. 2024 |
 | forward oligo | `CTACACGACGCTCTTCCGATCT` + 16 nt UMI + `CCAACCTCATAGAACACTCATCC` | " |
-| reverse oligo | `AGACGTGTGCTCTTCCGATCT` + integrant (PAM 5′) + 14 nt tBC + `GGATGAGTGTTCTATGAGGTTGG` | " + lab |
+| reverse oligo | `AGACGTGTGCTCTTCCGATCT` + rc(integrant) + 14 nt tBC + `GGATGAGTGTTCTATGAGGTTGG` | " + lab |
 | target barcode | **14 nt** | the lab, not the paper's 9 |
-| tBC constraints | Hamming ≥ 3, GC 0.40–0.60, homopolymer ≤ 2 | the lab |
-| forbidden sites | BsmBI `CGTCTC` **and `GAGACG`**, both strands | Golden Gate |
+| tBC constraints | **Hamming ≥ 5**, GC 0.40–0.60, homopolymer ≤ 2 | the lab |
+| forbidden sites | BsmBI `CGTCTC` **and `GAGACG`**, PacI, AsiSI — both strands | Golden Gate |
+
+Hamming ≥ 5 means a read with up to **two** substitutions still resolves to one member.
+At 14 nt the generator produces 5,000 barcodes in ~29 s; at 9 nt it carries 103 and
+refuses at 104,
+which is why the length was raised. (Barcodes are a deterministic function of each
+candidate's identity, so that capacity depends on the candidate *names* as well as the
+constraints — and so re-running the build gives the same candidate the same barcode,
+instead of silently relabelling everything on the second order.)
 
 The forward oligo carries `N × 16` for the UMI — degenerate positions your synthesis
 specifies, not literal Ns to order.
@@ -111,48 +215,189 @@ specifies, not literal Ns to order.
 **The BsmBI recognition sites and the 4 nt cloning overhangs are added by the outer PCR
 primers and are deliberately NOT in these oligos.**
 
-`GAGACG` matters: it is `CGTCTC` read from the other strand, so a barcode containing
-one cuts the insert it labels. Checking one strand is not enough.
+`GAGACG` matters: it is `CGTCTC` read from the other strand, so a barcode containing one
+cuts the insert it labels. Checking one strand is not enough.
 
-### The two controls
+### The controls
 
-- **The on-target is in the pool**, marked `is_control = on-target`. It is identified
-  from the member itself — its protospacer compared to the guide — so a filter upstream
-  cannot lose it, and it is exempt from the reference gate below. A control that drops
-  out when it scores low is not a control.
-- **A reference counterpart is kept only where the *reference* alignment is itself
-  nominated** (`--ref-min-score`, default `2e-4`). This cannot be decided from the
-  headline `CRISPR-Bulge` column, which is `max(ALT, REF)` and so passes a site on the
-  strength of its *variant* alignment. On this run the gate drops nothing at `2e-4`
-  (correct — `extract-flanks` already filtered on that threshold, and for a
-  reference-bearing row the headline *is* the REF score), 78 members at `0.01`, and 92
-  at `0.5`.
-
-Without `--ref-scores` the gate does **not** run and the file's header says so. A gate
-that silently did not run is worse than no gate.
+- **The on-target is in the pool**, marked `is_control = on-target`. It is identified from
+  the member itself — its protospacer compared to the guide — so a filter upstream cannot
+  lose it. A control that drops out when it scores low is not a control.
+- **Reference counterparts** are the internal control: the same site, the same editor, one
+  differing base. A library of alternatives alone has none. See the limitation below.
 
 ---
 
 ## Things that will surprise you
 
-**Mixed lengths are expected.** An indel or a bulge moves the target span, so the pool
-is not uniform: 30, 31, 32, 33 and 36 nt here. These are exactly the candidates an
-indel-aware tool exists to surface. `--length-policy drop` makes the pool uniform and
-loses them; `pad` keeps both and records the filler per row. Which is right is a
-property of your vector, not of this file.
+**Mixed lengths are expected.** An indel or a bulge moves the target span, so the pool is
+not uniform: 27–41 nt here. These are exactly the candidates an indel-aware tool exists to
+surface. `--length-policy drop` makes the pool uniform and loses them; `pad` gives a uniform pool
+*and* keeps the SHORT ones, recording the filler per row — a candidate longer than nominal
+still cannot be padded and is dropped (109 of the 236 here). Which is right is a property of your vector, not of this file.
 
-**Identical integrants collapse.** Two candidates with the same integrant are one
-molecule — the read *is* the sequence, so they could not be told apart. Every site a
-shared molecule stands for is named in `notes`.
+**Identical integrants collapse.** Two candidates with the same integrant are one molecule
+— the read *is* the sequence, so they could not be told apart. Every site a shared molecule
+stands for is named in `notes`.
 
-**Not every haplotype bears the target.** A haplotype can carry variants that destroy
-the protospacer match at the window; `target_found = no`. Those are skipped by default
-(224 of 416 here). They are real haplotypes, just not off-target-bearing ones.
+**Not every haplotype bears the target.** A variant can destroy the protospacer match;
+`target_found = no`. Those are skipped by default — **934 of the 1,061** observed ALT
+haplotypes here, correctly,
+since a sequence that does not contain the protospacer cannot be edited and so measures
+nothing.
 
-**Two coordinate conventions meet here.** `extract-flanks` writes `target_start`
-**1-based**; the integrated table's `Start_coordinate_(...)` is **0-based**. The
-`--ref-scores` join handles both — but if you join these files yourself, this is the
-off-by-one that will silently drop every row.
+**Two coordinate conventions meet here.** `extract-flanks` writes `target_start` **1-based**;
+the integrated table's `Start_coordinate_(...)` is **0-based**. `--ref-scores` handles both —
+but if you join these files yourself, this is the off-by-one that will silently drop every
+row.
+
+**An integrant can carry a cloning site in its own genomic DNA.** The tool cannot design
+around a real target's sequence, so it says so on stderr and ships it flagged — as it does
+for a site straddling the integrant and a constant handle, which the barcode sits 20+ nt
+away from and cannot move either. **No member of the worked pool carries one**
+(`oligo_library_check`: `D5-dna INFO 0`); where one does, decide by hand.
+
+---
+
+## Two things this gets right that are easy to get wrong
+
+Both were defects in this script, found by comparing its output against a pool an
+independent group designed from the same candidate list. Both are fixed; they are here
+because any other implementation has to handle them too.
+
+**1. A reference counterpart is judged on the REFERENCE score, not on whether it spells
+the variant's protospacer.**
+
+`target_found` asks whether a sequence spells the row's *displayed* protospacer. At a site
+where the variant CREATES or IMPROVES the match, the reference legitimately spells
+something else — which is the very fact the counterpart exists to measure. Judging it by
+that flag discarded **81 of 186** reference sequences on the worked run, among them a
+1-mismatch site carried by 27 samples, and it made `--ref-scores` a no-op.
+
+The rule the wet lab actually asked for is "a reference counterpart only where the
+reference version is itself nominated above the threshold" — a different number, in the
+`CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)` column — that exact name, or
+`CRISPR-Bulge_ref`; those are the two `--ref-scores` accepts — not the headline one. Pass
+the `integrated_results.tsv` unedited and it is already there.
+
+**2. A barcode is generated in isolation and ordered in context.**
+
+It sits between the target and a constant handle, and a homopolymer or a restriction site
+that forms ACROSS either junction is the barcode's to avoid. Checking the barcode alone put
+**91** over-long runs into a pool that was delivered. Rebuild the same evidence with the
+pre-fix tool and you get the same class: **97** runs over **85** of its 224 members, worst
+a 6 nt T-run where a barcode ending `...GATT` met a target starting `TTTT`, and exactly one
+restriction site in the whole pool — a BsmBI site at `chr4_14074007_alt`, where a target
+ending `...GAGAC` met a barcode starting `G`, *reported by that version as genomic*. The
+current pool has none of either (`J5 PASS 0`, `D5-junc PASS 0`).
+
+Both are removed by choosing a different barcode, so neither should ever ship. Note the
+corollary: a site is the design's, and worth a redraw, exactly when it **touches the
+barcode**. One wholly inside the integrant is the genome's; one straddling the integrant
+and a constant handle is equally beyond reach, because the barcode sits 20+ nt away. Both
+of those are reported, not refused.
+
+---
+
+## Check the pool before you order it
+
+```bash
+python3 scripts/oligo_library_check.py my_pool.tsv --ref-scores Results/my_run/*_integrated_results.tsv
+```
+
+It reads a pool back and recomputes every requirement from the sequences — barcode length,
+pairwise Hamming, GC, homopolymer runs inside the barcode **and across both junctions**,
+restriction sites on either strand of every oligo, oligo length, the read layout, the
+exact construction, the reference gate and the controls. Exit 1 if any required check
+fails: **24 of 24** on this pool.
+
+A restriction site is classified by **what it touches**, because that decides whether
+anything can be done about it. One touching the barcode is the barcode's and **fails**
+(`D5-junc`, `D5-bc`); one that touches no barcode base — wholly inside the integrant, or
+straddling the integrant and a constant handle — is beyond any barcode's reach and is
+reported as `D5-dna INFO`, never a failure. Failing an order on the second asks for a
+redraw that cannot help.
+
+A vendor order gets **21 of 21**, not 21 of 24: three checks (`D8`, `D10`, `T1`) need
+columns only this tool's TSV carries, so they are not run rather than passed, and `D9`
+and `T2` fall back to INFO. A total is only comparable against another of the same shape.
+
+It reads only the delivered file, so it can audit a pool **this tool did not build** — a
+vendor order (`Name,Sequence` CSV or FASTA) in the assay's geometry works too. That is the
+point: it is how four defects in the builder were found, by auditing its output against a
+pool an independent group had designed.
+
+Add `--reserved <an already-ordered pool>` when you are extending an order: it checks that
+no reserved barcode landed on a different molecule, that every new one is far enough from
+all of them, and that the combined set still resolves.
+
+---
+
+## A site with a score and no carrier
+
+One locus of the 186 produced no pool member, and it is the most instructive row in the
+run. `chr14:105863456` is reported with `CRISPR-Bulge = 0.0032` — comfortably above the
+threshold — over an alignment needing **18 variants**, all of them inside the 23 nt
+protospacer. The sequence is real: apply those 18 to hg38 and you get the reported
+protospacer back, base for base.
+
+But ask who carries it:
+
+```
+rows at chr14:105863457                         734
+  observed ALT haplotypes                       723   <- the ones with a claim to check
+  the reference                                   1
+  haplotypes whose window the variant deletes    10   (no sequence to bear anything)
+bearing the reported protospacer                  0
+carriers summed over all haplotypes           3,200   (1,591 distinct samples)
+most of the 18 variants on any ONE haplotype      5   (one person)
+```
+
+```
+0 of the 18 : 390 haplotypes      3 of the 18 :   8
+1 of the 18 : 249                 4 of the 18 :   1
+2 of the 18 :  74                 5 of the 18 :   1
+```
+
+The score is real and the sequence is real, but **the haplotype is not**. The search
+assembles it from a variant genome where each position carries its ALT independently;
+no individual in 4,091 samples has all 18 in cis. The closest anyone comes is 5 of 18.
+
+This is what the per-haplotype path is *for*. A site-level table cannot tell you this —
+it reports a score and an alignment, and both are correct. Only enumerating the observed
+haplotypes shows that the thing being scored is a combination nobody has.
+
+**It is not automatically wrong to order it.** A stand-in assay synthesises its targets,
+so a haplotype nobody carries is as testable as one a cell line has — that is half the
+point of the method. But it is a different claim from "this off-target exists in people",
+and the two should not be confused in a panel that goes to a wet lab. The tool declines
+to emit it and says why; the decision is the experimenter's.
+
+If you want it anyway, take the reported protospacer from the results table and build the
+integrant by hand, knowing what it is.
+
+---
+
+## Extending an order you have already placed
+
+Barcodes are a deterministic function of each candidate's identity, so two pools designed
+independently give the same molecule two different barcodes. Measured on a real pair: 174
+integrants were in both and **none** shared a barcode, and the closest cross-pool pair was
+Hamming 3 where the spec is 5 — neither mixable nor demultiplexable against one map.
+
+```bash
+python3 scripts/oligo_library.py ... --reserve-barcodes already_ordered.csv
+```
+
+A molecule in both keeps the barcode it was ordered under; every new one is kept
+`--min-distance` from all of them. The flag is **repeatable**, and it needs to be: on the
+worked run, reserving only the first of two already-ordered pools left one returning
+molecule with a new barcode, because the greedy chain shifts when the member set grows.
+Reserving both pinned **231 of 236** members and generated 5 fresh barcodes, with the
+combined set still resolving at Hamming 5.
+
+It accepts this tool's TSV or a vendor order in the assay's geometry, and refuses a record
+of another shape by name rather than mis-slicing it.
 
 ---
 
@@ -160,15 +405,15 @@ off-by-one that will silently drop every row.
 
 `candidate_id`, `allele`, `barcode`, `integrant`, `integrant_length`, `pad_added`,
 `forward_oligo`, `reverse_oligo`, `chrom`, `target_start`, `target_strand`, `guide`,
-`variants`, `haplotype`, `target_found`, `crispr_bulge`, `above_threshold`,
-`is_control`, `n_carriers`, `has_orderable_carrier`, `row_id`, `fasta_id`, `notes`.
+`variants`, `haplotype`, `target_found`, `crispr_bulge`, `above_threshold`, `is_control`,
+`n_carriers`, `has_orderable_carrier`, `row_id`, `fasta_id`, `notes`.
 
-The file leads with a `#` header recording the preset, the shape actually used, the
-barcode constraints, the length policy and the filters — so the preconditions travel
-*with* the order rather than in an email.
+The file leads with a `#` header recording the preset, the shape actually used, the barcode
+constraints, the length policy and the filters — so the preconditions travel *with* the
+order rather than in an email.
 
 ## What this does not know
 
-Your vector, your vendor's length and complexity limits, and whether an integrant's own
-genomic sequence carries a cloning site (noted on stderr where it does). Check those
-before ordering.
+Your vector, your synthesis vendor's length and complexity limits, and whether an
+integrant's own genomic sequence carries a cloning site (noted on stderr where it does).
+Check those before ordering.

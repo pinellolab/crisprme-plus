@@ -11,6 +11,7 @@ record).
 Run: python -m unittest test_indel_window -v
 """
 
+import io
 import fnmatch
 import gzip
 import hashlib
@@ -1285,6 +1286,198 @@ class AFakeGenomeAndItsLogs(unittest.TestCase):
         # its own log: overlaid
         self.assertGreater(overlay_indel_snps.overlay_fake_chromosome(fa27, enriched, log27), 0)
         self.assertIsNone(iw.fake_window_disagreement(fa27, log27))
+
+
+
+
+class APrecomputedStoreIsCheckedToo(unittest.TestCase):
+    """A search that reads a SHIPPED index never enriches, so it never reached the one
+    check that reads an enrichment's vintage.
+
+    That is the path most installs take -- ``download --what index`` then a search -- and
+    a dataset enriched by a CRISPRitz of 2.9.1 or earlier was searched on it with no
+    warning. Such an enricher kept only the LAST ALT of a position its VCF writes on
+    several records, which is the form the published panels are normalised to, so the
+    search under-reports and nothing in its results says so.
+    """
+
+    DS = "ds"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="precomputed_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for sub in ("Dictionaries", "Genomes", "genome_library"):
+            os.makedirs(os.path.join(self.tmp, sub))
+
+    def _logs(self, left, right):
+        d = os.path.join(self.tmp, "Dictionaries", "log_indels_%s" % self.DS)
+        os.makedirs(d, exist_ok=True)
+        with gzip.open(os.path.join(d, "logchr1.txt.gz"), "wt") as fh:
+            fh.write("CHR\tSAMPLES\trsID\tAF\tindel\tFAKEPOS\trefseq\n")
+            fh.write(row("chr1", 100, "A", "AT", left, right, 1) + "\n")
+        return d
+
+    def test_an_enrichment_of_the_installed_crispritz_passes(self):
+        self._logs(*iw.WINDOW_2100)
+        self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+    def test_an_older_enrichment_is_refused_and_says_why(self):
+        self._logs(*iw.OLD_WINDOW)
+        why = iw.precomputed_refusal(self.tmp, "hg38", self.DS)
+        self.assertIsNotNone(why, "a pre-2.10.0 shipped store was accepted in silence")
+        self.assertIn("25/27", why)
+        self.assertIn("LAST ALT", why)
+
+    def test_the_refusal_removes_nothing(self):
+        """A shipped store may be shared, and its archive may be the only other copy."""
+        d = self._logs(*iw.OLD_WINDOW)
+        reg = os.path.join(self.tmp, "Dictionaries", "registry_%s" % self.DS)
+        os.makedirs(reg)
+        open(os.path.join(reg, "x.bin"), "w").close()
+        why = iw.precomputed_refusal(self.tmp, "hg38", self.DS)
+        self.assertTrue(os.path.isdir(d), "the refusal deleted the indel logs")
+        self.assertTrue(os.path.isfile(os.path.join(reg, "x.bin")),
+                        "the refusal deleted the registry")
+        self.assertIn("Nothing has been removed", why)
+        self.assertIn(reg, why, "it must name what to remove, having removed none of it")
+
+    def test_a_dataset_with_no_logs_is_not_judged(self):
+        self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+    def test_logs_of_two_enrichments_are_left_to_the_other_rule(self):
+        d = self._logs(*iw.OLD_WINDOW)
+        with gzip.open(os.path.join(d, "logchr2.txt.gz"), "wt") as fh:
+            fh.write("CHR\tSAMPLES\trsID\tAF\tindel\tFAKEPOS\trefseq\n")
+            fh.write(row("chr2", 100, "A", "AT", *iw.WINDOW_2100) + "\n")
+        self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+    def test_the_cli_exits_3_on_an_older_one_and_0_on_a_current_one(self):
+        self._logs(*iw.OLD_WINDOW)
+        self.assertEqual(iw.main(["indel_window.py", "precomputed", self.tmp, "hg38",
+                                  self.DS]), 3)
+        shutil.rmtree(os.path.join(self.tmp, "Dictionaries", "log_indels_%s" % self.DS))
+        self._logs(*iw.WINDOW_2100)
+        self.assertEqual(iw.main(["indel_window.py", "precomputed", self.tmp, "hg38",
+                                  self.DS]), 0)
+class APrecomputedRefusalOnlyFiresOnTheKnownOldVintage(unittest.TestCase):
+    """It must refuse the enrichment that LOST ALTs, not every unfamiliar window.
+
+    A relative test ("the logs disagree with the installed engine") refuses anything it
+    has not seen: a synthetic fixture, a width from another tool, a future engine's. CI
+    caught exactly that -- three search tests whose fixture writes 25/34 were stopped
+    before they ran. The vintage this guards against is identified by OLD_WINDOW (25/27).
+    """
+
+    DS = "ds"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="precomputed_vintage_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for sub in ("Dictionaries", "Genomes", "genome_library"):
+            os.makedirs(os.path.join(self.tmp, sub))
+
+    def _logs(self, window):
+        d = os.path.join(self.tmp, "Dictionaries", "log_indels_%s" % self.DS)
+        os.makedirs(d, exist_ok=True)
+        with gzip.open(os.path.join(d, "logchr1.txt.gz"), "wt") as fh:
+            fh.write("CHR\tSAMPLES\trsID\tAF\tindel\tFAKEPOS\trefseq\n")
+            fh.write(row("chr1", 100, "A", "AT", window[0], window[1], 1) + "\n")
+
+    def test_an_unfamiliar_window_is_not_refused(self):
+        self._logs((25, 34))
+        self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS),
+                          "a window that is merely unfamiliar must not be refused")
+
+    def test_a_wider_future_window_is_not_refused(self):
+        self._logs((40, 40))
+        self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+    def test_the_known_old_vintage_is_still_refused(self):
+        self._logs(iw.OLD_WINDOW)
+        self.assertIsNotNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+    def test_an_install_whose_own_crispritz_is_the_old_one_is_not_refused(self):
+        """`or engine == OLD_WINDOW`. Without it the refusal would read "records 25/27,
+        where the installed CRISPRitz writes 25/27" and point at nothing -- there is no
+        newer enrichment available to that install. Unreachable without a stub, because
+        engine_window() needs a crispritz on PATH."""
+        self._logs(iw.OLD_WINDOW)
+        with mock.patch.object(iw, "engine_window", lambda *a, **k: iw.OLD_WINDOW):
+            self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+    def test_a_sites_only_dataset_is_not_judged_on_its_kits_indel_logs(self):
+        """Its logs come from an enriched-genome kit, not from an enrichment of its
+        VCFs, so their window says nothing about which CRISPRitz wrote the SNP
+        dictionary -- and reenrichment_refusal's own rule is that such a kit is KEPT.
+        Judging it here would tell a user to remove the very logs the other refusal
+        tells them to put back."""
+        self._logs(iw.OLD_WINDOW)
+        self.assertIsNotNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+        with mock.patch.object(iw, "sites_only", lambda *a, **k: True):
+            self.assertIsNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+            self.assertIn("NOT APPLICABLE",
+                          iw.precomputed_status(self.tmp, self.DS))
+
+
+class TestThePrecomputedSelfTestSaysWhatItChecked(unittest.TestCase):
+    """docs/PRECOMPUTED_INDEXES.md and docs/TROUBLESHOOTING.md both tell the reader
+    "silence means it is fine". precomputed_refusal returns None for four reasons and
+    only one of them is fine -- a path that is not a working directory, a dataset name
+    with a typo, and a sites-only kit all exit 0 the same way. The panel name is typed by
+    hand and the same page says the archive NAME is not a test, so this command is
+    presented as the way to check."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="precst_")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def _logs(self, dataset, window):
+        d = os.path.join(self.dir, "Dictionaries", "log_indels_%s" % dataset)
+        os.makedirs(d, exist_ok=True)
+        with gzip.open(os.path.join(d, "logchr1.txt.gz"), "wt") as fh:
+            fh.write("CHR\tSAMPLES\trsID\tAF\tindel\tFAKEPOS\trefseq\n")
+            fh.write(row("chr1", 100, "A", "AT", window[0], window[1], 1) + "\n")
+        return d
+
+    def test_a_folder_with_no_logs_says_NOT_CHECKED_not_nothing(self):
+        out = iw.precomputed_status(self.dir, "hg38_HGDP1kGP")
+        self.assertIn("NOT CHECKED", out)
+        self.assertIn("hg38_HGDP1kGP", out)
+        self.assertIn("typo", out)
+
+    def test_a_typo_in_the_dataset_name_is_not_reported_as_fine(self):
+        self._logs("hg38_HGDP1kGP", iw.engine_window())
+        self.assertIn("NOT CHECKED", iw.precomputed_status(self.dir, "hg38_HGDP1kG"))
+
+    def test_a_current_enrichment_says_OK_and_names_both_windows(self):
+        self._logs("ds", iw.engine_window())
+        out = iw.precomputed_status(self.dir, "ds")
+        self.assertTrue(out.startswith("OK:"), out)
+        self.assertIn(str(iw.engine_window()), out)
+        self.assertIn(str(iw.OLD_WINDOW), out)
+
+    def test_the_cli_prints_it_and_still_exits_zero(self):
+        self._logs("ds", iw.engine_window())
+        buf = io.StringIO()
+        keep, sys.stdout = sys.stdout, buf
+        try:
+            rc = iw.main(["indel_window.py", "precomputed", self.dir, "hg38", "ds"])
+        finally:
+            sys.stdout = keep
+        self.assertEqual(rc, 0)
+        self.assertIn("OK:", buf.getvalue())
+
+    def test_a_known_old_enrichment_still_refuses(self):
+        """The statement must not have replaced the refusal."""
+        self._logs("ds", iw.OLD_WINDOW)
+        buf = io.StringIO()
+        keep, sys.stdout = sys.stdout, buf
+        try:
+            rc = iw.main(["indel_window.py", "precomputed", self.dir, "hg38", "ds"])
+        finally:
+            sys.stdout = keep
+        self.assertEqual(rc, 3)
+        self.assertIn("enriched by another CRISPRitz", buf.getvalue())
 
 
 if __name__ == "__main__":

@@ -1741,7 +1741,32 @@ while read vcf_f; do
 		&& ! [ -e "${_vcf_glob[0]}" ]; then
 		_refuse_no_variant_index
 	fi
+	# THE VINTAGE CHECK RUNS ON EVERY PATH THAT READS THIS DATASET'S STORES, not only
+	# the precomputed one. A working directory whose enrichment is already in place takes
+	# neither branch below's refusal: "Variants already added" leaves _lock_rc=1, which
+	# skips the block holding reenrichment_refusal, and fakecheck compares the fake-indel
+	# genome against the logs without reading their vintage. A search would then build an
+	# index from a 2.9.1 enrichment and read its lossy SNP dictionary -- while the docs
+	# say, without qualification, that 2.10.3 refuses such a folder. It returns at once
+	# when the dataset has no indel logs, so it is free on every other path.
+	if [ "$vcf_name" != "_" ]; then
+		_pre_libs=("$current_working_directory/genome_library")
+		[ "$ref_lib" -ef "${_pre_libs[0]}" ] || _pre_libs+=("$ref_lib")
+		_pre_why=$(python "$starting_dir/indel_window.py" precomputed "$current_working_directory" "$ref_name" "$vcf_name" "${_pre_libs[@]}")
+		if [ $? = 3 ]; then
+			printf "ERROR: %s\n" "$_pre_why" >&2
+			exit 1
+		fi
+	fi
 	if [ "$vcf_name" != "_" ] && [ "$precomputed_variant" = 1 ]; then
+		# The enrichment this reads was run ELSEWHERE, so STEP 1's reenrichment check --
+		# the one place an enrichment's vintage is read -- is never reached on this path:
+		# the most common install (download --what index, then search) had no check at all.
+		# A dataset enriched by a CRISPRitz of 2.9.1 or earlier kept only the LAST ALT of a
+		# position its VCF writes on several records, which is what the published panels are
+		# normalised to, so a search on it under-reports and says nothing. Refuse, naming
+		# what to remove; remove NOTHING, because a shipped store may be shared between
+		# working directories and its archive may be the only other copy.
 		echo -e "Using precomputed variant index for ${ref_name}+${vcf_name}; skipping genome enrichment (source VCFs not required)"
 		# same dictionary paths the enrichment branch exports; the downstream SNP/INDEL
 		# post-analysis reads these (they were shipped alongside the precomputed index).

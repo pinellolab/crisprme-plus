@@ -1,7 +1,7 @@
 # CRISPRme+ — Methods
 
 This document describes the methods introduced in **CRISPRme+** (the 2.3 through 2.10
-line: the current release is 2.10.2, whose changes are marked "since 2.10.2" or
+line: the current release is 2.10.3, whose changes are marked "since 2.10.3" or
 "2.10.2"; 2.10.1's carry its own number, and so on back), intended as a self-contained technical reference and as
 source material for the Methods section of the manuscript. It focuses on what is **new or
 changed** relative to the original CRISPRme (Cancellieri, Zeng, Lin et al.,
@@ -2919,6 +2919,70 @@ an empty list (an empty list would mean "there are none"), and `--include-filter
 refused against a store rather than quietly writing a PASS-only sequence under a flag
 that promises the opposite.
 
+**A SCORE IS NOT A CARRIER.** `extract-flanks` enumerates the observed haplotypes at a
+site, and a site can be reported — correctly, with a real alignment and a real score —
+over a haplotype **nobody has**. On the measured run, `chr14:105863456` scores 0.0032
+over an alignment needing 18 variants, all inside the protospacer: the sequence
+reconstructs from hg38 + those 18 base for base, and of the **723 observed ALT haplotypes**
+there, **none** carries the combination; the closest carries **5 of 18**, in one person.
+The variant-aware search assembles it from a genome coding each position's ALT
+independently, which is sound for finding candidates and silent about cis. Only the
+per-haplotype enumeration distinguishes "this alignment scores well" from "someone has
+this sequence". A stand-in assay may legitimately test such a target — it synthesises
+what it tests — but that is a different claim from an off-target observed in people, and
+the pool builder declines to emit it rather than conflate them.
+
+**The stand-in pool, and two rules it took a second design to get right.** From 2.10.3
+`scripts/oligo_library.py` turns the flanks into an orderable pool, and
+`scripts/oligo_library_check.py` reads a pool back and checks it against the assay's spec
+— either this tool's output or a vendor order, so a pool from another tool can be audited
+too. Both rules below were found by comparing a pool this project built against one an
+independent group designed from the same candidate list: the checker scored the other
+pool 18/18 and ours 18/21, and all three failures were real. (Those two totals were not
+like for like, which is a trap the totals invite: a vendor order carries no CRISPRme
+columns, so the checks that need this tool's TSV -- D8, D10, T1, and the fallbacks of D9
+and T2 -- cannot run on it, and its denominator is smaller for that reason alone. The set
+has since grown; what matters is that a total is only comparable against another of the
+same shape.)
+
+*A reference counterpart is judged on the REFERENCE score, not on whether it spells the
+variant's protospacer.* `extract-flanks`' `target_found` asks whether a sequence spells
+the row's **displayed** protospacer; at a site where the variant *creates or improves* the
+match the reference legitimately spells something else — which is the very fact the
+counterpart exists to measure. Judging a reference row by that flag discarded **81 of 186**
+reference sequences on a measured run, among them a site **one mismatch** from the guide
+carried by 27 samples, and it made `--ref-scores` a no-op. The rule the assay states is
+"a reference counterpart only where the reference version is itself nominated above the
+threshold", and that is a different number — the `CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)`
+column (or `CRISPR-Bulge_ref`; those are the two `--ref-scores` accepts), not the
+headline one, which is `max(ALT, REF)` and would pass a site on its variant alignment (§8).
+Pass the run's **whole** `integrated_results.tsv`: a table holding only the sites that
+already clear the gate makes the gate agree with itself, and the build then reports the
+others as `reference-no-ref-score` — "this table does not mention the site" — rather than
+the truth, `reference-below-<threshold>`. A table that matches **no** site at all is
+refused outright, because the pool that results has no internal control anywhere and is
+indistinguishable from one whose references genuinely all scored low.
+
+*A barcode is generated in isolation and ordered in context.* It sits between the target
+and a constant handle, so a homopolymer run or a restriction site that forms **across**
+either junction is the barcode's to avoid, and a different barcode removes it. Checking
+the barcode alone left that delivered pool with **91** over-long runs at its junctions and
+one BsmBI site — the only restriction site in the whole pool. (Rebuilding the same inputs
+with the pre-fix tool reproduces the class, not the exact count: 97 runs over 85 of its
+224 members, and the same single BsmBI site.) A site that touches no
+barcode base is a different matter: one wholly inside the integrant is the genome's, and
+one spanning the integrant and a constant handle is equally beyond reach, so both are
+reported rather than refused. The corollary matters for
+what a tool tells a human: a site is the *genome's*, and undesignable, only when it lies
+**wholly inside** the integrant; one that straddles a junction is the design's.
+
+Barcodes are a deterministic function of each candidate's identity, so two pools designed
+independently give the same molecule two different barcodes: measured on a real pair, 174
+integrants were in both pools and **none** shared a barcode, the closest cross-pool pair
+being Hamming 3 against a spec of 5 — neither mixable nor demultiplexable against one map.
+`--reserve-barcodes` reads a pool already ordered, keeps a returning molecule's barcode and
+holds every new one at the required distance from all of them.
+
 **What is written, and when.**
 
 | file | written by | when |
@@ -2927,6 +2991,8 @@ that promises the opposite.
 | `<job>_haplotype_scores.tsv` | the pipeline (`scripts/haplotype_scores.py`) | **every run**; `CRISPRME_SKIP_HAPLOTYPE_SCORES=1` to skip |
 | carrier roster `.tsv` | `scripts/carrier_roster.py` | on request |
 | validation panel `.tsv` | `scripts/validation_panel.py` | on request |
+| oligo library `.tsv` | `scripts/oligo_library.py` | on request |
+| conformance report | `scripts/oligo_library_check.py` | on request, on any pool |
 | `<out>.phase_confirmation.tsv` | the scan | per chromosome, on a genotype-tier run |
 | `<out>.carrier_zygosity.tsv` | the scan | only where the dict-less observed-haplotype path runs **and** a haplotype is phase-CONFIRMED; a `--per-sample` search that does not take that path writes none |
 
@@ -4439,6 +4505,35 @@ built in, every input with its checksum, the threads, the wall time and memory o
 archive's size and contents, and the checksums of the kits and their member lists. The release
 checklist (`docs/RELEASE_CHECKLIST.md`, D and E) gives each gate.
 
+**What an earlier enrichment costs, and why a search now refuses one.** CRISPRitz 2.9.1
+and earlier wrote the SNP dictionary with a plain assignment keyed on `"<chrom>,<pos>"`,
+so where a VCF writes a position on **several records** — what `bcftools norm -m -any`
+produces, and the form every published panel is normalised to — each record overwrote the
+one before and **only the last ALT of the position survived**. (A record listing several
+ALTs on *one* line was always split correctly; it is the pre-split form that was lost.)
+2.10.0 merges instead. Measured on the two builds of the same HGDP + 1000 Genomes panel:
+**125,180,264 records against 127,666,429**, the earlier a strict **subset** of the later —
+on the whole of chr21, **zero** positions carrying more than one record against 36,841
+extra records in the later. A search on the earlier under-reports every other ALT at such
+a position, and every haplotype that needs one, and nothing in its results says so.
+
+A download **today** gives the rebuilt data: `list_available_downloads("index")`
+catalogues only the rebuilt archives, which carry the guide length in their names
+(`20-NRR_3_hg38+hg38_HGDP1kGP`, index format 2) — though a legacy name passed to
+`--index-name` still fetches the older archive, with a note. **The name is not a test of
+the enrichment's vintage**: `index_fit.index_name` derives that prefix from the guide
+length alone, so an index built locally over an older enrichment takes a 2.10.0-style name
+too. The indel logs are the signal, which is what the refusal reads. What was unprotected is an install made **before** the rebuild, or
+a working directory assembled from one. Until 2.10.3 the only check that read an
+enrichment's vintage ran where a search would **enrich the dataset itself**, and a search
+reading a prebuilt index never enriches, so such a store was searched with no warning at
+all. From 2.10.3 a search reads the vintage on that path too, off the dataset's own indel logs, which need no VCF (2.9.1 and earlier wrote
+fake-indel windows of 25/27; 2.10.0 writes 30/30), and **refuses**, naming the dataset's
+enrichment-derived stores so they can be replaced. It removes **nothing**: a shipped store
+may be shared between working directories, and the archive it came from may be the only
+other copy. Either install the dataset's archive of 2.10.0 (`docs/PRECOMPUTED_INDEXES.md`)
+or build it again from its VCFs.
+
 **The index set.** The rebuild built the archives of the index set,
 `seq_script/rebuild/index_set_2.10.0.tsv` (decided on 2026-11-08): 16 indexes, each of N = 3
 (`--bDNA 2 --bRNA 2`, the web's ceiling) — SpCas9 NRR for a 20-nt guide on the reference,
@@ -4585,7 +4680,7 @@ checklist, E, step 5; `docs/INDEX_PROVENANCE.md`).
 ---
 
 *Software: CRISPRme+ (`pinellolab/crisprme-plus`). This document tracks the
-methods as of CRISPRme+ 2.10.2, the current release, on
+methods as of CRISPRme+ 2.10.3, the current release, on
 CRISPRitz 2.10.0 (default SNP+indel co-occurrence, context-aware
 analysis mode — per-sample on genotyped+PHASED indexes / population-level otherwise, with opt-out
 `--population-level` / forced `--per-sample`, and the CRISPR-Bulge ML off-target

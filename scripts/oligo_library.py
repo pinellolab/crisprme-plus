@@ -211,9 +211,70 @@ def read_fasta(path):
     return out
 
 
+def _run_across(seq, lo, hi):
+    """Longest homopolymer run in ``seq`` that uses a base from ``[lo, hi)`` AND one
+    from outside it -- i.e. a run the barcode CREATED at a junction.
+
+    A run lying wholly inside the flanking sequence is the genome's own and cannot be
+    designed around; a run lying wholly inside the barcode is already refused by
+    ``_barcode_ok``. Only the ones that straddle a boundary are this function's
+    business, because only those a different barcode would remove.
+    """
+    worst = 0
+    for b in (lo, hi):
+        if not 0 < b < len(seq) or seq[b - 1] != seq[b]:
+            continue
+        ch, i, j = seq[b], b - 1, b
+        while i and seq[i - 1] == ch:
+            i -= 1
+        while j + 1 < len(seq) and seq[j + 1] == ch:
+            j += 1
+        worst = max(worst, j - i + 1)
+    return worst
+
+
+def _junction_ok(cand, left, right, avoid, max_homopolymer):
+    """Is ``cand`` still clean once its NEIGHBOURS are in place?
+
+    WHY THIS EXISTS. A barcode is generated in isolation but ordered in context: it sits
+    between the target and a constant handle, and the two junctions it makes are
+    sequence the barcode is responsible for. Measured on a delivered pool, checking the
+    barcode alone left 91 homopolymer runs over the limit across those junctions -- the
+    worst a 6 nt T-run where a barcode ending ...GATT abutted a target starting TTTT --
+    and one BsmBI site, the only restriction site in the whole pool, formed where a
+    target ending ...GAGAC met a barcode starting G. An independently designed pool that
+    did check the junctions had none of either. Both are designable around: a different
+    barcode removes them. Reporting such a site as "the target's own genomic DNA" sends
+    a solvable problem to a human as if it were unsolvable, which is what happened.
+
+    ``left``/``right`` are the sequences that will flank the barcode AS ORDERED. The
+    sense cassette is the reverse complement of that span, and both homopolymers and a
+    restriction site WITH its reverse complement in ``avoid`` are strand-symmetric, so
+    checking one strand checks both.
+    """
+    if left is None and right is None:
+        return True
+    left, right = (left or ""), (right or "")
+    # A site is at most 8 nt here; 8 nt of context each side catches every one that can
+    # straddle a junction. Homopolymers get the whole string, since a run has no bound.
+    span = left + cand + right
+    lo, hi = len(left), len(left) + len(cand)
+    if max_homopolymer and _run_across(span, lo, hi) > max_homopolymer:
+        return False
+    for site in avoid.values():
+        for pat in (site, _revcomp(site)):
+            i = span.find(pat)
+            while i >= 0:
+                # only a hit that OVERLAPS the barcode is the barcode's to fix
+                if i < hi and i + len(pat) > lo and not (i >= lo and i + len(pat) <= hi):
+                    return False
+                i = span.find(pat, i + 1)
+    return True
+
+
 def barcodes(n, length, avoid, seed_names, min_distance=DEFAULT_MIN_DISTANCE,
              gc_lo=DEFAULT_GC_LO, gc_hi=DEFAULT_GC_HI,
-             max_homopolymer=DEFAULT_MAX_HOMOPOLYMER):
+             max_homopolymer=DEFAULT_MAX_HOMOPOLYMER, contexts=None, reserved=None):
     """``n`` distinct target barcodes (tBCs) of ``length``, to the lab's constraints.
 
     DETERMINISTIC ON PURPOSE: the same library re-generated must give the same barcode
@@ -241,12 +302,26 @@ def barcodes(n, length, avoid, seed_names, min_distance=DEFAULT_MIN_DISTANCE,
     valid code (every pair is checked) though not a maximal one. Raising the length is
     the cure for exhaustion, and the error says so rather than quietly relaxing a
     constraint the wet lab asked for.
+
+    ``contexts``, when given, is one ``(left, right)`` per seed name: the sequences the
+    barcode will sit between AS ORDERED, so a draw that makes a homopolymer or a
+    restriction site ACROSS a junction can be rejected. Context only ever rejects a
+    draw; it never reorders the stream, so with ``contexts=None`` the output is
+    byte-identical to what it was before this existed.
+
+    ``reserved`` is a set of barcodes already committed to a pool that has been (or is
+    about to be) SYNTHESISED. They are never reissued and every new barcode is kept
+    ``min_distance`` away from them, so the two pools can be sequenced together. Pinning
+    a returning member to the barcode it was ordered under is the caller's job -- see
+    ``--reserve-barcodes`` -- because only the caller knows which member is which.
     """
     import hashlib
 
     alphabet = "ACGT"
-    accepted, out = [], []
-    for name in seed_names:
+    accepted = list(reserved or ())
+    out = []
+    for i, name in enumerate(seed_names):
+        left, right = (contexts[i] if contexts else (None, None))
         bc = None
         for salt in range(1 << 22):
             h = hashlib.sha256(("%s|%d" % (name, salt)).encode("utf-8")).digest()
@@ -257,6 +332,8 @@ def barcodes(n, length, avoid, seed_names, min_distance=DEFAULT_MIN_DISTANCE,
             cand = "".join(alphabet[b & 3] for b in raw[:length])
             if not _barcode_ok(cand, avoid, gc_lo, gc_hi, max_homopolymer):
                 continue
+            if not _junction_ok(cand, left, right, avoid, max_homopolymer):
+                continue
             if any(_hamming(cand, prev) < min_distance for prev in accepted):
                 continue
             bc = cand
@@ -264,12 +341,16 @@ def barcodes(n, length, avoid, seed_names, min_distance=DEFAULT_MIN_DISTANCE,
         if bc is None:
             raise LibraryError(
                 "could not find a %d nt barcode for %r meeting every constraint "
-                "(Hamming >= %d from the %d already chosen, GC in [%.2f, %.2f], no "
-                "homopolymer over %d, free of %s on either strand). A longer barcode "
-                "is the cure: --barcode-length. Nothing here is relaxed silently, "
-                "because each of these was asked for by the assay."
-                % (length, name, min_distance, len(accepted), gc_lo, gc_hi,
-                   max_homopolymer, "/".join(sorted(avoid)) or "nothing"))
+                "(Hamming >= %d from the %d already chosen%s, GC in [%.2f, %.2f], no "
+                "homopolymer over %d %s, free of %s on either strand%s). A longer "
+                "barcode is the cure: --barcode-length. Nothing here is relaxed "
+                "silently, because each of these was asked for by the assay."
+                % (length, name, min_distance, len(accepted),
+                   " including %d reserved" % len(reserved) if reserved else "",
+                   gc_lo, gc_hi, max_homopolymer,
+                   "inside it or across either junction" if contexts else "inside it",
+                   "/".join(sorted(avoid)) or "nothing",
+                   " or across either junction" if contexts else ""))
         accepted.append(bc)
         out.append(bc)
     return out
@@ -317,8 +398,11 @@ def read_extra_targets(path):
     them is inferred: no alignment, no score, no carriers, and `target_found` says
     `unaligned` rather than yes or no, because neither is true.
 
-    Accepts TSV or CSV. Needs an id-like and a sequence-like column; anything else it
-    recognises (allele, score) is carried through, and unknown columns are ignored.
+    Accepts TSV or CSV. Needs an id-like and a sequence-like column; a score column is
+    carried through if present, and unknown columns are ignored. The sequence must be
+    plain ACGT: an ambiguity code is a mixture, not a molecule, and an `allele` column
+    is NOT honoured, because an unaligned target is neither a reference counterpart nor
+    an alternative allele at a site.
     """
     if not path:
         return []
@@ -337,18 +421,34 @@ def read_extra_targets(path):
             "--extra-targets %s needs an id column (locus_id/id/name) and a sequence "
             "column (sequence/integrant/seq); found: %s"
             % (path, ", ".join(list(cols)[:8]) or "nothing"))
-    allele_c = _first_col(cols, ("allele",))
     score_c = _first_col(cols, ("crispr_bulge_score", "crispr_bulge", "score"))
     out = []
     for i, r in enumerate(rows):
-        seq = re.sub(r"[^ACGTNacgtn]", "", str(r.get(seq_c, "")))
+        seq = str(r.get(seq_c, "")).strip().upper()
         if not seq:
             continue
+        # THE SEQUENCE IS THE MOLECULE, so it is checked, not laundered. Stripping
+        # anything non-ACGTN silently turned a U into nothing (an RNA target became a
+        # DIFFERENT, shorter DNA molecule) and an IUPAC R or Y into nothing likewise,
+        # while the flanks path refuses both. An N is worse: it is not one molecule but
+        # a mixture of 4^n, ordered under one name and one barcode.
+        bad = sorted(set(re.sub(r"[ACGT]", "", seq)))
+        if bad:
+            raise LibraryError(
+                "--extra-targets %s: %s is not DNA -- it contains %s. An ambiguity code "
+                "is a MIXTURE, not a molecule, and an oligo pool orders one sequence per "
+                "name; resolve it to the base you mean (or split it into one row per "
+                "base) before ordering."
+                % (path, str(r.get(id_c, "")).strip() or "row %d" % (i + 1),
+                   ", ".join(repr(c) for c in bad)))
         ident = str(r.get(id_c, "")).strip() or "extra_%d" % i
-        allele = str(r.get(allele_c, "") or "").strip().lower() if allele_c else ""
         out.append({
-            "allele": "reference" if allele.startswith("ref") else (
-                "alternative" if allele.startswith("alt") else "unspecified"),
+            # NOT "reference" even where the input says so. An unaligned target has no
+            # alignment, so it is neither the reference counterpart of a site nor an
+            # alternative allele at one -- and the header counts it as a third category.
+            # Labelling it `reference` made the allele COLUMN read 111 reference where
+            # the header beside it said 102, on a delivered file.
+            "allele": "unspecified",
             "integrant": seq.upper(),
             "integrant_length": str(len(seq)),
             "pad_added": "-",
@@ -418,15 +518,26 @@ def _ref_lookup(ref_scores, chrom, target_start):
     members", which looks exactly like "they all scored low". So both are tried, and
     a site that matches under neither returns None and is counted as unjoined rather
     than as failing the gate.
+
+    The CHROMOSOME is tried both ways for the same reason: a table carrying ``1`` where
+    the flanks carry ``chr1`` joins nothing at all, and nothing about the resulting pool
+    says so. (A table that genuinely nominates no site is a different thing, and the
+    caller refuses rather than ships it -- see the join-rate check.)
     """
     try:
         pos = int(str(target_start).strip())
     except (TypeError, ValueError):
         return None
-    for p in (pos, pos - 1, pos + 1):
-        hit = ref_scores.get((chrom, str(p)))
-        if hit is not None:
-            return hit
+    chroms = [chrom]
+    if chrom.startswith("chr"):
+        chroms.append(chrom[3:])
+    else:
+        chroms.append("chr" + chrom)
+    for c in chroms:
+        for p in (pos, pos - 1, pos + 1):
+            hit = ref_scores.get((c, str(p)))
+            if hit is not None:
+                return hit
     return None
 
 
@@ -528,10 +639,23 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
           min_distance=DEFAULT_MIN_DISTANCE, gc_lo=DEFAULT_GC_LO,
           gc_hi=DEFAULT_GC_HI, max_homopolymer=DEFAULT_MAX_HOMOPOLYMER,
           ref_scores_path=None, ref_min_score=DEFAULT_REF_MIN_SCORE,
-          extra_targets_path=None):
+          reserve_paths=None,
+          extra_targets_path=None, vendor_csv=None):
     """Write the library. Returns ``(n_members, n_sites)``."""
     say = log or (lambda m: print(m, file=sys.stderr))
-    avoid = DEFAULT_AVOID if avoid is None else avoid
+    if avoid is None:
+        avoid = DEFAULT_AVOID
+    else:
+        # --avoid REPLACES the defaults. Reading it as "add one more enzyme" is the
+        # natural reading of a flag called --avoid, and it would silently stop checking
+        # the sites the vector is actually cloned with -- a pool assembled by BsmBI
+        # Golden Gate, built with --avoid EcoRI=GAATTC, would never be checked for BsmBI.
+        dropped = sorted(set(DEFAULT_AVOID) - set(avoid))
+        if dropped:
+            say("oligo-library: NOTE --avoid REPLACES the default site list, so %s "
+                "%s no longer checked. Pass them again alongside yours if the vector "
+                "still uses them." % (", ".join(dropped),
+                                      "is" if len(dropped) == 1 else "are"))
 
     seqs = read_fasta(fasta)
     say("oligo-library: %d sequence(s) from %s"
@@ -548,19 +672,54 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         raise LibraryError("--length-policy must be variable, drop or pad, not %r"
                            % length_policy)
     ref_scores = _ref_scores(ref_scores_path)
-    # No table, no gate: reference members are then kept unconditionally, and the
-    # header says so, because a gate that silently did not run is worse than none.
-    ref_min = ref_min_score if ref_scores_path else None
+    # No table, no gate: a reference member that DOES spell the displayed protospacer
+    # is then kept unconditionally, and the header says so, because a gate that
+    # silently did not run is worse than none. One that does not spell it has nothing
+    # to be judged by and is skipped -- see THE REFERENCE GATE below.
+    ref_min = ref_min_score if ref_scores_path else None   # None == no table == no gate
+    reserved_ledger, reserved_barcodes = read_reserved(
+        reserve_paths, barcode_length, reverse_head, reverse_tail)
+    if reserve_paths:
+        say("oligo-library: %d barcode(s) reserved from %d already-ordered pool(s); "
+            "a returning molecule keeps the barcode it was ordered under and every "
+            "new one is kept %d away from all of them"
+            % (len(reserved_barcodes), len(reserve_paths), min_distance))
     members, sites, skipped = [], set(), collections.Counter()
+    kept = collections.Counter()
     off_length = collections.Counter()
     padded = collections.Counter()
+    n_rows = 0
+    n_extra = 0
+    ref_judged = ref_joined = 0
+    first_ref_site = ""
     for rec in read_tsv(flanks):
+        n_rows += 1
         found = (rec.get("target_found") or "").strip().lower()
-        if bearing_only and found != "yes":
-            # A stand-in for a sequence that does NOT contain the protospacer+PAM
-            # cannot be edited, so it measures nothing. 54% of carrier entries on a
-            # delivered run sit on such rows.
-            skipped["does-not-bear-the-target"] += 1
+        hap = rec.get("haplotype", "") or "-"
+        allele = "reference" if hap.lower() in ("ref", "reference") else "alternative"
+        if bearing_only and found != "yes" and allele != "reference":
+            # An ALT haplotype that does not spell the protospacer+PAM cannot be
+            # edited, so a stand-in for it measures nothing. 54% of carrier entries on
+            # a delivered run sit on such rows.
+            #
+            # A REFERENCE row is NOT judged here, and used to be. `target_found` asks
+            # whether THIS sequence spells the row's DISPLAYED protospacer; at a site
+            # where the VARIANT creates or improves the match the reference
+            # legitimately spells something else -- which is the very fact the
+            # reference counterpart exists to measure. Judging it here discarded 75 of
+            # 181 sites' internal controls on a delivered run, the SBDS paralog at
+            # chr7:66994207 (1 mismatch from the guide, 27 carriers) among them, and
+            # made --ref-scores a no-op: the gate below never saw the rows it is for.
+            # A reference row is judged by THE REFERENCE GATE, on its own REF score.
+            # A row with NO SEQUENCE is counted as that, not as "does not bear the
+            # target": a haplotype deleting its whole window has nothing to bear it
+            # with. Counting them together put 10 of them under the bearing label on a
+            # real run and made the ALT arithmetic in the docs come out 10 short of the
+            # flanks file, which cost a reviewer an afternoon.
+            if not seqs.get(rec.get("fasta_id", "")):
+                skipped["no-sequence-in-the-fasta"] += 1
+                continue
+            skipped["alt-does-not-bear-the-target"] += 1
             continue
         fid = rec.get("fasta_id", "")
         seq = seqs.get(fid)
@@ -584,7 +743,6 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                 left = short // 2
                 seq = (pad_with * integrant_length)[:left] + seq + \
                       (pad_with * integrant_length)[:short - left]
-                padded[len(seq)] += 1
                 pad_note = "+%dnt non-genomic filler" % short
             else:
                 skipped["longer-than-%d-cannot-pad" % integrant_length] += 1
@@ -594,12 +752,11 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         if integrant_length and len(seq) != integrant_length:
             # KEPT UNLESS ASKED OTHERWISE. An indel or a bulge MOVES the target span,
             # so a haplotype's integrant is legitimately not the nominal length: on
-            # the delivered run 167 of 235 target-bearing candidates are 26..36 nt
-            # rather than 32. Dropping them by default discarded 71% of the library
-            # silently -- and they are exactly the candidates an indel-aware tool
-            # exists to surface. The distribution is reported; --enforce-length makes
-            # it a filter, which is a vector decision, not ours.
-            off_length[len(seq)] += 1
+            # the delivered run 127 of 236 members are 27..41 nt rather than 32.
+            # Dropping them by default discarded most of the library silently -- and
+            # they are exactly the candidates an indel-aware tool exists to surface.
+            # The distribution is reported once the pool is final; --length-policy
+            # drop makes it a filter, which is a vector decision, not ours.
             if length_policy == "drop":
                 skipped["length-%d-not-%d" % (len(seq), integrant_length)] += 1
                 continue
@@ -611,29 +768,71 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                                   rec.get("target_offset"), rec.get("target_len"))
         srow = scores.get(key) or {}
         if min_score is not None:
+            # A MEMBER WITH NO SCORE IS NOT A MEMBER THAT PASSED. load_scores keys on
+            # the variant set, so a REFERENCE counterpart never has a score row at all
+            # (102 of 236 on the delivered pool) and float("nan") < threshold is False
+            # -- they sailed through under a header reading "FILTERED at >= 0.4" with
+            # nothing compared and nothing said. Keeping them is right, since the
+            # reference gate is what judges them; counting them silently is not.
+            raw = srow.get("crispr_bulge", "")
             try:
-                if float(srow.get("crispr_bulge", "nan")) < min_score:
-                    skipped["below-min-score"] += 1
-                    continue
+                val = float(raw)
             except (TypeError, ValueError):
-                skipped["no-score-to-compare"] += 1
+                val = None
+            if val is None or val != val:        # missing, unparseable, or NaN
+                if allele == "reference" or _on_target:
+                    kept["reference-has-no-crispr_bulge-row-so---min-score-did-not-"
+                         "judge-it (the reference gate does)"] += 1
+                else:
+                    skipped["no-crispr_bulge-score-to-compare-to---min-score"] += 1
+                    continue
+            elif val < min_score:
+                skipped["below-min-score"] += 1
                 continue
-
-        hap = rec.get("haplotype", "") or "-"
-        allele = "reference" if hap.lower() in ("ref", "reference") else "alternative"
 
         # THE REFERENCE GATE. A reference counterpart is in the pool only where the
         # REFERENCE alignment is itself nominated -- the headline score would pass it
         # on the strength of the variant alignment, since that score is max(ALT, REF).
         # The ON-TARGET is exempt: it is a control, and a control that drops out when
         # it scores low is not a control.
-        if (allele == "reference" and ref_min and not _on_target):
-            rs = _ref_lookup(ref_scores, chrom, rec.get("target_start", ""))
-            if rs is None:
-                skipped["reference-no-ref-score"] += 1
-                continue
-            if rs <= ref_min:
-                skipped["reference-below-%g" % ref_min] += 1
+        ref_note = ""
+        if allele == "reference" and not _on_target:
+            # `is not None`, NOT truthiness: --ref-min-score 0 means "keep every
+            # reference counterpart the table nominates at all", and reading it as
+            # falsy sent control to the else-branch below, which skips the row for
+            # want of a table that WAS supplied -- reproducing the exact defect this
+            # gate exists to fix, in silence.
+            if ref_min is not None:
+                ref_judged += 1
+                if not first_ref_site:
+                    first_ref_site = "%s:%s" % (chrom, rec.get("target_start", ""))
+                rs = _ref_lookup(ref_scores, chrom, rec.get("target_start", ""))
+                if rs is None:
+                    skipped["reference-no-ref-score"] += 1
+                    continue
+                ref_joined += 1
+                if rs <= ref_min:
+                    skipped["reference-below-%g" % ref_min] += 1
+                    continue
+                if found != "yes":
+                    kept["reference-counterpart-the-variant-improves-on"] += 1
+                    ref_note = ("reference counterpart: does NOT spell the row's "
+                                "displayed protospacer, because the variant creates "
+                                "or improves the match; kept on its own REFERENCE "
+                                "CRISPR-Bulge score %g" % rs)
+            elif found != "yes" and bearing_only:
+                # WITHOUT a score table there is nothing to judge a non-bearing
+                # reference row BY, and admitting it unconditionally would put the
+                # whole reference half of the run into the pool -- the opposite of the
+                # rule ("only included if the reference version is nominated at
+                # CRISPR-Bulge threshold score > 0.0002"). The table is the run's own
+                # integrated_results.tsv, so this asks for nothing new to be
+                # downloaded; it asks for the file the search already wrote.
+                #
+                # `and bearing_only`: --include-non-bearing asks for exactly these rows,
+                # and judging is what the flag turns off. Without it this branch dropped
+                # them anyway, which is a regression against 2.10.2's single gate.
+                skipped["reference-not-bearing-and-no-ref-scores-to-judge-it"] += 1
                 continue
         sites.add((chrom, rec.get("target_start", ""), rec.get("target_strand", ""),
                    rec.get("guide", "")))
@@ -659,25 +858,40 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                 "no" if roster_path else "unknown(no-roster)"),
             "row_id": rec.get("row_id", "") or "-",
             "fasta_id": fid,
-            "notes": rec.get("notes", "") or "-",
+            "notes": "; ".join(x for x in (rec.get("notes", "") or "",
+                                            ref_note) if x) or "-",
         })
 
+    for reason, n in sorted(kept.items()):
+        say("oligo-library: KEPT %d candidate(s): %s" % (n, reason))
     for reason, n in sorted(skipped.items()):
         say("oligo-library: skipped %d candidate(s): %s" % (n, reason))
-    if off_length or padded:
-        total = sum(off_length.values()) + sum(padded.values())
-        what = {"variable": "KEPT at their own lengths, so the pool is MIXED-LENGTH",
-                "drop": "DROPPED (--length-policy drop)",
-                "pad": "PADDED to %d nt with non-genomic filler, recorded per row in "
-                       "pad_added" % integrant_length}[length_policy]
-        say("oligo-library: %d candidate(s) are not the nominal %d nt (%s). An indel "
-            "or a bulge MOVES the target span, so this is the genome, not an error -- "
-            "and these are the candidates an indel-aware tool exists to surface. They "
-            "are %s."
-            % (total, integrant_length,
-               ", ".join("%dnt=%d" % kv for kv in
-                         sorted(list(off_length.items()) + list(padded.items()))),
-               what))
+
+    # A REF-SCORE TABLE THAT JOINS NOTHING IS A BROKEN JOIN, NOT A VERDICT. Coordinate
+    # convention is tried both ways and so is the chr prefix; if after that not one
+    # reference site matched, the table is not about this run -- wrong file, wrong
+    # chromosome naming, wrong column. The resulting pool has NO internal control at any
+    # site, and it looks exactly like a pool whose references all scored low: the build
+    # exits 0, the header says "0 reference", and oligo_library_check's D9 passes
+    # because having no reference members satisfies it. So refuse instead, and name what
+    # was actually compared.
+    if ref_judged and not ref_joined:
+        raise LibraryError(
+            "--ref-scores matched NONE of the %d reference site(s) in %s. Both "
+            "coordinate conventions and both chromosome namings were tried, so this is "
+            "a join failure, not a score verdict -- every reference counterpart would "
+            "be dropped and the pool would ship with no internal control. Check that "
+            "the table is this run's own integrated_results.tsv (first flank site: "
+            "%s). Omitting --ref-scores builds without the gate, which keeps only the "
+            "reference rows that DO bear the protospacer."
+            % (ref_judged, os.path.basename(ref_scores_path or "the table"),
+               first_ref_site or "none"))
+    if ref_judged and ref_joined * 2 < ref_judged:
+        say("oligo-library: WARNING --ref-scores matched only %d of %d reference "
+            "site(s) (%.0f%%). The unmatched ones are skipped as unjudgeable, not as "
+            "low-scoring; a partial join usually means the table is from a different "
+            "run or a different window."
+            % (ref_joined, ref_judged, 100.0 * ref_joined / ref_judged))
 
     if not members:
         raise LibraryError(
@@ -694,6 +908,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     if extras:
         say("oligo-library: %d unaligned target(s) from %s (no alignment, no score -- "
             "they are carried as given)" % (len(extras), extra_targets_path))
+        n_extra = len(extras)
         members.extend(extras)
 
     # DEDUPLICATED BY SEQUENCE. Two candidates with the identical integrant are one
@@ -708,35 +923,184 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
             "written once, with every site they stand for named in notes -- the read "
             "IS the sequence, so two identical molecules cannot be told apart" % dupes)
 
+    # WHICH member of the group keeps the row matters, because the row is the only thing
+    # that says what the molecule IS. Taking whichever was read first put the guide's own
+    # REFERENCE on-target into a delivered pool labelled `alternative` at a paralogous
+    # locus, requiring a variant 27 people carry -- true of one identity of that molecule,
+    # false of the one that holds in everybody. Prefer the identity with the fewest
+    # preconditions: a control first, then a reference allele, then input order.
+    def _survivor(group):
+        def rank(g):
+            return (0 if g.get("is_control") not in (None, "", "-") else 1,
+                    0 if g.get("allele") == "reference" else 1)
+        return min(range(len(group)), key=lambda i: rank(group[i]) + (i,))
+
     rows = []
     names = []
     for seq, group in by_seq.items():
-        first = dict(group[0])
+        k = _survivor(group)
+        first = dict(group[k])
         if len(group) > 1:
             extra = "; also " + ", ".join(
-                "%s:%s" % (g["chrom"], g["target_start"]) for g in group[1:])
+                "%s:%s(%s)" % (g["chrom"], g["target_start"],
+                               "ref" if g["allele"] == "reference" else
+                               (g["variants"] if g["variants"] != "-" else "alt"))
+                for i, g in enumerate(group) if i != k)
             first["notes"] = (first["notes"] if first["notes"] != "-" else "") + extra
         names.append("%s:%s:%s:%s" % (first["chrom"], first["target_start"],
                                       first["allele"], first["variants"]))
         rows.append(first)
 
-    for row, bc in zip(rows, barcodes(len(rows), barcode_length, avoid, names,
-                                      min_distance=min_distance, gc_lo=gc_lo,
-                                      gc_hi=gc_hi,
-                                      max_homopolymer=max_homopolymer)):
-        row["barcode"] = bc
+    # THE LENGTH DISTRIBUTION IS THE POOL'S, not the candidate stream's. Counted at the
+    # length test it ran BEFORE the reference gate and before dedup, so it named lengths
+    # no member in the file has (two of them on the delivered run, and 161 where the file
+    # holds 118) and contradicted the mixed-length WARNING printed from the rows
+    # themselves. Recounted here, after every drop, every extra and every collapse.
+    off_length = collections.Counter(
+        len(r["integrant"]) for r in rows
+        if integrant_length and len(r["integrant"]) != integrant_length
+        and r.get("pad_added", "-") == "-")
+    padded = collections.Counter(
+        len(r["integrant"]) for r in rows if r.get("pad_added", "-") != "-")
+    if off_length or padded:
+        total = sum(off_length.values()) + sum(padded.values())
+        what = {"variable": "KEPT at their own lengths, so the pool is MIXED-LENGTH",
+                "drop": "DROPPED (--length-policy drop)",
+                "pad": "PADDED to %d nt with non-genomic filler, recorded per row in "
+                       "pad_added" % integrant_length}[length_policy]
+        say("oligo-library: %d member(s) are not the nominal %d nt (%s). An indel "
+            "or a bulge MOVES the target span, so this is the genome, not an error -- "
+            "and these are the candidates an indel-aware tool exists to surface. They "
+            "are %s."
+            % (total, integrant_length,
+               ", ".join("%dnt=%d" % kv for kv in
+                         sorted(list(off_length.items()) + list(padded.items()))),
+               what))
+
+    # THE NAME MUST BE UNIQUE, because it is what the vendor prints on the tube and
+    # what every downstream join keys on. A site with more than one observed haplotype
+    # produces several members at one coordinate with one allele, and naming them all
+    # <chrom>_<start>_alt gave a DELIVERED pool 219 members under 207 names: twelve
+    # rows sharing a name with a different molecule. Where a base name is claimed more
+    # than once, every member holding it gains its haplotype -- all of them, not just
+    # the later ones, so the name does not depend on the order the file was read in.
+    def _base_id(row):
         if row["target_found"] == "unaligned":
             # its id IS its identity; there is no coordinate or allele to build from
-            row["candidate_id"] = row["chrom"]
-        else:
-            row["candidate_id"] = "%s_%s_%s" % (row["chrom"], row["target_start"],
-                                                "alt" if row["allele"] == "alternative"
-                                                else "ref")
+            return row["chrom"]
+        return "%s_%s_%s" % (row["chrom"], row["target_start"],
+                             "alt" if row["allele"] == "alternative" else "ref")
+
+    # The haplotype label alone is not always enough: two guides of a multi-guide panel
+    # can nominate one coordinate, the same start can be hit on both strands, and two
+    # --extra-targets can share an id (where the label is "-" and adds nothing). A
+    # collision used to abort the whole build in _check, after the work was done, with
+    # no way round it but editing the input -- so widen the name until it is unique
+    # instead, using what is already on the row.
+    def _unique_ids(rows):
+        base = [_base_id(r) for r in rows]
+        for extra in (lambda r: r.get("haplotype") or "",
+                      lambda r: (r.get("target_strand") or "").replace("+", "fwd")
+                                                             .replace("-", "rev"),
+                      lambda r: r.get("row_id") or ""):
+            seen = collections.Counter(base)
+            if max(seen.values(), default=0) == 1:
+                break
+            base = [b if seen[b] == 1 else "%s_%s" % (b, extra(r) or "x")
+                    for b, r in zip(base, rows)]
+        # last resort: an ordinal, so the build never dies on a name
+        seen = collections.Counter(base)
+        if max(seen.values(), default=0) > 1:
+            used, out = collections.Counter(), []
+            for b in base:
+                out.append(b if seen[b] == 1 else "%s_%d" % (b, used[b] + 1))
+                used[b] += 1
+            base = out
+        return base
+
+    _ids = _unique_ids(rows)
+
+    # The barcode is generated IN CONTEXT: what it will sit between once ordered, so a
+    # draw that makes a homopolymer or a restriction site across either junction is
+    # rejected rather than shipped. Context can only reject a draw, never reorder the
+    # stream, so a run without it is unchanged.
+    # A member already in a pool that has been ordered keeps the barcode it was ordered
+    # under. Regenerating it would relabel a molecule already in a freezer and make the
+    # two runs' reads impossible to pool -- the exact failure --reserve-barcodes exists
+    # to prevent. Pinned members are settled first and never consume a fresh draw.
+    ledger = reserved_ledger or {}
+    pinned = [ledger.get(r["integrant"]) for r in rows]
+    adopted = sum(1 for p in pinned if p)
+    # A RESERVED POOL THAT ADOPTS NOTHING IS WORTH SAYING OUT LOUD. From a vendor order
+    # the barcode is recovered BY POSITION, so a file whose tBC is not --barcode-length
+    # (the paper's 9 against this lab's 14, say) slices into the target: the derived
+    # integrant is short, matches no member, every returning molecule quietly draws a
+    # SECOND barcode, and the only visible sign is a number nobody computes. Keeping
+    # barcodes clear of an unrelated pool is also legitimate, so this warns rather than
+    # refuses -- but it never happens silently.
+    if ledger and not adopted:
+        say("oligo-library: WARNING none of the %d reserved molecule(s) is in this "
+            "build, so every member here draws a NEW barcode. That is right if the "
+            "reserved pool is a different panel you are only keeping clear of. If it "
+            "is meant to be the same panel, the likely cause is a vendor file whose "
+            "target barcode is not %d nt -- it is sliced by position, so a different "
+            "length shifts into the target and matches nothing."
+            % (len(ledger), barcode_length))
+    # A PINNED barcode never passes through barcodes(), so it meets none of the
+    # constraints this run was asked for -- it only ever met whatever the earlier order
+    # was built to. Keeping it is still right (the molecule is already in a freezer), but
+    # shipping it in silence under a header that states the constraints unconditionally is
+    # not: a reserved pool built to a looser spec would put a GC-0.86 or BsmBI-carrying
+    # barcode into this file with nothing said. Re-run both predicates on each one and say
+    # what fails.
+    for row, bc in zip(rows, pinned):
+        if not bc:
+            continue
+        why = []
+        if not _barcode_ok(bc, avoid, gc_lo, gc_hi, max_homopolymer):
+            why.append("the constraints this run asks for (GC, homopolymer or a "
+                       "forbidden site)")
+        if not _junction_ok(bc, _revcomp(row["integrant"]), reverse_tail, avoid,
+                            max_homopolymer):
+            why.append("the junctions it makes with THIS integrant")
+        if why:
+            say("oligo-library: NOTE %s keeps barcode %s from an already-ordered pool, "
+                "and it does not meet %s. It is kept because the molecule is already "
+                "ordered under it -- re-barcoding would orphan that order's data -- but "
+                "this pool does not meet the header's constraints on that row."
+                % (row.get("row_id") or row.get("chrom", "?"), bc,
+                   " nor ".join(why)))
+    fresh_ix = [i for i, p in enumerate(pinned) if not p]
+    fresh = barcodes(len(fresh_ix), barcode_length, avoid,
+                     [names[i] for i in fresh_ix],
+                     min_distance=min_distance, gc_lo=gc_lo, gc_hi=gc_hi,
+                     max_homopolymer=max_homopolymer,
+                     contexts=[(_revcomp(rows[i]["integrant"]), reverse_tail)
+                               for i in fresh_ix],
+                     reserved=sorted(reserved_barcodes or ()))
+    for i, bc in zip(fresh_ix, fresh):
+        pinned[i] = bc
+
+    for row, bc, cid in zip(rows, pinned, _ids):
+        row["candidate_id"] = cid
+        row["barcode"] = bc
+        if ledger.get(row["integrant"]):
+            # ON THE ROW, not only in the header's count. Which members are already in a
+            # freezer is the one thing a lab needs per-molecule when deciding what to
+            # synthesise, and a total at the top of the file cannot answer it.
+            row["notes"] = ((row["notes"] + "; ") if row["notes"] != "-" else "") + \
+                "ALREADY-ORDERED: kept the barcode this molecule was ordered under"
         row["forward_oligo"] = "%s%s%s" % (five_prime, "N" * umi_length, forward_tail)
         row["reverse_oligo"] = "%s%s%s%s" % (reverse_head, _revcomp(row["integrant"]),
                                              bc, reverse_tail)
 
-    _check(rows, avoid, say)
+    if adopted:
+        say("oligo-library: %d member(s) already in a reserved pool kept the barcode "
+            "they were ordered under; %d new barcode(s) were generated clear of every "
+            "reserved one" % (adopted, len(rows) - adopted))
+
+    _check(rows, avoid, say, min_distance=min_distance,
+           reverse_head=reverse_head, reverse_tail=reverse_tail)
 
     with io.open(out_path, "w", encoding="utf-8", newline="") as out:
         out.write(header_text(flanks, fasta, scores_path, roster_path, rows,
@@ -744,7 +1108,9 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
                               preset_name, five_prime, umi_length, forward_tail,
                               reverse_head, reverse_tail, length_policy,
                               min_distance=min_distance, gc_lo=gc_lo, gc_hi=gc_hi,
-                              max_homopolymer=max_homopolymer))
+                              max_homopolymer=max_homopolymer,
+                              adopted=adopted, n_reserved=len(reserved_barcodes),
+                              ref_scores_path=ref_scores_path, ref_min=ref_min))
         writer = csv.DictWriter(out, fieldnames=COLUMNS, delimiter="\t",
                                 lineterminator="\n", extrasaction="ignore",
                                 quoting=csv.QUOTE_NONE, quotechar=None)
@@ -752,6 +1118,34 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         for row in rows:
             writer.writerow(row)
 
+    # THE TRANSCRIPT MUST RECONCILE. The first line counts the FASTA's sequences, but the
+    # loop reads the TSV's ROWS, and the two differ whenever a haplotype deletes its whole
+    # window (10 of 1,257 on a real run). A reader auditing an order then cannot make the
+    # numbers add up -- measured: a reviewer concluded a skip count must be wrong when it
+    # was right. State the row count and the balance, so the arithmetic closes on the page.
+    _skipped = sum(skipped.values())
+    say("oligo-library: %d flank row(s) read - %d skipped + %d unaligned - %d collapsed "
+        "= %d member(s)" % (n_rows, _skipped, n_extra, dupes,
+                            n_rows - _skipped + n_extra - dupes))
+    # THE ORDER ITSELF, on request. The .tsv is the record; what a vendor takes is two
+    # columns. Without this the last step of the job -- "turn this into a file I can send"
+    # -- was left to the reader, who has to know that reverse_oligo is the one to order
+    # and that forward_oligo is one primer, not 236 of them.
+    if vendor_csv:
+        with io.open(vendor_csv, "w", encoding="utf-8", newline="") as vf:
+            w = csv.writer(vf, lineterminator="\n")
+            w.writerow(["Name", "Sequence", "Length_nt"])
+            for r in rows:
+                w.writerow([r["candidate_id"], r["reverse_oligo"],
+                            len(r["reverse_oligo"])])
+        fwd = sorted({r["forward_oligo"] for r in rows})
+        say("oligo-library: %d oligo(s) to order -> %s. The forward oligo is NOT in it: "
+            "it is %s (%d nt, %d degenerate UMI position(s)), ordered ONCE for the whole "
+            "pool, not once per member."
+            % (len(rows), vendor_csv,
+               fwd[0] if len(fwd) == 1 else "%d distinct sequences" % len(fwd),
+               len(fwd[0]) if len(fwd) == 1 else 0,
+               fwd[0].count("N") if len(fwd) == 1 else 0))
     say("oligo-library: %d member(s) over %d site(s) -> %s"
         % (len(rows), len(sites), out_path))
     return len(rows), len(sites)
@@ -761,7 +1155,84 @@ def _revcomp(seq):
     return seq.translate(str.maketrans("ACGTN", "TGCAN"))[::-1]
 
 
-def _check(rows, avoid, say):
+def read_reserved(paths, barcode_length, reverse_head, reverse_tail):
+    """``({integrant: barcode}, {barcode})`` from pools that are already ordered.
+
+    WHY. Barcodes are a function of the candidate's identity, so two pools designed
+    independently give the same molecule two different barcodes -- measured on a real
+    pair, 174 integrants were in both pools and NONE of them shared a barcode, and the
+    closest pair across the pools was Hamming 3 where the spec is 5. The two could
+    therefore be neither mixed nor demultiplexed against one map. This reads the pool
+    that has already been committed so a follow-up order can extend it instead of
+    competing with it: a returning molecule keeps its barcode, and a new one is kept
+    ``min_distance`` away from every barcode already spoken for.
+
+    Accepts this tool's own TSV, or a vendor order (CSV with Name/Sequence columns, or
+    FASTA) of oligos in the assay's geometry. From a vendor order the barcode is
+    recovered BY POSITION, which is only safe if the geometry is exactly right -- so
+    every record must begin with ``reverse_head`` and end with ``reverse_tail``, and a
+    record that does not is refused by name rather than silently mis-sliced.
+    """
+    ledger, seen = collections.OrderedDict(), {}
+    for path in (paths or ()):
+        with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
+            head = fh.read(8192)
+        pairs = []
+        if "\t" in head and "candidate_id" in head:
+            for r in read_tsv(path):
+                bc, integ = (r.get("barcode") or "").strip(), (r.get("integrant") or "").strip()
+                if bc and integ:
+                    pairs.append((r.get("candidate_id", "?"), integ.upper(), bc.upper()))
+        else:
+            if path.lower().endswith((".fa", ".fasta")):
+                raw = list(read_fasta(path).items())
+            else:
+                with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    rdr = csv.DictReader(fh)
+                    cols = rdr.fieldnames or []
+                    nc = _first_col(cols, ("Name", "name", "id", "target_id"))
+                    sc = _first_col(cols, ("Sequence", "sequence", "seq", "oligo"))
+                    if not (nc and sc):
+                        raise LibraryError(
+                            "--reserve-barcodes %s: expected a Name and a Sequence "
+                            "column (or this tool's own TSV); found %s"
+                            % (path, ", ".join(cols[:6]) or "nothing"))
+                    raw = [(r[nc], (r[sc] or "").strip().upper()) for r in rdr]
+            for name, oligo in raw:
+                if not (oligo.startswith(reverse_head) and oligo.endswith(reverse_tail)):
+                    raise LibraryError(
+                        "--reserve-barcodes %s: %r is not in this assay's geometry "
+                        "(it must start %s and end %s). The barcode is read by "
+                        "position, so a record of another shape would be mis-sliced; "
+                        "refusing rather than guessing."
+                        % (path, name, reverse_head, reverse_tail))
+                mid = oligo[len(reverse_head):len(oligo) - len(reverse_tail)]
+                if len(mid) <= barcode_length:
+                    raise LibraryError(
+                        "--reserve-barcodes %s: %r has only %d nt between the handles, "
+                        "too short to hold a target and a %d nt barcode"
+                        % (path, name, len(mid), barcode_length))
+                pairs.append((name, _revcomp(mid[:-barcode_length]),
+                              mid[-barcode_length:]))
+        for name, integ, bc in pairs:
+            if len(bc) != barcode_length:
+                raise LibraryError(
+                    "--reserve-barcodes %s: %r carries a %d nt barcode but this run "
+                    "uses %d nt. Mixing barcode lengths in one pool is not a thing "
+                    "the demultiplexer can undo."
+                    % (path, name, len(bc), barcode_length))
+            prev = ledger.get(integ)
+            if prev is not None and prev != bc:
+                raise LibraryError(
+                    "--reserve-barcodes: the integrant of %r carries barcode %s in one "
+                    "reserved pool and %s in another. One molecule cannot have two "
+                    "barcodes; resolve it before extending the order." % (name, prev, bc))
+            ledger[integ] = bc
+            seen[bc] = name
+    return ledger, set(seen)
+
+
+def _check(rows, avoid, say, min_distance=None, reverse_head="", reverse_tail=""):
     """Everything that would cost a synthesis order, checked before it is placed."""
     seen = {}
     for r in rows:
@@ -771,6 +1242,38 @@ def _check(rows, avoid, say):
                 "be told apart in the sequencing data."
                 % (r["barcode"], seen[r["barcode"]], r["candidate_id"]))
         seen[r["barcode"]] = r["candidate_id"]
+    # The NAME has to be unique too: it is what the vendor prints and what every
+    # downstream join keys on. Barcode uniqueness alone let a delivered pool ship 219
+    # members under 207 names.
+    named = {}
+    for r in rows:
+        if r["candidate_id"] in named:
+            raise LibraryError(
+                "candidate_id %s is on two different molecules (%s and %s). The name "
+                "is what the order is placed under, so it cannot be ambiguous."
+                % (r["candidate_id"], named[r["candidate_id"]], r["integrant"]))
+        named[r["candidate_id"]] = r["integrant"]
+    # Audit the distance ACTUALLY achieved, including any barcode adopted from an
+    # already-ordered pool, rather than trusting the one that was asked for.
+    if min_distance:
+        bcs = [r["barcode"] for r in rows]
+        worst, pair = None, None
+        for i in range(len(bcs)):
+            for j in range(i + 1, len(bcs)):
+                d = _hamming(bcs[i], bcs[j])
+                if worst is None or d < worst:
+                    worst, pair = d, (rows[i]["candidate_id"], rows[j]["candidate_id"])
+        if worst is not None and worst < min_distance:
+            raise LibraryError(
+                "the closest two barcodes in this pool are Hamming %d apart (%s and "
+                "%s) but %d was asked for, so a read with %d substitution(s) could be "
+                "resolved to the wrong member. This can only happen when barcodes came "
+                "from more than one source; reconcile them before ordering."
+                % (worst, pair[0], pair[1], min_distance, (worst + 1) // 2))
+        if worst is not None:
+            say("oligo-library: closest two barcodes are Hamming %d apart (>= %d was "
+                "asked for), so a read with up to %d substitution(s) still resolves to "
+                "one member" % (worst, min_distance, (worst - 1) // 2))
     lengths = set(len(r["integrant"]) for r in rows)
     if len(lengths) > 1:
         say("oligo-library: WARNING the integrants are not all one length (%s). A "
@@ -778,13 +1281,48 @@ def _check(rows, avoid, say):
             "read layout assume one; check this is deliberate."
             % ", ".join(str(x) for x in sorted(lengths)))
     for r in rows:
+        rct = _revcomp(r["integrant"])
+        lo = len(r["reverse_oligo"]) - len(reverse_tail) - len(r["barcode"])
+        hi = lo + len(r["barcode"])
         for enzyme, site in avoid.items():
-            if site in r["reverse_oligo"]:
-                # The barcode is generated clear of these; a GENOMIC integrant can
-                # still carry one, and that is the experimenter's call, not ours.
-                say("oligo-library: NOTE %s carries a %s site (%s) in its genomic "
-                    "integrant. The insert is cloned at BsmBI, so check this one by "
-                    "hand." % (r["candidate_id"], enzyme, site))
+            if site not in r["reverse_oligo"]:
+                continue
+            # WHERE it sits decides whether anything can be done about it. One wholly
+            # inside the integrant is the target's own genomic DNA and no design moves
+            # it. One that STRADDLES a junction was made by the barcode meeting the
+            # target, and a different barcode removes it -- calling that "genomic" sent
+            # a solvable problem to a human as if it were not, on a delivered pool.
+            # ONLY a hit that touches the BARCODE is the barcode's to fix, and only
+            # those are an error. A hit wholly inside the integrant is the target's own
+            # genomic DNA; one that straddles the constant 5' HANDLE and the integrant
+            # is equally beyond reach -- the barcode sits 30+ nt away and no draw moves
+            # it, so raising "the generator is meant to reject such a draw" there was
+            # wrong, and it killed the whole build. DEFAULT_REVERSE_HEAD ends ...GATCT,
+            # so an integrant ending TTAATTA completes PacI across that boundary; a
+            # pool that merely warned on 2.10.2 would now produce nothing at all.
+            i, barcode_side, immovable = r["reverse_oligo"].find(site), False, False
+            while i >= 0:
+                j = i + len(site)
+                touches_bc = i < hi and j > lo
+                within_bc = lo <= i and j <= hi
+                if touches_bc and not within_bc:
+                    barcode_side = True          # the barcode made it: a different one removes it
+                elif not touches_bc:
+                    immovable = True             # genomic, or against a constant handle
+                i = r["reverse_oligo"].find(site, i + 1)
+            genomic = immovable
+            if barcode_side:
+                raise LibraryError(
+                    "%s has a %s site (%s) spanning its barcode and a neighbour. A "
+                    "different barcode removes it, so it must not be shipped -- and "
+                    "this is a bug: the generator is meant to reject such a draw."
+                    % (r["candidate_id"], enzyme, site))
+            if genomic:
+                say("oligo-library: NOTE %s carries a %s site (%s) that no barcode can "
+                    "remove -- it lies in the integrant's own genomic sequence, or "
+                    "across its boundary with a constant handle. The insert is cloned "
+                    "by Type IIS assembly, so check this one by hand."
+                    % (r["candidate_id"], enzyme, site))
 
 
 def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
@@ -792,7 +1330,8 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
                 umi_length=0, forward_tail="", reverse_head="", reverse_tail="",
                 length_policy="variable",
                 min_distance=DEFAULT_MIN_DISTANCE, gc_lo=DEFAULT_GC_LO,
-                gc_hi=DEFAULT_GC_HI, max_homopolymer=DEFAULT_MAX_HOMOPOLYMER):
+                gc_hi=DEFAULT_GC_HI, max_homopolymer=DEFAULT_MAX_HOMOPOLYMER,
+                adopted=0, n_reserved=0, ref_scores_path=None, ref_min=None):
     """The preconditions travel WITH the order."""
     alt = sum(1 for r in rows if r["allele"] == "alternative")
     out = []
@@ -823,14 +1362,49 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
     line("#   Source sequences: %s" % os.path.basename(fasta))
     line("#   Scores: %s" % (os.path.basename(scores_path) if scores_path else "none"))
     line("#   Roster: %s" % (os.path.basename(roster_path) if roster_path else "none"))
-    line("#   Members: %d (%d alternative-allele, %d reference)"
-         % (len(rows), alt, len(rows) - alt))
+    # THE REFERENCE GATE IS A PRECONDITION OF THE MEMBER LIST, so it belongs here. On
+    # the delivered pool --ref-scores is worth 12 members; a header that said only
+    # "Scores: none" left the one input that changed WHO IS IN THE POOL to travel by
+    # email, which is what this block exists to prevent.
+    line("#   Reference gate: %s"
+         % ("%s, keeping a reference counterpart only where its own REFERENCE "
+            "CRISPR-Bulge score > %g" % (os.path.basename(ref_scores_path), ref_min)
+            if ref_scores_path else
+            "OFF (no --ref-scores): only reference rows that BEAR the protospacer"))
+    # The UNALIGNED are counted on their own: an unaligned nomination has no alignment
+    # and no site, so it is nobody's counterpart, and folding it into the reference
+    # count told a reader they had N internal controls when they had N-9.
+    _unaligned = sum(1 for r in rows if r.get("target_found") == "unaligned")
+    _ref = len(rows) - alt - _unaligned
+    line("#   Members: %d (%d alternative-allele, %d reference%s)"
+         % (len(rows), alt, _ref,
+            ", %d unaligned (--extra-targets: no alignment, no site, not a reference "
+            "counterpart)" % _unaligned if _unaligned else ""))
+    if scores_path is None:
+        line("#   The crispr_bulge and above_threshold columns are UNPOPULATED: no")
+        line("#   --scores companion was given, so this file carries no per-member score.")
     line("#")
-    line("# THE GEOMETRY IS THE PAPER'S, AND IT IS A FLAG. The integrant is %d nt --"
-         % integrant_length)
-    line("#   3 nt upstream + 20 nt protospacer + 3 nt PAM + 6 nt downstream, which is")
-    line("#   extract-flanks' own default window. A different spacer or PAM length")
-    line("#   changes it; re-cut the flanks and pass --integrant-length.")
+    # ONLY THE PAPER'S PRESET MAY CLAIM THE PAPER'S ARITHMETIC. --preset generic
+    # supplies no geometry, and printing "the integrant is 0 nt -- 3 + 20 + 3 + 6"
+    # under a heading reading THE GEOMETRY IS THE PAPER'S describes a pool that does
+    # not exist, in the file a vendor is sent.
+    if integrant_length == DEFAULT_INTEGRANT_LENGTH:
+        line("# THE GEOMETRY IS THE PAPER'S, AND IT IS A FLAG. The integrant is %d nt --"
+             % integrant_length)
+        line("#   3 nt upstream + 20 nt protospacer + 3 nt PAM + 6 nt downstream, which")
+        line("#   is extract-flanks' own default window. A different spacer or PAM")
+        line("#   length changes it; re-cut the flanks and pass --integrant-length.")
+    elif integrant_length:
+        line("# THE GEOMETRY IS A FLAG, and this run did not use the paper's. The")
+        line("#   nominal integrant is %d nt, not the %d nt of Lin et al. (3 upstream +"
+             % (integrant_length, DEFAULT_INTEGRANT_LENGTH))
+        line("#   20 protospacer + 3 PAM + 6 downstream). It is whatever the")
+        line("#   extract-flanks window cut and --integrant-length declared.")
+    else:
+        line("# NO NOMINAL GEOMETRY WAS DECLARED (--integrant-length was not given, and")
+        line("#   the preset supplies none). Integrants are whatever the flanks file")
+        line("#   holds, and no length was checked -- the lengths actually present are")
+        line("#   listed above. Pass --integrant-length to have that checked.")
     line("#")
     line("# REFERENCE AND ALTERNATIVE ARE BOTH HERE where the run produced both. The")
     line("#   paper's point is testing them in parallel: the same editor, the same")
@@ -849,18 +1423,38 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
          % (gc_lo, gc_hi, max_homopolymer))
     line("#   and free of %s on EITHER strand."
          % ", ".join("%s (%s)" % (k, v) for k, v in sorted(avoid.items())))
+    line("#   THE LAST TWO ARE CHECKED IN CONTEXT, not on the barcode alone: a barcode")
+    line("#   is ordered between the target and a constant handle, and a run or a site")
+    line("#   that forms ACROSS either of those junctions is the barcode's to avoid.")
+    line("#   Checking the barcode by itself left a delivered pool with 91 over-long")
+    line("#   runs at its junctions and one BsmBI site, all of which a different")
+    line("#   barcode removes. A run lying WHOLLY inside an integrant is the genome's")
+    line("#   own and is left alone.")
     line("#   Those sites are avoided because the insert is cloned at BsmBI by Type")
     line("#   IIS Golden Gate assembly: a barcode containing one cuts the insert it")
     line("#   labels, and a site on the reverse strand is the same enzyme. The BsmBI")
     line("#   recognition sites and 4 nt cloning overhangs are added by the OUTER PCR")
     line("#   PRIMERS and are deliberately NOT in these oligos.")
+    # AFTER that paragraph, not inside it. Inserted between "Those sites" and the
+    # sentence it refers back to, this block left the antecedent fifteen lines away.
+    if adopted:
+        line("#")
+        line("#   %d MEMBER(S) KEPT A BARCODE FROM AN ALREADY-ORDERED POOL" % adopted)
+        line("#   (--reserve-barcodes), so this pool extends that one rather than")
+        line("#   competing with it: a molecule in both carries one barcode, and every")
+        line("#   new barcode is >= %d from all %d reserved. Those members' barcodes"
+             % (min_distance, n_reserved))
+        line("#   are therefore NOT a function of this run's inputs; they are whatever")
+        line("#   the earlier order fixed, and each one says so in its notes column.")
     line("#")
     line("# LENGTH POLICY: %s." % length_policy)
     line("#   An indel or a bulge MOVES the target span, so a haplotype's oligo is")
     line("#   legitimately not the nominal length. 'variable' keeps every candidate")
     line("#   and the pool is MIXED-LENGTH; 'drop' keeps the pool uniform and loses")
-    line("#   those candidates; 'pad' keeps both, extending short oligos with filler")
-    line("#   that is NOT genomic and is recorded per row in pad_added. Which is")
+    line("#   those candidates; 'pad' keeps the pool uniform AND keeps the short")
+    line("#   candidates, extending them with filler that is NOT genomic and is")
+    line("#   recorded per row in pad_added -- a candidate LONGER than nominal still")
+    line("#   cannot be padded and is dropped. Which is")
     line("#   right is a property of your vector, not of this file.")
     line("#")
     line("# DEDUPLICATED BY SEQUENCE. Two candidates with the identical integrant are")
@@ -872,11 +1466,27 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
              % min_score)
         line("#   run used the CRISPR-Bulge axis. An operating point is NOT a")
         line("#   safe/unsafe line -- see the per-haplotype companion's header for the")
-        line("#   interval it carries.")
+        line("#   interval it carries. REFERENCE counterparts are not filtered on this")
+        line("#   axis: the score table is keyed on a variant set, so a reference row")
+        line("#   has none, and the reference gate above is what judges them.")
         line("#")
     line("# forward_oligo CARRIES N x UMI, not a sequence to order literally: the Ns")
     line("#   are the degenerate positions your synthesis specifies. reverse_oligo is")
     line("#   written out in full, integrant reverse-complemented, barcode PAM-distal.")
+    line("#")
+    # UNITS AND DENOMINATORS, because a column of bare numbers invites the wrong one.
+    line("# COLUMN CONVENTIONS")
+    line("#   target_start  1-BASED, as extract-flanks writes it. The integrated table's")
+    line("#     Start_coordinate_(...) is 0-BASED; joining the two naively misses every")
+    line("#     row. (--ref-scores handles both; your own join will not.)")
+    line("#   n_carriers    SAMPLES in the panel the search was run against, not")
+    line("#     chromosomes and not a frequency. There is no denominator on the row:")
+    line("#     take it from the panel's own sample list.")
+    line("#   allele        reference | alternative | unspecified. `unspecified` is an")
+    line("#     --extra-targets nomination: no alignment, so it is neither.")
+    line("#   notes         carries ALREADY-ORDERED where --reserve-barcodes pinned the")
+    line("#     barcode, and `; also <chrom>:<start>(<allele>)` for every other site a")
+    line("#     collapsed molecule stands for.")
     line("#")
     line("# WHAT THIS FILE DOES NOT KNOW: your vector, your synthesis vendor's length")
     line("#   and complexity limits, and whether any integrant's own genomic sequence")
@@ -900,6 +1510,12 @@ def main(argv=None):
                    help="its companion .fa -- the TSV names the sequences, the FASTA "
                         "holds them, and both are needed")
     p.add_argument("--out", required=False, help="the library .tsv to write")
+    p.add_argument("--vendor-csv", default=None,
+                   help="ALSO write the order itself: Name,Sequence,Length_nt, one row "
+                        "per member, the sequence being reverse_oligo. This is the file "
+                        "a synthesis vendor takes. The universal forward oligo is NOT in "
+                        "it -- it is one primer for the whole pool, and listing it per "
+                        "member would order it N times.")
     p.add_argument("--scores", default=None,
                    help="a scripts/haplotype_scores.py companion, to carry each "
                         "candidate's CRISPR-Bulge score and enable --min-score")
@@ -921,12 +1537,14 @@ def main(argv=None):
                    choices=("variable", "drop", "pad"),
                    help="what to do with a candidate whose oligo is not "
                         "--integrant-length, which an indel or bulge makes common "
-                        "(167 of 235 on the delivered shortlist). 'variable' "
+                        "(127 of 236 on the delivered pool). 'variable' "
                         "(default) keeps every one, giving a MIXED-LENGTH pool. "
                         "'drop' keeps the pool uniform and loses those candidates. "
-                        "'pad' keeps both by extending the short ones with "
-                        "--pad-with, which is NOT genomic sequence and is recorded in "
-                        "the pad_added column. Which one is right is a property of "
+                        "'pad' gives a uniform pool AND keeps the SHORT candidates, by "
+                        "extending them with --pad-with, which is NOT genomic sequence "
+                        "and is recorded in the pad_added column; a candidate LONGER "
+                        "than the nominal length cannot be padded and is still dropped "
+                        "(109 of the delivered 236). Which one is right is a property of "
                         "your vector, so there is no safe default beyond keeping "
                         "everything and saying so.")
     p.add_argument("--pad-with", default="A",
@@ -934,8 +1552,8 @@ def main(argv=None):
                         "written symmetrically around the oligo and is never "
                         "presented as genomic.")
     p.add_argument("--barcode-length", type=int, default=None,
-                   help="per-candidate barcode (default %d, the paper's)"
-                        % DEFAULT_BARCODE_LENGTH)
+                   help="per-candidate barcode (default %d -- the wet lab's, raised "
+                        "from the paper's 9 for this panel)" % DEFAULT_BARCODE_LENGTH)
     p.add_argument("--umi-length", type=int, default=None,
                    help="UMI length in the forward oligo (default %d, the paper's)"
                         % DEFAULT_UMI_LENGTH)
@@ -957,10 +1575,23 @@ def main(argv=None):
                         "run.")
     p.add_argument("--ref-min-score", type=float, default=DEFAULT_REF_MIN_SCORE,
                    help="a reference counterpart is kept only where the REFERENCE "
-                        "alignment scores above this (default %g). The headline score "
-                        "cannot be used: it is max(ALT, REF) and would pass a site on "
-                        "its variant alignment. The on-target is exempt -- it is a "
-                        "control." % DEFAULT_REF_MIN_SCORE)
+                        "alignment scores above this (default %g); 0 keeps every one "
+                        "the --ref-scores table nominates at all. Only meaningful WITH "
+                        "--ref-scores: with no table there is nothing to judge a "
+                        "non-bearing reference row by, and it is skipped (unless "
+                        "--include-non-bearing). The headline score cannot be used: it "
+                        "is max(ALT, REF) and would pass a site on its variant "
+                        "alignment. The on-target is exempt -- it is a control."
+                        % DEFAULT_REF_MIN_SCORE)
+    p.add_argument("--reserve-barcodes", action="append", default=None,
+                   metavar="POOL",
+                   help="a pool that is already ordered, whose barcodes this run must "
+                        "not reuse and must stay --min-distance away from. A molecule "
+                        "present in both keeps the barcode it was ordered under, so "
+                        "the two pools can be sequenced together and their reads "
+                        "demultiplexed against one map. Accepts this tool's own TSV "
+                        "or a vendor order (Name,Sequence CSV, or FASTA) in the "
+                        "assay's geometry. Repeatable.")
     p.add_argument("--min-distance", type=int, default=None,
                    help="minimum pairwise Hamming distance between target barcodes "
                         "(default %d). It corrects (d-1)//2 read errors: 3 corrects "
@@ -974,11 +1605,18 @@ def main(argv=None):
                         "(default %d)" % DEFAULT_MAX_HOMOPOLYMER)
     p.add_argument("--avoid", default=None,
                    help="restriction sites a generated barcode must not contain, as "
-                        "NAME=SEQ pairs. Default: the vector's cloning sites.")
+                        "NAME=SEQ pairs. This REPLACES the default set (the vector's "
+                        "cloning sites: %s) rather than adding to it, so list every "
+                        "site you want avoided; what was used is written into the "
+                        "pool's header."
+                        % ", ".join(sorted(DEFAULT_AVOID)))
     p.add_argument("--include-non-bearing", action="store_true",
                    help="also emit stand-ins for haplotypes that do NOT contain the "
                         "protospacer+PAM. They cannot be edited, so they measure "
-                        "nothing; off by default.")
+                        "nothing; off by default. It also keeps a non-bearing "
+                        "REFERENCE row that no --ref-scores table can judge -- the "
+                        "reference counterpart at a variant-created site legitimately "
+                        "spells something else, which is the fact it exists to measure.")
     args = p.parse_args(argv)
 
     if args.list_presets:
@@ -1051,7 +1689,9 @@ def main(argv=None):
               gc_lo=gc_lo, gc_hi=gc_hi,
               max_homopolymer=pick(args.max_homopolymer, "max_homopolymer"),
               ref_scores_path=args.ref_scores, ref_min_score=args.ref_min_score,
-              extra_targets_path=args.extra_targets)
+              reserve_paths=args.reserve_barcodes,
+              extra_targets_path=args.extra_targets,
+              vendor_csv=args.vendor_csv)
     except LibraryError as exc:
         print("Error: %s" % exc, file=sys.stderr)
         return 2

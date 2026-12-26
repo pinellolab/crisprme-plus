@@ -392,8 +392,9 @@ stores of the two together, with carriers or rows wrong or lost.
 
 **Fix.** Remove what the message lists (it gives the `rm -rf` command, each path absolute), then
 run `build-index-only` with the dataset's VCFs and its `--samplesID`, which enriches it anew and
-builds its tiers and index; or put the earlier enrichment back and search it as it is (its windows
-hold targets of up to 27 bases, guide, PAM and DNA bulges counted, 26 at an MNV). Beside the stores
+builds its tiers and index. (Up to 2.10.2 you could instead put the earlier enrichment back and
+search it as it is; from 2.10.3 a search refuses an enrichment of 2.9.1 or earlier, because it
+kept only the last ALT of a position written on several records.) Beside the stores
 of an enrichment of the installed CRISPRitz's windows, a dataset is enriched anew as before.
 `build-index-only` run on an enrichment of 2.9.1's windows in place says how to enrich it with
 2.10.0's in the same way (METHODS §4). The refusal goes by what the earlier enrichment's records
@@ -749,10 +750,11 @@ Dictionaries:
   `crisprme.py download --what index --index-name 20-NRG_3_hg38+hg38_HGDP1kGP`. A search then
   takes the new index; with the old one removed, a search of NRG also takes the installed
   `20-NRR_3_hg38+hg38_HGDP1kGP`, pruned to NRG, where no index of NRG is installed.
-- **Keep searching the index of 2.8.1** in a new data folder, where `download` of 2.10.0 installs an
-  archive of 2.8.1 by its own name, with its own Dictionaries (and names the index of 2.10.0 that
-  replaces it): `crisprme.py download --what index --index-name NRG_3_hg38+hg38_HGDP1kGP --path
-  <new data folder>`, after `crisprme.py download --what all --path <new data folder>`.
+- **Not: keep searching the index of 2.8.1.** `download` will still fetch an archive of 2.8.1 by
+  its own name, and from 2.10.3 **a search refuses the result** — its enrichment kept only the
+  last ALT of a position the VCF writes on several records, which is the form the published panels
+  are normalised to, so a search on it silently loses every other ALT there. Download the index of
+  2.10.0 that the message names instead.
 - **The other way**, an index of 2.10.0 beside Dictionaries of 2.8.1: download it again into a new
   data folder, which installs the Dictionaries it was built with, and search it there.
 - **The enrichment of 2.8.1**: remove it with the `rm -rf` the message gives (`Genomes/hg38+<panel>`
@@ -813,3 +815,42 @@ for a source install) holds GNU coreutils, which a search run with the environme
 uses in place of the host's. On an older release, install them into its environment and search
 with the environment activated:
 `conda install -n crisprme -c conda-forge coreutils`.
+
+## 18. A search refuses a data folder enriched before the 2.10.0 rebuild
+
+**Symptom.** A search that reads a **precomputed** index (the usual case: `download --what index`,
+then `complete-search`) stops before it starts, with `ERROR: the variant data of <panel> in place
+here was enriched by another CRISPRitz: its indel logs record fake-indel windows of 25/27, where
+the installed CRISPRitz writes 30/30 ...`.
+
+**Why.** CRISPRitz 2.9.1 and earlier wrote the SNP dictionary keyed on `"<chrom>,<pos>"` and
+*assigned* rather than merged, so wherever a VCF writes a position on **several records** — the
+form every published panel is normalised to — each record overwrote the one before and **only the
+last ALT survived**. Measured on one panel: **125,180,264 records against 127,666,429**, the
+earlier a strict subset, with **zero** positions carrying more than one record on the whole of
+chr21. A search on it loses every other ALT there and every haplotype that needs one, and says
+nothing — which is why this is a refusal and not a warning. Up to 2.10.2 it ran in silence.
+
+**Fix.** Download the dataset again — the published archives have been rebuilt
+([Precomputed indexes](PRECOMPUTED_INDEXES.md)) — or build it from its VCFs with
+`build-index-only`, which uses the installed CRISPRitz.
+
+**Nothing is removed for you.** The message lists what came from that enrichment; a shipped store
+may be shared between data folders, so the removal is yours to make.
+
+**To test a data folder** without starting a search:
+
+```bash
+cd <repo>/PostProcess && python3 indel_window.py precomputed <DATA FOLDER> <genome> <panel>
+```
+
+**Read the line it prints, not the exit status.** `OK:` names both windows it compared and
+means the folder is fine; `NOT APPLICABLE:` is a sites-only dataset; `NOT CHECKED:` means there
+was nothing to read, which is also what a mistyped panel name looks like — and you type that by
+hand. Exit 3 prints the refusal and the list of stores. (Before 2.10.3 every one of those exited
+0 in silence, so a folder that had never been looked at read as a pass.) **The archive name is
+not a test either**: the `20-` prefix comes from the guide length, so an index you build yourself
+over an older enrichment carries it too.
+
+A **sites-only** dataset (the mega) is not judged here: its indel logs come from an
+enriched-genome kit, not from an enrichment of its VCFs. See §12.

@@ -174,11 +174,21 @@ class StoreVariants(object):
         """``([Allele], {line id: calls}, filtered)`` over ``[beg, end)``, 0-based.
 
         ONE LINE PER RECORD, allele number 1. The stores are built from the datasets'
-        normalised VCFs, where a multiallelic site is already split one ALT per line --
-        verified on the real panel: every multiallelic position in the store is a set
-        of separate records whose genotypes are each written against their own ALT
-        (G>A carrying 0|1 and 1|0, G>C carrying 1|0 at the same position). So each
+        normalised VCFs, where a multiallelic site is already split one ALT per line.
+        Verified on a store CRISPRitz 2.10.0 enriched: every multiallelic position in it
+        is a set of separate records whose genotypes are each written against their own
+        ALT (G>A carrying 0|1 and 1|0, G>C carrying 1|0 at the same position). So each
         record is its own line with its own calls, exactly as the VCF source sees it.
+
+        THAT IS A PROPERTY OF THE STORE, NOT OF THIS READER, and an older store does not
+        have it. A dataset enriched by a CRISPRitz of 2.9.1 or earlier kept only the LAST
+        ALT of a position its VCF writes on several records: such a store holds ZERO
+        positions with more than one record -- measured, on the whole of chr21 of a
+        published HGDP+1kGP build, 0 of 1,652,782, against 36,841 extra records in the
+        2.10.0 build of the same panel. This reader returns what is there and cannot tell
+        the difference. A search refuses such a store (``indel_window.precomputed_refusal``
+        on a shipped one, ``reenrichment_refusal`` on one it would enrich beside); a
+        caller reading a store directly should check it the same way.
 
         ``filtered`` is FILTER_UNKNOWN, never an empty list: see the module docstring.
         """

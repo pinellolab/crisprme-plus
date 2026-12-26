@@ -2,15 +2,15 @@
 
 > 📌 **Historical design log (2.2.0 lineage).** This document captures how CRISPRme+
 > first diverged from 2.1.x. It is **not** the current release state: CRISPRme+ has
-> since shipped as **v2.10.2**, with the **dict-less variant index as the default**
+> since shipped as **v2.10.3**, with the **dict-less variant index as the default**
 > (compact allele-frequency registry + optional per-genotype store, no per-sample
 > dictionaries), the **shareable off-target report**, **perfect-match multiplicity
 > flagging**, **COSMIC** annotation, and the **v3 compacted registry**. For the
-> current shipped state see **[CHANGELOG.md](../CHANGELOG.md)** (the `[2.10.2]`
+> current shipped state see **[CHANGELOG.md](../CHANGELOG.md)** (the `[2.10.3]`
 > section) and **[METHODS.md](../METHODS.md)**; several items below marked "🚧 pending"
 > or "Version stays 2.2.0" are now **done and shipped**.
 
-> ⚠️ **Superseded page.** This is a design log of the 2.2.0 lineage, kept for history. The shipping release is 2.10.2; 2.1.x is retired (see the end of this file).
+> ⚠️ **Superseded page.** This is a design log of the 2.2.0 lineage, kept for history. The shipping release is 2.10.3; 2.1.x is retired (see the end of this file).
 
 This document tracks everything that diverges from the last stable **2.1.x** release
 as the **2.2.0 / CRISPRme+** lineage takes shape. It is the single place to see
