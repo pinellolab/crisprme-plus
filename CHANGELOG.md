@@ -13,9 +13,157 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
-## [2.10.3] - 2026-12-24
+## [2.10.3] - 2026-12-25
 
 ### Added
+
+- **`oligo_library.py` refuses a `--ref-scores` table that matches nothing.** Both
+  coordinate conventions are tried and now both chromosome namings (`1` against `chr1`
+  joined nothing at all). If after that not one reference site matched, the table is not
+  about this run — and the pool that results has **no internal control at any site**,
+  while looking exactly like a pool whose references all scored low: the build exits 0,
+  the header says `0 reference`, and `oligo_library_check`'s D9 passes *because* having no
+  reference members satisfies it. Measured: stripping the `chr` prefix from the worked
+  run's table takes it from 236 members with 102 reference to **127 with none**, green on
+  both tools. A partial join below half now warns for the same reason.
+
+- **The pool's header records the reference gate**, which is the one input that changes
+  *who is in the pool*: `--ref-scores` is worth **12 members** on the worked run
+  (236 against 224), and the header named only `--scores`, so the precondition travelled
+  by email rather than with the order. A build with no gate says so too.
+
+- **`oligo_library.py --vendor-csv`** — the order itself: `Name,Sequence,Length_nt`, one
+  row per member, the sequence being `reverse_oligo`. The `.tsv` is the record; what a
+  vendor takes is two columns, and turning one into the other was the last step of the job
+  and the only one left to the reader — who has to know that `reverse_oligo` is the column
+  to order and that `forward_oligo` is **one** universal primer, not one per member. The
+  line it prints says both.
+
+- **The pool's header states its column conventions** — that `target_start` is 1-based
+  while the integrated table's is 0-based, that `n_carriers` counts samples in the search's
+  own panel and carries no denominator, what each `allele` value means, and what `notes`
+  can hold. A column of bare numbers invites the wrong unit.
+
+- **`oligo_library_check.py` checks that two molecules do not share a name** (`D2c`). The
+  name is the only handle the vendor, the plate map and the sequencing readout share; a
+  delivered pool once had **219 members under 207 names**. The builder has refused this
+  since earlier in this release, but a pool from another tool still had to be checked.
+
+- **The `precomputed` vintage self-test says what it examined.** `precomputed_refusal`
+  returns "no objection" for four different reasons and only one of them is *fine*; run by
+  hand — which the documents invite, because the archive name is not a test of vintage —
+  a path that is not a working directory, a mistyped panel name, and a sites-only kit all
+  exited 0 in silence, while `docs/PRECOMPUTED_INDEXES.md` and `docs/TROUBLESHOOTING.md`
+  both said silence means it is fine. Each outcome now names itself, and `OK:` names both
+  windows it compared.
+
+- **`scripts/oligo_library_check.py`** — reads an oligo pool back and checks it, item by
+  item, against the assay's stated spec: barcode length, pairwise Hamming, GC, homopolymer
+  runs inside the barcode *and across both junctions*, restriction sites on either strand
+  of every oligo and sense cassette, oligo length, the read layout, the exact construction,
+  the reference gate, and the controls. It reads only the delivered file, so a pool can be
+  audited without trusting the tool that built it — and it accepts a vendor order
+  (`Name,Sequence` CSV or FASTA) as well as this project's TSV, so a pool from *another*
+  tool can be audited at all. A record not in the assay's geometry is refused by name
+  rather than mis-sliced, because the barcode is recovered by position. Exit 1 if any
+  required check fails. This is how the four defects above were found.
+
+- **`oligo_library.py --reserve-barcodes`** — a pool that is already ordered, which this
+  run must extend rather than compete with. Barcodes are a deterministic function of each
+  candidate's identity, so two pools designed independently give the same molecule two
+  different barcodes: measured on a real pair, **174 integrants were in both pools and not
+  one shared a barcode**, the closest cross-pool pair being Hamming 3 against a spec of 5 —
+  neither mixable nor demultiplexable against one map. A returning molecule now keeps the
+  barcode it was ordered under and every new one is held at `--min-distance` from all of
+  them. `_check()` also now audits the distance **actually achieved**, including any
+  adopted barcode, instead of trusting the one requested.
+
+- **The minor-allele frequency, stated rather than duplicated.** The score legend and
+  the README now give it as `1 − AF` wherever `AF > 0.5`, with what that means: the
+  *reference* genome carries the minor allele there, so the off-target sits on most of
+  the panel's chromosomes and a reference-only reading understates it; at `AF = 1` no
+  panel sample carries the reference allele at all. Measured on a real genome-wide run,
+  that is **843 of 76,891 rows (1.1%)** above 0.5, 40 at ≥ 0.99 and 9 at exactly 1.0 —
+  so a `MAF` column would have repeated `AF` on **98.9%** of rows, which is why it is a
+  sentence and not a column.
+
+### Fixed
+
+- **`oligo_library_check.py` hard-failed an order for a site no barcode can remove.**
+  `METHODS.md` and the builder state the rule — only a hit **touching the barcode** is the
+  barcode's to fix; one wholly inside the integrant is the genome's, and one straddling the
+  integrant and a *constant handle* is equally beyond reach, because the barcode sits 20+ nt
+  away. The checker, new in this release, bucketed anything that was not exactly
+  `target` or `barcode` as "created AT a junction by the barcode — fixable by choosing
+  another barcode", so an integrant ending `TTAATTA` (the reverse handle ends `…GATCT`,
+  completing PacI across the boundary) failed `D5-junc` and `J6` against an instruction
+  nothing could satisfy, while the genuinely undesignable site was reported as `0`. It now
+  classifies exactly as the builder does.
+
+- **The checker counted one restriction site up to eight times.** It scanned the ordered
+  oligo *and* the sense cassette — which is the oligo's own reverse complement — searched
+  for each site *and* its reverse complement, and listed `BsmBI` and `BsmBI_rc` as separate
+  enzymes. One PacI wholly inside one integrant read as `4`. It now scans one frame once.
+
+- **The length distribution described the candidate stream, not the pool.** It was counted
+  at the length test, which runs *before* the reference gate and before deduplication, so
+  the transcript named two lengths no member in the file had and said `161` where the file
+  holds `127` — and contradicted the mixed-length `WARNING` printed two lines below it from
+  the rows themselves. Both lines now come from the finished pool.
+
+- **An unaligned `--extra-targets` nomination is no longer labelled `reference`.** It took
+  its allele from the input file, which commonly says `REF`; the header had been fixed to
+  break the unaligned out as their own category, but the per-row `allele` column had not,
+  so the delivered file's column read **111 reference** two lines under a header saying
+  **102**. An unaligned target has no alignment, so it is neither a site's reference
+  counterpart nor an alternative allele at one: the column now says `unspecified`.
+
+- **`--extra-targets` silently rewrote a sequence that was not DNA.** It stripped every
+  character outside `ACGTN`, so a `U` vanished (an RNA target became a *different, shorter*
+  DNA molecule under the same name and barcode) and an IUPAC `R` or `Y` vanished likewise —
+  while the flanks path refuses both. An `N` is worse: it is not one molecule but a mixture
+  of 4ⁿ, ordered under one name. Non-DNA is now refused by name, with the character named.
+
+- **The guide's own reference on-target shipped labelled as an alternative allele at
+  another locus.** Two candidates with an identical integrant are one molecule, and the
+  surviving *row* is the only thing that says what it is — it was whichever was read first.
+  On the worked run that put the reference on-target (52 carriers, no variant) into the
+  pool as `chr7_66994207_alt`, `alternative`, requiring a variant **27** people carry: true
+  of one identity of that molecule, false of the one that holds in everybody. The survivor
+  is now the identity with the fewest preconditions — a control, then a reference allele,
+  then input order — and the collapsed row's **allele** is named in `notes`, not just its
+  coordinate.
+
+- **`--min-score` waved through every member it could not compare.** The score table is
+  keyed on a variant set, so a reference counterpart never has a row, and
+  `float("nan") < threshold` is `False`: 102 of 236 members passed a header reading
+  `FILTERED at crispr_bulge >= 0.4` with nothing compared and nothing said. Keeping them is
+  right — the reference gate is what judges them — and they are now counted and said;
+  an *alternative* with no score is skipped with that as the reason.
+
+- **`--reserve-barcodes` could silently re-barcode a molecule already in a freezer.** From
+  a vendor order the barcode is recovered **by position**, so a file whose target barcode
+  is not `--barcode-length` (the paper's 9 against this lab's 14) slices into the target:
+  the derived integrant matches no member, every returning molecule quietly draws a second
+  barcode, and the only sign was a number nobody computed. A reserved pool that adopts
+  nothing now says so and names the likely cause, and each adopted member says
+  `ALREADY-ORDERED` in its own `notes` rather than only in a total at the top of the file.
+
+- **`--avoid` replaces the default site list; now it says so.** The help read "Default: the
+  vector's cloning sites", and the natural reading of the flag is "also avoid this" — so a
+  pool cloned by BsmBI Golden Gate, built with `--avoid EcoRI=GAATTC`, was never checked
+  for BsmBI, and its header said so only by omission. Dropping a default is now announced.
+
+- **Only the paper's geometry claims the paper's arithmetic.** `--preset generic` supplies
+  none, and the header printed `the integrant is 0 nt -- 3 nt upstream + 20 nt protospacer
+  + 3 nt PAM + 6 nt downstream` under a heading reading *THE GEOMETRY IS THE PAPER'S*,
+  describing a pool that does not exist in the file a vendor is sent.
+
+- **Eight tests never ran when their file was run directly.** `if __name__ == "__main__"`
+  sat mid-file in `test_oligo_library.py` and `test_indel_window.py`, with test classes
+  defined below it: `python3 test_oligo_library.py` collected 65 of 70. CI was unaffected
+  (it uses `python -m unittest`), so nothing was unverified — but the two numbers disagreed
+  for anyone checking by hand.
 
 - **The output file's own header miscounted the reference members.** The unaligned
   targets of `--extra-targets` take their allele from that file, which commonly says
@@ -44,14 +192,13 @@ and the `release-crisprme` skill.
   has**: the variant-aware search assembles it from a genome coding each position's ALT
   independently, which is sound for finding candidates and silent about cis. Measured on
   the worked run, `chr14:105863456` scores 0.0032 over an alignment needing **18 variants**
-  — the sequence reconstructs from hg38 plus those 18 base for base — and of the **734
-  observed haplotypes** there, **none** carries the combination; the closest carries
+  — the sequence reconstructs from hg38 plus those 18 base for base — and of the **723
+  observed ALT haplotypes** there (of 734 rows: 723 haplotypes, the reference, and 10
+  whose window the variant deletes), **none** carries the combination; the closest carries
   **5 of 18**, in one person. Only the per-haplotype enumeration tells the two apart, and
   a panel that confuses them tells a wet lab that an off-target exists in people when it
   does not. The pool builder declines to emit such a target and says why; a stand-in assay
   may still legitimately test it, which is the experimenter's call to make knowingly.
-
-### Fixed
 
 - **A search read a stale variant store without a word of warning, and under-reported.**
   CRISPRitz 2.9.1 and earlier wrote the SNP dictionary with a plain assignment keyed on
@@ -144,38 +291,6 @@ and the `release-crisprme` skill.
   column entirely", user-facing in `generate-report --help`. The flag keeps its name
   for CLI compatibility; the help now says it drops the `AF` column, and says why the
   two differ.
-
-### Added
-
-- **`scripts/oligo_library_check.py`** — reads an oligo pool back and checks it, item by
-  item, against the assay's stated spec: barcode length, pairwise Hamming, GC, homopolymer
-  runs inside the barcode *and across both junctions*, restriction sites on either strand
-  of every oligo and sense cassette, oligo length, the read layout, the exact construction,
-  the reference gate, and the controls. It reads only the delivered file, so a pool can be
-  audited without trusting the tool that built it — and it accepts a vendor order
-  (`Name,Sequence` CSV or FASTA) as well as this project's TSV, so a pool from *another*
-  tool can be audited at all. A record not in the assay's geometry is refused by name
-  rather than mis-sliced, because the barcode is recovered by position. Exit 1 if any
-  required check fails. This is how the four defects above were found.
-
-- **`oligo_library.py --reserve-barcodes`** — a pool that is already ordered, which this
-  run must extend rather than compete with. Barcodes are a deterministic function of each
-  candidate's identity, so two pools designed independently give the same molecule two
-  different barcodes: measured on a real pair, **174 integrants were in both pools and not
-  one shared a barcode**, the closest cross-pool pair being Hamming 3 against a spec of 5 —
-  neither mixable nor demultiplexable against one map. A returning molecule now keeps the
-  barcode it was ordered under and every new one is held at `--min-distance` from all of
-  them. `_check()` also now audits the distance **actually achieved**, including any
-  adopted barcode, instead of trusting the one requested.
-
-- **The minor-allele frequency, stated rather than duplicated.** The score legend and
-  the README now give it as `1 − AF` wherever `AF > 0.5`, with what that means: the
-  *reference* genome carries the minor allele there, so the off-target sits on most of
-  the panel's chromosomes and a reference-only reading understates it; at `AF = 1` no
-  panel sample carries the reference allele at all. Measured on a real genome-wide run,
-  that is **843 of 76,891 rows (1.1%)** above 0.5, 40 at ≥ 0.99 and 9 at exactly 1.0 —
-  so a `MAF` column would have repeated `AF` on **98.9%** of rows, which is why it is a
-  sentence and not a column.
 
 ## [2.10.2] - 2026-12-21
 

@@ -81,7 +81,12 @@ it yourself from its VCFs with `build-index-only`, which uses the installed CRIS
 cd <repo>/PostProcess && python3 indel_window.py precomputed <DATA FOLDER> hg38 <panel>
 ```
 
-Silence means it is fine; exit 3 prints the reason and the list.
+It prints what it examined. `OK:` names the window it found and the window the installed
+CRISPRitz writes, and means the folder is fine; `NOT CHECKED:` means there was nothing to
+read — most often the panel name is not the one on disk, since you type it by hand. Exit 3
+prints the refusal and the list of stores. Do not read a bare exit 0 as a pass without the
+line: before 2.10.3 a mistyped panel name and a path that was not a data folder both exited
+0 in silence.
 
 ## The indexes of 2.10.0
 

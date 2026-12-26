@@ -11,10 +11,9 @@ What is pinned, and why each matters:
     which is extract-flanks' own default window, so a normal flanking run already emits
     it.
   * AN OFF-LENGTH CANDIDATE IS KEPT, NOT DROPPED. An indel or bulge MOVES the target
-    span: on the delivered shortlist 167 of 235 target-bearing candidates are 26..36 nt
-    rather than 32. Enforcing the nominal length by default discarded 71% of the library
-    silently -- and those are precisely the candidates an indel-aware tool exists to
-    surface.
+    span: on the delivered pool 127 of 236 members are 27..41 nt rather than 32.
+    Enforcing the nominal length by default discarded most of the library silently --
+    and those are precisely the candidates an indel-aware tool exists to surface.
   * REFERENCE AND ALTERNATIVE BOTH. The paper's point is testing them in parallel; a
     library of alternatives alone has no internal control.
   * BARCODES ARE DERIVED, NOT COUNTED, so re-generating gives the same candidate the
@@ -212,7 +211,34 @@ class TestUnalignedTargets(unittest.TestCase):
             self.assertEqual(len(got), 1)
             self.assertEqual(got[0]["chrom"], ident)
             self.assertEqual(got[0]["integrant_length"], "41")
-            self.assertEqual(got[0]["allele"], "reference")
+            # NOT "reference", though the file says REF. An unaligned target has no
+            # alignment, so it is neither a site's reference counterpart nor an
+            # alternative allele at one -- and the pool header counts it as a third
+            # category. Honouring the column made the delivered panel's allele COLUMN
+            # read 111 reference where the header two lines above said 102.
+            self.assertEqual(got[0]["allele"], "unspecified")
+
+    def test_an_unaligned_target_is_never_counted_as_a_reference_counterpart(self):
+        """The header breaks the unaligned out as their own category; the column has to
+        agree with it, whatever the input file claims."""
+        p = self._write("locus_id,allele,sequence\n"
+                        "u1,REF,ACGTACGTACGTACGTACGTACGTACGTACGT\n"
+                        "u2,ALT,ACGTACGTACGTACGTACGTACGTACGTACGA\n")
+        got = al.read_extra_targets(p)
+        self.assertEqual([g["allele"] for g in got], ["unspecified", "unspecified"])
+
+    def test_an_ambiguity_code_is_refused_not_silently_deleted(self):
+        """An N or an R is a MIXTURE, and the pool orders one sequence per name. The
+        old behaviour stripped anything non-ACGTN, so a U vanished and an RNA target
+        became a different, shorter DNA molecule under the same name and barcode."""
+        for seq, bad in (("ACGTNNNNACGTACGTACGTACGTACGTACGT", "'N'"),
+                         ("ACGTRYACGTACGTACGTACGTACGTACGTAC", "'R'"),
+                         ("ACGUACGUACGUACGUACGUACGUACGUACGU", "'U'")):
+            p = self._write("locus_id,sequence\nx1,%s\n" % seq, "amb.csv")
+            with self.assertRaises(al.LibraryError) as cm:
+                al.read_extra_targets(p)
+            self.assertIn("not DNA", str(cm.exception))
+            self.assertIn(bad, str(cm.exception))
 
     def test_an_unaligned_target_is_not_claimed_to_be_absent_or_scored(self):
         """`no` would say we looked and it is not there; `unaligned` says nobody
@@ -818,10 +844,6 @@ class TestAnAdoptedBarcodeIsNotWavedThrough(LibraryFixture):
         _res, out, msgs, _t = self._run_with(clean)
         self.assertEqual(out[0]["barcode"], clean)
         self.assertFalse([m for m in msgs if "NOTE" in m and "already-ordered" in m], msgs)
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class TestWhatTheBuildMustNotDieOn(LibraryFixture):
     """Three ways the build used to abort or silently drop, found in review.
 
@@ -908,3 +930,279 @@ class TestTheReferenceGateFlags(LibraryFixture):
         self.assertEqual(sorted(r["allele"] for r in out),
                          ["alternative", "reference"],
                          "--include-non-bearing dropped the row it was asked for")
+
+
+class TestARefScoreTableThatJoinsNothing(LibraryFixture):
+    """A table that matches no site is a BROKEN JOIN, not a verdict of "all low".
+
+    It drops every reference counterpart, so the pool ships with no internal control at
+    any site -- and it looks identical to a pool whose references really did score low:
+    exit 0, header says 0 reference, and oligo_library_check's D9 passes because having
+    no reference members satisfies it. Both tools green, no control in the freezer.
+    """
+
+    REF_SEQ = "ACG" + "AAAACCCCGGGGTTTTAAAC" + "TGG" + "GATTAC"
+
+    def _rows(self):
+        return ([_flank(fid="r", hap="ref", found="no", variants=""),
+                 _flank(fid="h", hap="hap1", found="yes")],
+                {"r": self.REF_SEQ, "h": INTEGRANT})
+
+    def _scores(self, chrom="chr1", pos="99", value="0.5"):
+        p = os.path.join(self.dir, "ref.tsv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Chromosome\tStart_coordinate_(highest_CRISPR_BULGE)\t"
+                     "CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)\n")
+            fh.write("%s\t%s\t%s\n" % (chrom, pos, value))
+        return p
+
+    def test_a_table_about_another_run_is_refused_not_silently_obeyed(self):
+        rows, seqs = self._rows()
+        with self.assertRaises(al.LibraryError) as cm:
+            self._run(rows, seqs, ref_scores_path=self._scores(pos="99999999"))
+        msg = str(cm.exception)
+        self.assertIn("matched NONE", msg)
+        self.assertIn("join failure", msg)
+        self.assertIn("chr1:100", msg, "it must name what it actually compared")
+
+    def test_a_chr_prefix_mismatch_joins_instead_of_dropping_everything(self):
+        """`1` against `chr1` matched nothing and read as "every reference scored low"."""
+        rows, seqs = self._rows()
+        _res, out, _m, _t = self._run(rows, seqs, ref_scores_path=self._scores(chrom="1"))
+        self.assertEqual(sorted(r["allele"] for r in out),
+                         ["alternative", "reference"])
+
+    def test_a_partial_join_warns_rather_than_passing_in_silence(self):
+        rows, seqs = self._rows()
+        for i, c in enumerate(("chr2", "chr3")):
+            rows.append(_flank(fid="r%d" % i, chrom=c, hap="ref", found="no",
+                               variants=""))
+            seqs["r%d" % i] = self.REF_SEQ[:-1] + "ACGT"[i]
+        _res, _out, msgs, _t = self._run(rows, seqs, ref_scores_path=self._scores())
+        self.assertTrue([m for m in msgs if "matched only 1 of 3" in m], msgs)
+
+    def test_the_gate_and_its_threshold_are_written_into_the_header(self):
+        """--ref-scores is worth 12 members on the delivered pool; a header that records
+        only --scores left the one input that changed WHO IS IN THE POOL off the file."""
+        rows, seqs = self._rows()
+        _res, _out, _m, text = self._run(rows, seqs, ref_scores_path=self._scores())
+        self.assertIn("Reference gate: ref.tsv", text)
+        self.assertIn("0.0002", text)
+        _res, _out, _m, text = self._run(rows, seqs)
+        self.assertIn("Reference gate: OFF", text)
+
+
+class TestWhichMemberOfACollapsedGroupKeepsTheRow(LibraryFixture):
+    """Two candidates with one integrant are one molecule, and the surviving ROW is the
+    only thing that says what it IS. Taking whichever was read first put the guide's own
+    REFERENCE on-target into a delivered pool labelled `alternative` at a paralogous
+    locus, requiring a variant 27 people carry -- true of one identity of that molecule,
+    false of the one that holds in everybody."""
+
+    def test_the_reference_identity_survives_not_the_alternative_one(self):
+        rows = [_flank(fid="a", chrom="chr9", start="500", hap="hap1",
+                       variants="chr9_505_A_G"),
+                _flank(fid="b", chrom="chr3", start="700", hap="ref", variants="")]
+        _res, out, _m, _t = self._run(rows, {"a": INTEGRANT, "b": INTEGRANT})
+        self.assertEqual(len(out), 1, "one molecule, one oligo")
+        self.assertEqual(out[0]["allele"], "reference")
+        self.assertEqual(out[0]["chrom"], "chr3")
+
+    def test_the_collapsed_identity_is_named_with_its_allele_in_notes(self):
+        rows = [_flank(fid="a", chrom="chr9", start="500", hap="hap1",
+                       variants="chr9_505_A_G"),
+                _flank(fid="b", chrom="chr3", start="700", hap="ref", variants="")]
+        _res, out, _m, _t = self._run(rows, {"a": INTEGRANT, "b": INTEGRANT})
+        self.assertIn("chr9:500(chr9_505_A_G)", out[0]["notes"],
+                      "chrom:start alone does not say WHICH allele it stood for")
+
+    def test_input_order_still_decides_when_neither_is_a_reference(self):
+        rows = [_flank(fid="a", chrom="chr9", start="500"),
+                _flank(fid="b", chrom="chr3", start="700")]
+        _res, out, _m, _t = self._run(rows, {"a": INTEGRANT, "b": INTEGRANT})
+        self.assertEqual(out[0]["chrom"], "chr9")
+
+
+class TestTheLengthLineDescribesThePoolNotTheCandidates(LibraryFixture):
+    """Counted at the length test it ran BEFORE the reference gate and before dedup, so
+    the transcript named lengths no member in the file has and contradicted the
+    mixed-length WARNING printed two lines later from the rows themselves."""
+
+    REF_SEQ = "ACG" + "AAAACCCCGGGGTTTTAAAC" + "TGG" + "GATTAC"
+
+    def test_a_candidate_the_gate_drops_is_not_in_the_distribution(self):
+        rows = [_flank(fid="h", hap="hap1", found="yes"),
+                _flank(fid="r", chrom="chr5", hap="ref", found="no", variants="")]
+        # the reference row is 31 nt and scores BELOW the gate, so it is dropped after
+        # the length test counted it
+        seqs = {"h": INTEGRANT, "r": self.REF_SEQ[:-1]}
+        p = os.path.join(self.dir, "ref.tsv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Chromosome\tStart_coordinate_(highest_CRISPR_BULGE)\t"
+                     "CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)\n")
+            fh.write("chr5\t99\t0.00001\n")
+        _res, out, msgs, _t = self._run(rows, seqs, ref_scores_path=p)
+        self.assertEqual(len(out), 1)
+        self.assertFalse([m for m in msgs if "31nt" in m],
+                         "a dropped candidate was counted in the pool's lengths: %s"
+                         % msgs)
+
+    def test_the_distribution_and_the_mixed_length_warning_agree(self):
+        rows = [_flank(fid="h"), _flank(fid="s", chrom="chr5", start="900")]
+        _res, _out, msgs, _t = self._run(rows, {"h": INTEGRANT, "s": INTEGRANT[:-1]})
+        dist = [m for m in msgs if "not the nominal" in m]
+        warn = [m for m in msgs if "not all one length" in m]
+        self.assertTrue(dist and warn, msgs)
+        self.assertIn("31nt=1", dist[0])
+        self.assertIn("(31, 32)", warn[0])
+
+
+class TestAvoidReplacesTheDefaultsAndSaysSo(LibraryFixture):
+    """"--avoid" reads as "also avoid this". It REPLACES, so a pool cloned by BsmBI
+    Golden Gate and built with --avoid EcoRI=GAATTC is never checked for BsmBI."""
+
+    def test_dropping_a_default_site_is_announced(self):
+        _res, _out, msgs, _t = self._run([_flank()], {"r1_hap1": INTEGRANT},
+                                         avoid={"EcoRI": "GAATTC"})
+        note = [m for m in msgs if "--avoid REPLACES" in m]
+        self.assertTrue(note, msgs)
+        self.assertIn("BsmBI", note[0])
+
+    def test_the_default_set_says_nothing(self):
+        _res, _out, msgs, _t = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        self.assertFalse([m for m in msgs if "REPLACES" in m], msgs)
+
+
+class TestAReservedPoolThatAdoptsNothing(LibraryFixture):
+    """From a vendor order the barcode is recovered BY POSITION, so a file whose tBC is
+    not --barcode-length slices into the target: the derived integrant matches no
+    member, every returning molecule quietly draws a SECOND barcode, and the only sign
+    is a number nobody computes."""
+
+    def _vendor(self, bc_len):
+        path = os.path.join(self.dir, "vendor.csv")
+        bc = "ACGTACGTACGTAC"[:bc_len]
+        oligo = (al.DEFAULT_REVERSE_HEAD + al._revcomp(INTEGRANT) + bc
+                 + al.DEFAULT_REVERSE_TAIL)
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\nm1,%s\n" % oligo)
+        return path
+
+    def test_a_tbc_of_the_wrong_length_no_longer_passes_in_silence(self):
+        _res, _out, msgs, _t = self._run([_flank()], {"r1_hap1": INTEGRANT},
+                                         reserve_paths=[self._vendor(9)])
+        warn = [m for m in msgs if "none of the" in m and "reserved" in m]
+        self.assertTrue(warn, msgs)
+        self.assertIn("not 14 nt", warn[0])
+
+    def test_a_matching_pool_adopts_and_says_nothing(self):
+        _res, out, msgs, _t = self._run([_flank()], {"r1_hap1": INTEGRANT},
+                                        reserve_paths=[self._vendor(14)])
+        self.assertFalse([m for m in msgs if "none of the" in m], msgs)
+        self.assertEqual(out[0]["barcode"], "ACGTACGTACGTAC")
+        self.assertIn("ALREADY-ORDERED", out[0]["notes"],
+                      "the file must say per-molecule which are already in a freezer")
+
+
+class TestMinScoreDoesNotWaveThroughTheUnscored(LibraryFixture):
+    """float("nan") < threshold is False, so every member with no score row sailed
+    through under a header reading "FILTERED at crispr_bulge >= 0.4" with nothing
+    compared and nothing said."""
+
+    def _scores(self):
+        p = os.path.join(self.dir, "s.tsv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("chrom\tvariant_set\tcrispr_bulge\n")
+            fh.write("chr1\tchr1_110_A_C\t0.9\n")
+        return p
+
+    def test_an_alternative_with_no_score_is_skipped_with_the_reason(self):
+        rows = [_flank(fid="h"), _flank(fid="x", chrom="chr4", start="400",
+                                        variants="chr4_404_T_G")]
+        _res, out, msgs, _t = self._run(rows, {"h": INTEGRANT, "x": INTEGRANT[:-1]},
+                                        scores_path=self._scores(), min_score=0.4)
+        self.assertEqual([r["chrom"] for r in out], ["chr1"])
+        self.assertTrue([m for m in msgs if "no-crispr_bulge-score-to-compare" in m],
+                        msgs)
+
+    def test_a_reference_counterpart_is_kept_and_counted_not_silently_passed(self):
+        ref_seq = "ACG" + "AAAACCCCGGGGTTTTAAAC" + "TGG" + "GATTAC"
+        rows = [_flank(fid="h"), _flank(fid="r", hap="ref", found="no", variants="")]
+        p = os.path.join(self.dir, "ref.tsv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Chromosome\tStart_coordinate_(highest_CRISPR_BULGE)\t"
+                     "CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)\n")
+            fh.write("chr1\t99\t0.5\n")
+        _res, out, msgs, _t = self._run(rows, {"h": INTEGRANT, "r": ref_seq},
+                                        scores_path=self._scores(), min_score=0.4,
+                                        ref_scores_path=p)
+        self.assertEqual(sorted(r["allele"] for r in out),
+                         ["alternative", "reference"],
+                         "--min-score must not destroy the internal controls")
+        self.assertTrue([m for m in msgs if "reference-has-no-crispr_bulge-row" in m],
+                        msgs)
+
+
+class TestOnlyThePapersPresetClaimsThePapersGeometry(LibraryFixture):
+
+    def test_a_run_with_no_nominal_length_does_not_print_3_plus_20_plus_3_plus_6(self):
+        _res, _out, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT},
+                                         integrant_length=0)
+        self.assertNotIn("THE GEOMETRY IS THE PAPER'S", text)
+        self.assertIn("NO NOMINAL GEOMETRY WAS DECLARED", text)
+        self.assertNotIn("integrant is 0 nt", text)
+
+    def test_another_length_says_it_is_not_the_papers(self):
+        _res, _out, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT},
+                                         integrant_length=32 + 4)
+        self.assertIn("did not use the paper's", text)
+
+
+class TestTheOrderItself(LibraryFixture):
+    """The .tsv is the record; what a vendor takes is two columns. Turning one into the
+    other was the last step of the job and the only one left to the reader."""
+
+    def test_it_writes_one_row_per_member_of_reverse_oligo(self):
+        out = os.path.join(self.dir, "order.csv")
+        t, f = self._write([_flank(), _flank(fid="b", chrom="chr5", start="900")],
+                           {"r1_hap1": INTEGRANT, "b": INTEGRANT[:-1] + "T"})
+        lib = os.path.join(self.dir, "lib.tsv")
+        msgs = []
+        al.build(t, f, lib, log=msgs.append, vendor_csv=out)
+        import csv as _csv
+        rows = list(_csv.DictReader(io.open(out, encoding="utf-8")))
+        body = self._parse(io.open(lib, encoding="utf-8").read())
+        self.assertEqual([r["Name"] for r in rows], [b["candidate_id"] for b in body])
+        self.assertEqual([r["Sequence"] for r in rows], [b["reverse_oligo"] for b in body])
+        self.assertEqual([int(r["Length_nt"]) for r in rows],
+                         [len(b["reverse_oligo"]) for b in body])
+
+    def test_the_forward_oligo_is_not_in_it_and_the_transcript_says_so(self):
+        """It is ONE primer for the whole pool. Listing it per member orders it N times."""
+        out = os.path.join(self.dir, "order.csv")
+        t, f = self._write([_flank()], {"r1_hap1": INTEGRANT})
+        msgs = []
+        al.build(t, f, os.path.join(self.dir, "lib.tsv"), log=msgs.append, vendor_csv=out)
+        text = io.open(out, encoding="utf-8").read()
+        self.assertNotIn(al.DEFAULT_FIVE_PRIME, text)
+        said = [m for m in msgs if "forward oligo is NOT in it" in m]
+        self.assertTrue(said, msgs)
+        self.assertIn("ordered ONCE", said[0])
+
+    def test_no_vendor_csv_is_written_unless_asked(self):
+        _res, _out, msgs, _t = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        self.assertFalse([m for m in msgs if "to order ->" in m], msgs)
+
+
+class TestTheHeaderStatesItsUnits(LibraryFixture):
+
+    def test_the_two_coordinate_conventions_and_the_carrier_denominator(self):
+        _res, _out, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT})
+        self.assertIn("COLUMN CONVENTIONS", text)
+        self.assertIn("1-BASED", text)
+        self.assertIn("0-BASED", text)
+        self.assertIn("n_carriers", text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

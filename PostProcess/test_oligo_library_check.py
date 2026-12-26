@@ -269,5 +269,69 @@ class TestItCanReadTheBuildersOwnOutput(LibraryRoundTrip):
         self.assertEqual(self.verdict(text, "X2c"), "PASS", text)
 
 
+class TestWhatNoBarcodeCanRemoveIsReportedNotRefused(CheckFixture):
+    """The builder and METHODS.md state the rule: ONLY a hit touching the BARCODE is the
+    barcode's to fix. One wholly inside the integrant is the genome's; one straddling the
+    integrant and a CONSTANT handle is equally beyond reach -- the barcode sits 20+ nt
+    away. Failing an order on either asks for a redraw that cannot help, while the
+    genuinely undesignable site is reported as zero."""
+
+    def test_a_site_across_the_handle_and_the_target_does_not_fail_the_pool(self):
+        # DEFAULT_REVERSE_HEAD ends ...GATCT, and rc(target) starting TAATTAA completes
+        # PacI across that boundary. No barcode is anywhere near it.
+        bad = list(self.GOOD)
+        tgt = ck.rc("TAATTAA" + "CCCGGGTTTAAATGGGATTAC")
+        bad[0] = (tgt, "AGTGGCGTATCCAT")
+        self.assertTrue(_oligo(*bad[0]).startswith(ck.FWD_HANDLE + "TAATTAA"))
+        code, text = self._run(self._csv(bad))
+        self.assertEqual(self.verdict(text, "D5-junc"), "PASS", text)
+        self.assertEqual(self.verdict(text, "J6"), "PASS", text)
+        self.assertEqual(self.verdict(text, "D5-dna"), "INFO", text)
+        self.assertIn("5handle+target", text)
+        self.assertEqual(code, 0,
+                         "an order was hard-failed for a site no barcode can move\n"
+                         + text)
+
+    def test_a_site_touching_the_barcode_still_fails(self):
+        bad = list(self.GOOD)
+        bad[0] = ("GTCTCAAACCCCGGGGTTTTAAAATGGGATTAC", "GCAGCCGCTGAACA")
+        code, text = self._run(self._csv(bad))
+        self.assertEqual(self.verdict(text, "D5-junc"), "FAIL", text)
+        self.assertEqual(code, 1)
+
+    def test_one_physical_site_is_counted_once(self):
+        """Scanning the oligo AND the sense cassette doubled every hit; searching both
+        the site and its reverse complement doubled it again; and listing BsmBI and
+        BsmBI_rc as separate enzymes doubled it a third time -- so one site read as
+        eight, and no count in the output could be trusted."""
+        bad = list(self.GOOD)
+        bad[0] = ("ACGCGTCTCCGGGGTTTTAAAATGGGATTAC", "AGTGGCGTATCCAT")
+        code, text = self._run(self._csv(bad))
+        line = [l for l in text.splitlines() if l.split()[:1] == ["D5-dna"]][0]
+        self.assertIn(" 1 ", line, "one BsmBI site must count once: " + line)
+        self.assertEqual(code, 0, text)
+
+
+class TestTwoMoleculesCannotShareAName(CheckFixture):
+    """The name is the only handle the vendor, the plate map and the readout share. A
+    delivered pool once had 219 members under 207 names; the builder refuses that now,
+    and a pool from any other tool still has to be checked."""
+
+    def test_a_duplicated_name_fails(self):
+        p = os.path.join(self.dir, "dup.csv")
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\n")
+            for t, b in self.GOOD:
+                fh.write("same,%s\n" % _oligo(t, b))
+        code, text = self._run(p)
+        self.assertEqual(self.verdict(text, "D2c"), "FAIL", text)
+        self.assertEqual(code, 1)
+
+    def test_distinct_names_pass(self):
+        code, text = self._run(self._csv(self.GOOD))
+        self.assertEqual(self.verdict(text, "D2c"), "PASS", text)
+        self.assertEqual(code, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

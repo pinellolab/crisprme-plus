@@ -18,7 +18,7 @@
       <img src="crisprme-logo.svg" alt="CRISPRme" class="logo">
     </h1>
     <p class="tagline">Variant-aware CRISPR off-target nomination</p>
-    <p class="tagline" style="font-size:0.9em;color:#2b6cb0">Latest: <strong>v2.10.2</strong> &mdash; see the <a href="https://github.com/pinellolab/crisprme-plus/blob/main/CHANGELOG.md">changelog</a>.</p>
+    <p class="tagline" style="font-size:0.9em;color:#2b6cb0">Latest: <strong>v2.10.3</strong> &mdash; see the <a href="https://github.com/pinellolab/crisprme-plus/blob/main/CHANGELOG.md">changelog</a>.</p>
   </header>
 
   <main>
@@ -351,7 +351,7 @@ conda config --add channels conda-forge
 conda config --set channel_priority strict
 
 # Create and activate the environment, set up the CRISPR-Bulge scorer, then verify
-conda create -n crisprme crisprme=2.10.2 python=3.11 -y
+conda create -n crisprme crisprme=2.10.3 python=3.11 -y
 conda activate crisprme
 crisprme.py scorer-env create
 crisprme.py scorer-env doctor
@@ -457,7 +457,7 @@ docker run -v ${PWD}:/DATA -w /DATA -i pinellolab/crisprme:latest \
         <li><a href="https://github.com/pinellolab/crisprme-plus#228-local-web-interface">Web Interface</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#3-test">Testing</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#4-citation">Citation</a></li>
-        <li><a href="https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.2">Release notes (2.10.2)</a></li>
+        <li><a href="https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.3">Release notes (2.10.3)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus/releases/tag/v2.10.1">Release notes (2.10.1)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus/blob/main/docs/release-notes-2.10.0.md">Release notes (2.10.0)</a></li>
         <li><a href="https://github.com/pinellolab/crisprme-plus#known-limitations-and-roadmap">Known limitations</a></li>

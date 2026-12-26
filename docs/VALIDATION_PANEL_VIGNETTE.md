@@ -93,9 +93,11 @@ changes it — re-cut the flanks and pass `--integrant-length` in step 3.
 > This is also why `flank_alt` in `--annotate-table` output is not a score-selected
 > sequence. It is `hap1`, chosen by whether the haplotype spells the *displayed*
 > protospacer. On one measured panel `flank_alt` was the scored haplotype on 66 of 81
-> ALT rows and **not** on 8, where it was 61× and 76,161× lower-scoring. **To order one
-> oligo per site from a score, build from the `.tsv`/`.fa` — or take the matching element
-> of `flank_alt_all` — never `flank_alt`.**
+> ALT rows and demonstrably **not** on 8, where it was 61× and 76,161× lower-scoring. On
+> the remaining **7** no haplotype in the window reproduces the row's score at all, so
+> those are *unknown*, not agreeing: **8 is a lower bound on the disagreement, not 8/81.**
+> **To order one oligo per site from a score, build from the `.tsv`/`.fa` — or take the
+> matching element of `flank_alt_all` — never `flank_alt`.**
 
 Genotypes come from the run's own **genotype store** — no VCF download:
 
@@ -123,8 +125,13 @@ python3 scripts/oligo_library.py \
   --preset absolve-seq \
   --extra-targets caliper_unaligned.csv \
   --ref-scores Results/my_run/*_integrated_results.tsv \
-  --out my_pool.tsv
+  --out my_pool.tsv \
+  --vendor-csv my_order.csv
 ```
+
+`my_pool.tsv` is the record — every column, every coordinate, every carrier. `my_order.csv`
+is what you send: `Name,Sequence,Length_nt`, one row per member. **Both are written by that
+one command**; there is no separate export step and nothing to hand-edit.
 
 `--extra-targets` is **optional** — drop it if you have no unaligned nominations.
 
@@ -137,20 +144,41 @@ oligo-library: 1247 sequence(s) from my_run.fa
 oligo-library: KEPT 13 candidate(s): reference-counterpart-the-variant-improves-on
 oligo-library: skipped 934 candidate(s): alt-does-not-bear-the-target
 oligo-library: skipped 10 candidate(s): no-sequence-in-the-fasta
-oligo-library: skipped 68 candidate(s): reference-no-ref-score
-oligo-library: 9 unaligned target(s) ... carried as given
-oligo-library: 18 candidate(s) share an integrant with another and are written once
-oligo-library: closest two barcodes are Hamming 5 apart (>= 5 was asked for)
+oligo-library: skipped 68 candidate(s): reference-below-0.0002
+oligo-library: 9 unaligned target(s) from caliper_unaligned.csv (no alignment, no score
+  -- they are carried as given)
+oligo-library: 18 candidate(s) share an integrant with another and are written once, ...
+oligo-library: 127 member(s) are not the nominal 32 nt (27nt=1, 30nt=1, 31nt=27, 33nt=88,
+  36nt=1, 41nt=9). ... They are KEPT at their own lengths, so the pool is MIXED-LENGTH.
+oligo-library: closest two barcodes are Hamming 5 apart (>= 5 was asked for), so a read
+  with up to 2 substitution(s) still resolves to one member
+oligo-library: WARNING the integrants are not all one length (27, 30, 31, 32, 33, 36, 41).
+oligo-library: 1257 flank row(s) read - 1012 skipped + 9 unaligned - 18 collapsed
+  = 236 member(s)
 oligo-library: 236 member(s) over 185 site(s) -> my_pool.tsv
 ```
 
-125 alternative-allele, 102 reference, 9 unaligned — and the file's own header breaks them
-out the same way, because the unaligned take their allele from the `--extra-targets` file
-(commonly `REF`) and are not reference counterparts to anything.
+**Make that balance line close before you order.** It is the last line but one, and it is
+the only one that reconciles: the first line counts the FASTA's *sequences*, the loop reads
+the TSV's *rows*, and the two differ whenever a haplotype deletes its whole window (10 of
+1,257 here). `1257 - 1012 + 9 - 18 = 236`.
 
-**You order the `reverse_oligo` column — one oligo per member.** `forward_oligo` is the
-same 61 nt on every row: one universal primer, ordered **once**, carrying `N`x16 for the
-UMI. A pool of 236 members is 236 oligos plus that one primer, not 472.
+124 alternative-allele, 103 reference, 9 unaligned — and the file's own header breaks them
+out the same way. An unaligned nomination has no alignment, so it is neither a site's
+reference counterpart nor an alternative allele at one, whatever the `--extra-targets` file
+says: its `allele` column reads `unspecified`.
+
+`reference-below-0.0002` is **not** the same skip as `reference-no-ref-score`. The first
+says the site's own REFERENCE alignment was scored and did not clear the gate; the second
+says the table you passed does not mention the site at all, which is usually a table from
+another run, a different window, or a pass-list rather than the run's full
+`integrated_results.tsv`. Pass the whole file: a table holding only the sites that already
+clear the gate makes the check agree with itself by construction.
+
+**`--vendor-csv` writes the `reverse_oligo` column — one oligo per member.**
+`forward_oligo` is the same 61 nt on every row: one universal primer, ordered **once**,
+carrying `N`x16 for the UMI, and it is deliberately NOT in the order file. A pool of 236
+members is 236 oligos plus that one primer, not 472.
 
 Integrant lengths
 27 / 30 / 31 / 32 / 33 / 36 / 41 nt.
@@ -203,8 +231,9 @@ cuts the insert it labels. Checking one strand is not enough.
 
 **Mixed lengths are expected.** An indel or a bulge moves the target span, so the pool is
 not uniform: 27–41 nt here. These are exactly the candidates an indel-aware tool exists to
-surface. `--length-policy drop` makes the pool uniform and loses them; `pad` keeps both and
-records the filler per row. Which is right is a property of your vector, not of this file.
+surface. `--length-policy drop` makes the pool uniform and loses them; `pad` gives a uniform pool
+*and* keeps the SHORT ones, recording the filler per row — a candidate longer than nominal
+still cannot be padded and is dropped (109 of the 236 here). Which is right is a property of your vector, not of this file.
 
 **Identical integrants collapse.** Two candidates with the same integrant are one molecule
 — the read *is* the sequence, so they could not be told apart. Every site a shared molecule
@@ -222,8 +251,10 @@ but if you join these files yourself, this is the off-by-one that will silently 
 row.
 
 **An integrant can carry a cloning site in its own genomic DNA.** The tool cannot design
-around a real target's sequence, so it says so on stderr and ships it flagged. One member
-did here. Decide by hand.
+around a real target's sequence, so it says so on stderr and ships it flagged — as it does
+for a site straddling the integrant and a constant handle, which the barcode sits 20+ nt
+away from and cannot move either. **No member of the worked pool carries one**
+(`oligo_library_check`: `D5-dna INFO 0`); where one does, decide by hand.
 
 ---
 
@@ -244,21 +275,26 @@ that flag discarded **81 of 186** reference sequences on the worked run, among t
 
 The rule the wet lab actually asked for is "a reference counterpart only where the
 reference version is itself nominated above the threshold" — a different number, in the
-`CRISPR_BULGE_score_REF` column, not the headline one.
+`CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)` column — that exact name, or
+`CRISPR-Bulge_ref`; those are the two `--ref-scores` accepts — not the headline one. Pass
+the `integrated_results.tsv` unedited and it is already there.
 
 **2. A barcode is generated in isolation and ordered in context.**
 
 It sits between the target and a constant handle, and a homopolymer or a restriction site
-that forms ACROSS either junction is the barcode's to avoid. Checking the barcode alone
-left the worked pool with **91** over-long runs at those junctions — worst a 6 nt T-run
-where a barcode ending `...GATT` met a target starting `TTTT` — and one BsmBI site, the
-only restriction site in the whole pool, where a target ending `...GAGAC` met a barcode
-starting `G`.
+that forms ACROSS either junction is the barcode's to avoid. Checking the barcode alone put
+**91** over-long runs into a pool that was delivered. Rebuild the same evidence with the
+pre-fix tool and you get the same class: **97** runs over **85** of its 224 members, worst
+a 6 nt T-run where a barcode ending `...GATT` met a target starting `TTTT`, and exactly one
+restriction site in the whole pool — a BsmBI site at `chr4_14074007_alt`, where a target
+ending `...GAGAC` met a barcode starting `G`, *reported by that version as genomic*. The
+current pool has none of either (`J5 PASS 0`, `D5-junc PASS 0`).
 
 Both are removed by choosing a different barcode, so neither should ever ship. Note the
-corollary: a site reported as "in the integrant's own genomic DNA" is only genuinely
-undesignable if it lies **wholly inside** the integrant. One that straddles a junction is
-the design's, not the genome's.
+corollary: a site is the design's, and worth a redraw, exactly when it **touches the
+barcode**. One wholly inside the integrant is the genome's; one straddling the integrant
+and a constant handle is equally beyond reach, because the barcode sits 20+ nt away. Both
+of those are reported, not refused.
 
 ---
 
@@ -270,9 +306,19 @@ python3 scripts/oligo_library_check.py my_pool.tsv --ref-scores Results/my_run/*
 
 It reads a pool back and recomputes every requirement from the sequences — barcode length,
 pairwise Hamming, GC, homopolymer runs inside the barcode **and across both junctions**,
-restriction sites on either strand of every oligo and sense cassette, oligo length, the
-read layout, the exact construction, the reference gate and the controls. Exit 1 if any
-required check fails.
+restriction sites on either strand of every oligo, oligo length, the read layout, the
+exact construction, the reference gate and the controls. Exit 1 if any required check
+fails: **22 of 22** on this pool.
+
+A restriction site is classified by **what it touches**, because that decides whether
+anything can be done about it. One touching the barcode is the barcode's and **fails**
+(`D5-junc`, `D5-bc`); one that touches no barcode base — wholly inside the integrant, or
+straddling the integrant and a constant handle — is beyond any barcode's reach and is
+reported as `D5-dna INFO`, never a failure. Failing an order on the second asks for a
+redraw that cannot help.
+
+A vendor order gets **18 of 18**, not 18 of 22: five checks (`D8`, `D9`, `D10`, `T1`,
+`T2`) need columns only this tool's TSV carries, so they are not run rather than passed.
 
 It reads only the delivered file, so it can audit a pool **this tool did not build** — a
 vendor order (`Name,Sequence` CSV or FASTA) in the assay's geometry works too. That is the
@@ -296,14 +342,17 @@ protospacer back, base for base.
 But ask who carries it:
 
 ```
-observed haplotypes at chr14:105863457          734
-  bearing the reported protospacer                0
-carriers summed over all haplotypes           3,200
+rows at chr14:105863457                         734
+  observed ALT haplotypes                       723   <- the ones with a claim to check
+  the reference                                   1
+  haplotypes whose window the variant deletes    10   (no sequence to bear anything)
+bearing the reported protospacer                  0
+carriers summed over all haplotypes           3,200   (1,591 distinct samples)
 most of the 18 variants on any ONE haplotype      5   (one person)
 ```
 
 ```
-0 of the 18 : 401 haplotypes      3 of the 18 :   8
+0 of the 18 : 390 haplotypes      3 of the 18 :   8
 1 of the 18 : 249                 4 of the 18 :   1
 2 of the 18 :  74                 5 of the 18 :   1
 ```

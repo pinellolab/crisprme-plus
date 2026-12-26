@@ -11,6 +11,7 @@ record).
 Run: python -m unittest test_indel_window -v
 """
 
+import io
 import fnmatch
 import gzip
 import hashlib
@@ -1358,10 +1359,6 @@ class APrecomputedStoreIsCheckedToo(unittest.TestCase):
         self._logs(*iw.WINDOW_2100)
         self.assertEqual(iw.main(["indel_window.py", "precomputed", self.tmp, "hg38",
                                   self.DS]), 0)
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class APrecomputedRefusalOnlyFiresOnTheKnownOldVintage(unittest.TestCase):
     """It must refuse the enrichment that LOST ALTs, not every unfamiliar window.
 
@@ -1398,3 +1395,68 @@ class APrecomputedRefusalOnlyFiresOnTheKnownOldVintage(unittest.TestCase):
     def test_the_known_old_vintage_is_still_refused(self):
         self._logs(iw.OLD_WINDOW)
         self.assertIsNotNone(iw.precomputed_refusal(self.tmp, "hg38", self.DS))
+
+
+class TestThePrecomputedSelfTestSaysWhatItChecked(unittest.TestCase):
+    """docs/PRECOMPUTED_INDEXES.md and docs/TROUBLESHOOTING.md both tell the reader
+    "silence means it is fine". precomputed_refusal returns None for four reasons and
+    only one of them is fine -- a path that is not a working directory, a dataset name
+    with a typo, and a sites-only kit all exit 0 the same way. The panel name is typed by
+    hand and the same page says the archive NAME is not a test, so this command is
+    presented as the way to check."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="precst_")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def _logs(self, dataset, window):
+        d = os.path.join(self.dir, "Dictionaries", "log_indels_%s" % dataset)
+        os.makedirs(d, exist_ok=True)
+        with gzip.open(os.path.join(d, "logchr1.txt.gz"), "wt") as fh:
+            fh.write("CHR\tSAMPLES\trsID\tAF\tindel\tFAKEPOS\trefseq\n")
+            fh.write(row("chr1", 100, "A", "AT", window[0], window[1], 1) + "\n")
+        return d
+
+    def test_a_folder_with_no_logs_says_NOT_CHECKED_not_nothing(self):
+        out = iw.precomputed_status(self.dir, "hg38_HGDP1kGP")
+        self.assertIn("NOT CHECKED", out)
+        self.assertIn("hg38_HGDP1kGP", out)
+        self.assertIn("typo", out)
+
+    def test_a_typo_in_the_dataset_name_is_not_reported_as_fine(self):
+        self._logs("hg38_HGDP1kGP", iw.engine_window())
+        self.assertIn("NOT CHECKED", iw.precomputed_status(self.dir, "hg38_HGDP1kG"))
+
+    def test_a_current_enrichment_says_OK_and_names_both_windows(self):
+        self._logs("ds", iw.engine_window())
+        out = iw.precomputed_status(self.dir, "ds")
+        self.assertTrue(out.startswith("OK:"), out)
+        self.assertIn(str(iw.engine_window()), out)
+        self.assertIn(str(iw.OLD_WINDOW), out)
+
+    def test_the_cli_prints_it_and_still_exits_zero(self):
+        self._logs("ds", iw.engine_window())
+        buf = io.StringIO()
+        keep, sys.stdout = sys.stdout, buf
+        try:
+            rc = iw.main(["indel_window.py", "precomputed", self.dir, "hg38", "ds"])
+        finally:
+            sys.stdout = keep
+        self.assertEqual(rc, 0)
+        self.assertIn("OK:", buf.getvalue())
+
+    def test_a_known_old_enrichment_still_refuses(self):
+        """The statement must not have replaced the refusal."""
+        self._logs("ds", iw.OLD_WINDOW)
+        buf = io.StringIO()
+        keep, sys.stdout = sys.stdout, buf
+        try:
+            rc = iw.main(["indel_window.py", "precomputed", self.dir, "hg38", "ds"])
+        finally:
+            sys.stdout = keep
+        self.assertEqual(rc, 3)
+        self.assertIn("enriched by another CRISPRitz", buf.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

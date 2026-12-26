@@ -26,8 +26,9 @@ only through an MNV and a second indel-path record stays unreported (below).
 - **`flank_alt_all` ordered by score (backlog 55).** `--annotate-table`'s `flank_alt` is `hap1`,
   and `hap1` is the first of the row's ALT sequences by *bearing then carriers* — nothing in the
   key refers to a score (`PostProcess/extract_flanks.py`). On the panel this was measured on, the
-  haplotype carrying the row's reported score is `hap1` on 66 of 81 ALT-origin rows and **not**
-  `hap1` on 8, where `flank_alt` is 61x and 76,161x lower-scoring; and because the displayed
+  haplotype carrying the row's reported score is `hap1` on 66 of 81 ALT-origin rows and
+  demonstrably **not** `hap1` on 8, where `flank_alt` is 61x and 76,161x lower-scoring -- with
+  the remaining 7 unknown rather than agreeing, so 8 is a lower bound and not 8/81; and because the displayed
   protospacer is the highest-CFD alignment while the `CRISPR-Bulge` column beside it is the
   highest-CRISPR-Bulge one, the two are a different alignment on **133 of 187** rows. Readers
   take `flank_alt` and get a sequence that does not carry the score they filtered on; it cost an

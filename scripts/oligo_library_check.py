@@ -108,6 +108,16 @@ def load_pool(path):
     # sniff read the header and concluded "this is not our TSV" on the tool's own
     # output. Measured: the vignette's own example squeaked through with 43 bytes to
     # spare and anything with --preset, --scores or --reserve-barcodes did not.
+    # A spreadsheet is a ZIP container, and reading it as text gives one "column" named
+    # PK\x03\x04...docProps/app.xml -- an error about missing Name and Sequence columns,
+    # which is true and useless. The whole point of this script is that it audits pools it
+    # did not build, so it is handed vendor workbooks; say what the file is.
+    with io.open(path, "rb") as fh:
+        if fh.read(4) == b"PK\x03\x04":
+            raise SystemExit(
+                "%s is a ZIP container -- an .xlsx or .zip, not a text pool. Export the "
+                "sheet as CSV with a Name and a Sequence column (or pass this tool's own "
+                "TSV); nothing here reads spreadsheets." % path)
     first = ""
     with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -224,6 +234,16 @@ def main(argv=None):
     R.add("D2a", "Dan", "barcodes are distinct", len(set(bcs)) == n,
           "%d distinct of %d" % (len(set(bcs)), n))
 
+    # A name is the only handle the vendor, the plate map and the sequencing readout
+    # share. Two molecules under one name is unrecoverable downstream, and it is a thing
+    # a real pool has done (219 members under 207 names). The builder refuses it now;
+    # a pool from any other tool still has to be checked.
+    nms = [p["name"] for p in P]
+    dup = sorted(k for k, c in Counter(nms).items() if c > 1)
+    R.add("D2c", "Dan", "names are distinct (the vendor's only handle on a molecule)",
+          not dup, "%d distinct of %d%s"
+          % (len(set(nms)), n, "  e.g. " + str(dup[:3]) if dup else ""))
+
     d = Counter(ham(a, b) for a, b in itertools.combinations(bcs, 2))
     mn = min(d) if d else BC_LEN
     R.add("D2b", "Dan", "pairwise Hamming >= %d" % MIN_HAM, mn >= MIN_HAM,
@@ -244,42 +264,54 @@ def main(argv=None):
         in_bc = [p["name"] for p in P if has_site(p["barcode_rev"], site)]
         R.add("D5-%s" % nm, "Dan", "no %s (%s) in a barcode, either strand" % (nm, site),
               not in_bc, "%d barcode(s)%s" % (len(in_bc), "  " + str(in_bc[:3]) if in_bc else ""))
-    # WHERE a site sits decides whether it can be designed around. A site wholly inside
-    # the integrant is the target's own genomic DNA and cannot be moved; one that SPANS a
-    # junction was created by the barcode abutting the target and is fixed by choosing a
-    # different barcode. Reporting the second as the first sends a solvable problem to a
-    # human as if it were unsolvable.
-    genomic, junction, inbc = [], [], []
+    # WHERE a site sits decides whether it can be designed around, and ONLY a hit that
+    # touches the BARCODE is the barcode's to fix. One wholly inside the integrant is the
+    # target's own genomic DNA; one that straddles the integrant and a CONSTANT handle is
+    # equally beyond reach -- the barcode sits 20+ nt away and no draw moves it. Calling
+    # either of those "fixable by choosing another barcode" hard-fails an order against an
+    # instruction nothing can satisfy, and it is the rule oligo_library.py and METHODS.md
+    # already state: reported, not refused. (DEFAULT_REVERSE_HEAD ends ...GATCT, so an
+    # integrant ending TTAATTA completes PacI across that boundary -- a real pool.)
+    #
+    # One frame, scanned once. The sense cassette CONSTANT+tBC+target is the reverse
+    # complement of the ordered oligo minus its 5' handle, so scanning both counted every
+    # site twice; both strands are covered here by searching the site AND its reverse
+    # complement, and FORBIDDEN entries that are each other's reverse complement (BsmBI /
+    # BsmBI_rc) are one physical site, not two.
+    enzymes, seen_site = [], set()
+    for nm, site in sorted(FORBIDDEN.items()):
+        if site in seen_site:
+            continue
+        seen_site.update((site, rc(site)))
+        enzymes.append((nm, site))
+    genomic, junction, inbc, immovable = [], [], [], []
     for p in P:
-        for nm, site in sorted(FORBIDDEN.items()):
-            for pat in (site, rc(site)):
-                for seq, regions in (
-                        (p["oligo"], [("5handle", 0, len(FWD_HANDLE)),
-                                      ("target", len(FWD_HANDLE), len(FWD_HANDLE) + len(p["target"])),
-                                      ("barcode", len(FWD_HANDLE) + len(p["target"]),
-                                       len(FWD_HANDLE) + len(p["target"]) + BC_LEN),
-                                      ("3handle", len(FWD_HANDLE) + len(p["target"]) + BC_LEN,
-                                       len(p["oligo"]))]),
-                        (CONSTANT + p["barcode_sense"] + p["target"],
-                         [("constant", 0, len(CONSTANT)),
-                          ("barcode", len(CONSTANT), len(CONSTANT) + BC_LEN),
-                          ("target", len(CONSTANT) + BC_LEN,
-                           len(CONSTANT) + BC_LEN + len(p["target"]))])):
-                    i = seq.find(pat)
-                    while i >= 0:
-                        touched = sorted({lbl for lbl, a, b in regions
-                                          if i < b and i + len(pat) > a})
-                        rec = (p["name"], nm, pat)
-                        if touched == ["target"]:
-                            genomic.append(rec)
-                        elif touched == ["barcode"]:
-                            inbc.append(rec)
-                        else:
-                            junction.append(rec + ("+".join(touched),))
-                        i = seq.find(pat, i + 1)
-    R.add("D5-dna", "Dan", "forbidden site WHOLLY inside an integrant's genomic DNA",
-          True, "%d -- not designable around, decide by hand%s"
-          % (len(genomic), "  " + str(genomic[:2]) if genomic else ""), info=True)
+        tlo = len(FWD_HANDLE)
+        blo = tlo + len(p["target"])
+        regions = [("5handle", 0, tlo), ("target", tlo, blo),
+                   ("barcode", blo, blo + BC_LEN),
+                   ("3handle", blo + BC_LEN, len(p["oligo"]))]
+        for nm, site in enzymes:
+            for pat in sorted({site, rc(site)}):
+                i = p["oligo"].find(pat)
+                while i >= 0:
+                    touched = sorted({lbl for lbl, a, b in regions
+                                      if i < b and i + len(pat) > a})
+                    rec = (p["name"], nm, pat)
+                    if touched == ["barcode"]:
+                        inbc.append(rec)
+                    elif "barcode" in touched:
+                        junction.append(rec + ("+".join(touched),))
+                    elif touched == ["target"]:
+                        genomic.append(rec)
+                    else:
+                        immovable.append(rec + ("+".join(touched),))
+                    i = p["oligo"].find(pat, i + 1)
+    beyond = genomic + [r[:3] for r in immovable]
+    R.add("D5-dna", "Dan", "forbidden site NO barcode can remove (genomic, or across a "
+          "constant handle)", True, "%d -- not designable around, decide by hand%s"
+          % (len(beyond), "  " + str((genomic + immovable)[:2]) if beyond else ""),
+          info=True)
     R.add("D5-junc", "Dan/Jiecong",
           "forbidden site created AT a junction by the barcode", not junction,
           "%d%s -- fixable by choosing another barcode"
@@ -325,13 +357,15 @@ def main(argv=None):
           "%d violation(s): %s" % (tot, {k: Counter(r for _, r in v) for k, v in viol.items()}
                                    if tot else "none"))
 
-    # Jiecong's check: zero hits across every full oligo AND every sense cassette,
-    # both strands -- excluding only what is genuinely the target's own DNA.
+    # Jiecong's check: zero hits across the whole ordered oligo, both strands -- excluding
+    # what no barcode can remove (the target's own DNA, or a site against a constant
+    # handle). Those are D5-dna's to report; failing J6 on them asks for a redraw that
+    # cannot help.
     designed = len(junction) + len(inbc)
     R.add("J6", "Jiecong",
-          "0 forbidden sites across oligos + cassettes that the DESIGN created",
-          designed == 0, "%d (%d junction, %d in-barcode); %d genomic hit(s) excluded"
-          % (designed, len(junction), len(inbc), len(genomic)))
+          "0 forbidden sites across the ordered oligo that the DESIGN created",
+          designed == 0, "%d (%d junction, %d in-barcode); %d hit(s) excluded as "
+          "beyond any barcode's reach" % (designed, len(junction), len(inbc), len(beyond)))
 
     # the handles must be exactly the published ones, nothing extra
     R.add("J7", "Jiecong/Dan", "no BsmBI site or GG overhang added by us",

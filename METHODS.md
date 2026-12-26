@@ -1,7 +1,7 @@
 # CRISPRme+ — Methods
 
 This document describes the methods introduced in **CRISPRme+** (the 2.3 through 2.10
-line: the current release is 2.10.2, whose changes are marked "since 2.10.2" or
+line: the current release is 2.10.3, whose changes are marked "since 2.10.3" or
 "2.10.2"; 2.10.1's carry its own number, and so on back), intended as a self-contained technical reference and as
 source material for the Methods section of the manuscript. It focuses on what is **new or
 changed** relative to the original CRISPRme (Cancellieri, Zeng, Lin et al.,
@@ -2923,7 +2923,7 @@ that promises the opposite.
 site, and a site can be reported — correctly, with a real alignment and a real score —
 over a haplotype **nobody has**. On the measured run, `chr14:105863456` scores 0.0032
 over an alignment needing 18 variants, all inside the protospacer: the sequence
-reconstructs from hg38 + those 18 base for base, and of the **734 observed haplotypes**
+reconstructs from hg38 + those 18 base for base, and of the **723 observed ALT haplotypes**
 there, **none** carries the combination; the closest carries **5 of 18**, in one person.
 The variant-aware search assembles it from a genome coding each position's ALT
 independently, which is sound for finding candidates and silent about cis. Only the
@@ -2938,7 +2938,10 @@ the pool builder declines to emit it rather than conflate them.
 — either this tool's output or a vendor order, so a pool from another tool can be audited
 too. Both rules below were found by comparing a pool this project built against one an
 independent group designed from the same candidate list: the checker scored the other
-pool 18/18 and ours 18/21, and all three failures were real.
+pool 18/18 and ours 18/21, and all three failures were real. (Those two totals are not
+like for like. A vendor order carries no CRISPRme columns, so five checks that need this
+tool's TSV -- D8, D9, D10, T1, T2 -- cannot run on it and 18 is the whole set available;
+on this project's own TSV the set is 22.)
 
 *A reference counterpart is judged on the REFERENCE score, not on whether it spells the
 variant's protospacer.* `extract-flanks`' `target_found` asks whether a sequence spells
@@ -2948,14 +2951,23 @@ counterpart exists to measure. Judging a reference row by that flag discarded **
 reference sequences on a measured run, among them a site **one mismatch** from the guide
 carried by 27 samples, and it made `--ref-scores` a no-op. The rule the assay states is
 "a reference counterpart only where the reference version is itself nominated above the
-threshold", and that is a different number — the `CRISPR_BULGE_score_REF` column, not the
+threshold", and that is a different number — the `CRISPR_BULGE_score_REF_(highest_CRISPR_BULGE)`
+column (or `CRISPR-Bulge_ref`; those are the two `--ref-scores` accepts), not the
 headline one, which is `max(ALT, REF)` and would pass a site on its variant alignment (§8).
+Pass the run's **whole** `integrated_results.tsv`: a table holding only the sites that
+already clear the gate makes the gate agree with itself, and the build then reports the
+others as `reference-no-ref-score` — "this table does not mention the site" — rather than
+the truth, `reference-below-<threshold>`. A table that matches **no** site at all is
+refused outright, because the pool that results has no internal control anywhere and is
+indistinguishable from one whose references genuinely all scored low.
 
 *A barcode is generated in isolation and ordered in context.* It sits between the target
 and a constant handle, so a homopolymer run or a restriction site that forms **across**
 either junction is the barcode's to avoid, and a different barcode removes it. Checking
 the barcode alone left that delivered pool with **91** over-long runs at its junctions and
-one BsmBI site — the only restriction site in the whole pool. A site that touches no
+one BsmBI site — the only restriction site in the whole pool. (Rebuilding the same inputs
+with the pre-fix tool reproduces the class, not the exact count: 97 runs over 85 of its
+224 members, and the same single BsmBI site.) A site that touches no
 barcode base is a different matter: one wholly inside the integrant is the genome's, and
 one spanning the integrant and a constant handle is equally beyond reach, so both are
 reported rather than refused. The corollary matters for
@@ -4666,7 +4678,7 @@ checklist, E, step 5; `docs/INDEX_PROVENANCE.md`).
 ---
 
 *Software: CRISPRme+ (`pinellolab/crisprme-plus`). This document tracks the
-methods as of CRISPRme+ 2.10.2, the current release, on
+methods as of CRISPRme+ 2.10.3, the current release, on
 CRISPRitz 2.10.0 (default SNP+indel co-occurrence, context-aware
 analysis mode — per-sample on genotyped+PHASED indexes / population-level otherwise, with opt-out
 `--population-level` / forced `--per-sample`, and the CRISPR-Bulge ML off-target

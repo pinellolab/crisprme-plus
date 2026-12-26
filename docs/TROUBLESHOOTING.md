@@ -844,9 +844,13 @@ may be shared between data folders, so the removal is yours to make.
 cd <repo>/PostProcess && python3 indel_window.py precomputed <DATA FOLDER> <genome> <panel>
 ```
 
-Silence (exit 0) means it is fine; exit 3 prints the reason and the list. **The archive name is
-not a test**: the `20-` prefix comes from the guide length, so an index you build yourself over an
-older enrichment carries it too.
+**Read the line it prints, not the exit status.** `OK:` names both windows it compared and
+means the folder is fine; `NOT APPLICABLE:` is a sites-only dataset; `NOT CHECKED:` means there
+was nothing to read, which is also what a mistyped panel name looks like — and you type that by
+hand. Exit 3 prints the refusal and the list of stores. (Before 2.10.3 every one of those exited
+0 in silence, so a folder that had never been looked at read as a pass.) **The archive name is
+not a test either**: the `20-` prefix comes from the guide length, so an index you build yourself
+over an older enrichment carries it too.
 
 A **sites-only** dataset (the mega) is not judged here: its indel logs come from an
 enriched-genome kit, not from an enrichment of its VCFs. See §12.

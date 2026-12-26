@@ -661,6 +661,35 @@ def earlier_windows(workdir, genome, dataset, libraries=(), variant=True):
     return found
 
 
+def precomputed_status(workdir, dataset):
+    """One line saying WHAT was examined, for the outcomes that are not a refusal.
+
+    ``precomputed_refusal`` returns None for four different reasons and only one of them
+    is "this enrichment is current". Run by hand the other three are indistinguishable
+    from it, and the documents tell the reader that silence means fine.
+    """
+    log_dir = os.path.join(workdir, "Dictionaries", "log_indels_%s" % dataset)
+    if not os.path.isdir(log_dir):
+        return ("NOT CHECKED: %s holds no indel logs for %r, so there is no enrichment "
+                "here to read a vintage from. If you expected one, check the working "
+                "directory and the dataset name -- this is also what a typo looks like."
+                % (os.path.join(workdir, "Dictionaries"), dataset))
+    if sites_only(workdir, dataset, None):
+        return ("NOT APPLICABLE: %r is a sites-only dataset. Its indel logs come from an "
+                "enriched-genome kit, not from an enrichment of its VCFs, so their window "
+                "says nothing about which CRISPRitz wrote the SNP dictionary." % dataset)
+    try:
+        got = dataset_window(log_dir)
+    except ValueError:
+        return ("NOT CHECKED: %s records fake-indel windows of more than one width, "
+                "which means two enrichments. That is reenrichment_refusal's rule, not "
+                "this one's -- run `indel_window.py reenrichment` on it." % log_dir)
+    return ("OK: %r was enriched with fake-indel windows of %s; the installed CRISPRitz "
+            "writes %s, and the lossy SNP dictionary this checks for is %s. Nothing here "
+            "stands in the way of a search."
+            % (dataset, got, engine_window(), OLD_WINDOW))
+
+
 def precomputed_refusal(workdir, genome, dataset, libraries=()):
     """Why a search must not read a SHIPPED variant dataset ``dataset`` of genome ``genome``
     in ``workdir``, its enrichment not run here; None where nothing stands in the way.
@@ -976,6 +1005,14 @@ def main(argv):
         return 2
     if argv[1] == "precomputed":
         why = precomputed_refusal(argv[2], argv[3], argv[4], argv[5:])
+        if not why:
+            # SAY WHAT WAS CHECKED. Run by hand -- which the docs invite, because the
+            # archive name is not a test of vintage -- this exits 0 on a folder it never
+            # looked at: a typo in the panel name, a path that is not a working
+            # directory, a dataset with no indel logs. Reading that silence as "it is
+            # fine" is the whole failure this check exists to prevent, so the one
+            # outcome that means fine now says so, and the others say what they found.
+            print(precomputed_status(argv[2], argv[4]))
     elif argv[1] == "reenrichment":
         why = reenrichment_refusal(argv[2], argv[3], argv[4], argv[5:], who="this search",
                                    vcf_dir=vcf_dir)
