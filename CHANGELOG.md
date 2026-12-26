@@ -66,11 +66,13 @@ and the `release-crisprme` skill.
   full marks on the way to an uncaught `ValueError` from `min()` over no pairs; it is now
   refused, because no members is not a pool that passed.
 
-- **The `precomputed` self-test printed a raw Python tuple.** Its `OK:` line read
-  `windows of (30, 30)` where the refusal beside it, `docs/TROUBLESHOOTING.md` §18 and
-  METHODS all say `30/30` — in the one line §18 tells a user to read by hand ("Read the
-  line it prints, not the exit status"). Every other message in the module already went
-  through `describe()`.
+- **The `precomputed` self-test printed a raw Python tuple, and said `OK` to logs it had
+  not read.** Its line read `windows of (30, 30)` where the refusal beside it,
+  `docs/TROUBLESHOOTING.md` §18 and METHODS all say `30/30` — in the one line §18 tells a
+  user to read by hand ("Read the line it prints, not the exit status"). And where the
+  indel logs record no fake indel at all, which is what a dataset whose VCFs carry no
+  indel looks like, there is no window to read: the line said `windows of None` and
+  claimed a check that had not happened. It now says `NOT CHECKED` and why.
 
 - **A pool written in lower case is the same pool.** The vendor-CSV path uppercased; the
   FASTA path and our own TSV's `barcode` / `integrant` / `reverse_oligo` columns did not,
