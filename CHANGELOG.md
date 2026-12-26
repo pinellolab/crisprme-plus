@@ -171,9 +171,9 @@ and the `release-crisprme` skill.
   for BsmBI, and its header said so only by omission. Dropping a default is now announced.
 
 - **Only the paper's geometry claims the paper's arithmetic.** `--preset generic` supplies
-  none, and the header printed `the integrant is 0 nt -- 3 nt upstream + 20 nt protospacer
-  + 3 nt PAM + 6 nt downstream` under a heading reading *THE GEOMETRY IS THE PAPER'S*,
-  describing a pool that does not exist in the file a vendor is sent.
+  none, and the header printed `the integrant is 0 nt -- 3 nt upstream + 20 nt
+  protospacer + 3 nt PAM + 6 nt downstream` under a heading reading *THE GEOMETRY IS THE
+  PAPER'S*, describing a pool that does not exist in the file a vendor is sent.
 
 - **A test that could not fail, and five branches no test reached.** The guard for
   `--reserve-barcodes`' own promise — that a new barcode is held clear of every reserved
