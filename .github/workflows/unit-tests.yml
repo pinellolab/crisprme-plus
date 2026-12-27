@@ -922,7 +922,7 @@ jobs:
         run: >
           python -m unittest test_indel_header_injection test_complete_search_flags
           test_index_resolution test_index_repo_routing test_legacy_index_access
-          test_iupac_collapse_consistency test_hf_sha256sums
+          test_iupac_collapse_consistency test_hf_sha256sums test_help_contract
           test_indel_empty_chromosome test_panel_companions test_index_set test_panel_recipes -v
 
       - name: "The default PAM and index are NRR, and which index serves a search (2.10.0)"

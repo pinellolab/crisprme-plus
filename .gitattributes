@@ -186,3 +186,6 @@ Procfile text
 *.*rc text
 # Ignore files (like .npmignore or .gitignore)
 *.*ignore text
+# The GitHub release tarball is `git archive` of the tag. Keep the internal release
+# runbook out of it for the same reason it is kept out of the image.
+.claude export-ignore

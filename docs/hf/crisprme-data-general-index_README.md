@@ -48,6 +48,31 @@ publish time rather than kept as a list of names, so it cannot be forgotten.
 
 **Minimum versions: CRISPRme+ 2.8.1 / CRISPRitz 2.9.1.**
 
+> ⚠️ **`NNNNNNNN_3_hg38+hg38_HGDP1kGP.tar.gz` cannot be searched by CRISPRme+ 2.10.3 or
+> later.** It is a *variant* index of index format 1, built over an enrichment that
+> CRISPRitz 2.9.1 and earlier wrote: that enricher keyed its SNP dictionary on position
+> alone, so where a VCF writes one position on several records — which is what
+> `bcftools norm -m -any` produces, and the form these panels are normalised to — only
+> the **last ALT survived**. Measured on a published HGDP+1kGP store: 125,180,264 records
+> against 127,666,429 for the same panel, the earlier a strict subset. From 2.10.3 a
+> search **refuses** such a folder by name rather than under-reporting in silence.
+>
+> The reference-only `NNNNNNNN_3_hg38.tar.gz` is unaffected — it carries no variants, so
+> there is no SNP dictionary to have lost anything.
+>
+> **The rebuilt one is published**, on
+> [`lucapinello/crisprme_plus_indices`](https://huggingface.co/datasets/lucapinello/crisprme_plus_indices):
+> `20-NNNNNNNN_3_hg38+hg38_HGDP1kGP.tar.gz` (110.9 GB), built with CRISPRitz 2.10.0, which
+> merges at a multi-record position instead of overwriting. Download that name instead:
+>
+> ```bash
+> crisprme.py download --what index --index-name 20-NNNNNNNN_3_hg38+hg38_HGDP1kGP --path .
+> ```
+>
+> The archive NAME is not by itself the test of vintage — the `20-` prefix comes from the
+> guide length, so an index you build yourself over an older enrichment carries it too.
+> What a search reads is the dataset's own indel logs.
+
 ## Layout
 
 ```

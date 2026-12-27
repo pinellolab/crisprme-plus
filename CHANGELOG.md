@@ -13,6 +13,50 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--help` was an error.** Every help printer here was written for the case where help
+  is shown *because* something is wrong — no arguments, a missing mandatory flag — so
+  every one wrote to stderr and exited 1. Measured on the published 2.10.3 image: the top
+  level and **14 of 17** subcommands exited 1 on `--help`, with the text on stderr, so
+  `crisprme.py --help | less` showed nothing and `crisprme.py --help && next-thing` never
+  ran the next thing. Help that was ASKED for now goes to stdout and exits 0; help shown
+  because of a usage error still goes to stderr and exits 1, which is what a bare
+  `crisprme.py` does and what the README documents. `cosmic-license` and `scorer-env` had
+  no `--help` at all — they answered `Error: Usage: ...` while the top-level help tells
+  the reader to type `<function> --help` — and now have one each.
+
+- **A developer's home directory shipped in the release tarball and the Docker image.**
+  `PostProcess/fixtures/build_indel_snp_fixture.py` carried four absolute
+  `/Users/<name>/...` constants, including a `sys.path.insert`, which made it unrunnable
+  for anyone but its author and published that directory layout to everyone who pulled
+  either artifact. It now takes the working directory and the output path as arguments.
+  A commented-out callback in `PostProcess/CFDGraph.py` carried a second one, from a
+  former developer, and is removed — the code had not been live in either artifact.
+  A test now refuses any tracked file that names a home directory.
+
+- **The HuggingFace card for `crisprme-data-general-index` promised a search that 2.10.3
+  refuses.** It said "Minimum versions: CRISPRme+ 2.8.1 / CRISPRitz 2.9.1" with no upper
+  bound, while hosting `NNNNNNNN_3_hg38+hg38_HGDP1kGP.tar.gz` (122.7 GB) — a *variant*
+  index of format 1, exactly what the new refusal stops. It now carries the caveat and
+  names the rebuilt replacement, `20-NNNNNNNN_3_hg38+hg38_HGDP1kGP` (110.9 GB), which is
+  published and which `download --what index` fetches by name.
+
+- **The validation-panel vignette, on three counts.** Its filter keeps **0 rows** on the
+  only run a fresh install has — `complete-test --chrom chr22`, whose top CRISPR-Bulge
+  score is 1.7e-06 against a 0.00019 gate — and it never said so; it now does, with what
+  to do instead. `--per-sample` was called *required* when a population-level run still
+  yields flanks (measured: 405, with named phased carriers) — it is a weaker input, not an
+  error. And the script path it gives for a Docker install (`opt/crisprme/scripts/`) is
+  correct only relative to the conda prefix; the absolute path in the image is
+  `/opt/conda/opt/crisprme/scripts/`, and the relative form does not work from `-w /DATA`.
+
+- **Internal release tooling is no longer in the published artifacts.** `.claude/` — the
+  release runbook, naming version-sync points, the Bioconda guard and decisions
+  attributed to people by date — shipped inside the image and the tarball. Excluded from
+  both, with `.github/` and the git metadata from the image as well.
+
+
 ## [2.10.3] - 2026-12-26
 
 ### Added
