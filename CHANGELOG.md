@@ -47,6 +47,9 @@ and the `release-crisprme` skill.
   index of format 1, exactly what the new refusal stops. It now carries the caveat and
   names the rebuilt replacement, `20-NNNNNNNN_3_hg38+hg38_HGDP1kGP` (110.9 GB), which is
   published and which `download --what index` fetches by name.
+  Its **Usage** block no longer copy-pastes the refused one either: a caveat sixty
+  lines above the command a reader actually copies is how the `crisprme-data` card
+  spent two releases handing people a 42.9 GB archive this release will not search.
 
 - **The validation-panel vignette, on three counts.** Its filter keeps **0 rows** on the
   only run a fresh install has — `complete-test --chrom chr22`, whose top CRISPR-Bulge
