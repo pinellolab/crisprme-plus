@@ -104,18 +104,10 @@ def CFDGraph(CFD_total_path):
     return final_list
 
 
-# @app.callback(
-#     Output('div-graph','children'),
-#     [Input('checklist-advanced', 'value')]
-# )
-# def changeLogGraph(val):
-#     if val is None:
-#         raise PreventUpdate
-#     cfd_distribution = pd.read_csv('/home/francesco/Progetto_Giugno/Progetto/script/total.CFDGraph.txt'
-# , sep = '\t')
-#     if 'logval' in val:
-#         return dcc.Graph(figure=createGraph(cfd_distribution,True))
-#     return dcc.Graph(figure=createGraph(cfd_distribution,False))
+# A commented-out log-scale callback used to live here. It carried an absolute path into
+# a former developer's home directory, which shipped in the release tarball and the Docker
+# image for years; the code had not been live in either. Removed rather than re-pathed --
+# `git log -- PostProcess/CFDGraph.py` has it if it is ever wanted.
 
 # @app.callback(
 #     Output('selected-data', 'children'),

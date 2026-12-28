@@ -40,7 +40,10 @@ crisprme.py complete-search \
   --thread 192 --output my_run
 ```
 
-`--per-sample` is required: without it there are no haplotypes to extract in step 2.
+**Use `--per-sample`.** Without it the run is population-level, and while `extract-flanks`
+still writes flanks from such a run — measured: 405 of them, carrying named phased
+carriers — the per-haplotype records the pool is built from are what `--per-sample`
+produces. A population-level run is not an error here, it is a weaker input.
 
 ## Step 2 — the flanking sequence, for **every** haplotype
 
@@ -60,6 +63,15 @@ crisprme.py extract-flanks \
 `CB_SENSITIVE` is the fitted 95%-recall CRISPR-Bulge operating point (0.00019 today),
 read from `cb_operating_point` rather than written as a number, so the filter still means
 the same thing after a re-fit.
+
+> **This vignette is written for a real guide on a real panel, not for the self-test.**
+> If you have just installed CRISPRme and the only run you have is
+> `crisprme.py complete-test --chrom chr22`, this filter keeps **0 rows** and step 2 exits
+> 1 — measured: the self-test's top CRISPR-Bulge score is 1.7e-06, about a hundred times
+> under the gate, because chr22 alone at the test's own settings nominates nothing
+> near it. That is the filter working, not a failure. To rehearse the workflow on the
+> self-test, drop `--filter` (or filter on the CFD axis instead) and treat the pool as a
+> dry run; the numbers below are from the SBDSP1 run, and yours will differ.
 
 `3 + 23 + 6` is the ABSOLVE-seq integrant: 3 nt upstream, the protospacer + PAM, 6 nt
 downstream. It is `extract-flanks`' own default window. A different spacer or PAM length
@@ -137,7 +149,9 @@ one command**; there is no separate export step and nothing to hand-edit.
 
 Steps 1 and 2 run from the CRISPRme **working directory** (`Genomes/`, `PAMs/`,
 `Results/` are relative to it); this one is a script in the **source tree**. In a conda
-or Docker install it sits beside `crisprme.py`, under `opt/crisprme/scripts/`.
+or Docker install it sits beside `crisprme.py` — in the published image that is
+`/opt/conda/opt/crisprme/scripts/oligo_library.py`, an absolute path, because `/opt/crisprme`
+does not exist there and `python3 scripts/oligo_library.py` from `-w /DATA` will not find it.
 
 ```
 oligo-library: 1247 sequence(s) from my_run.fa

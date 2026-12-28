@@ -1,14 +1,32 @@
 #!/usr/bin/env python
 """One-off extractor: build a tiny self-contained indel-SNP CI fixture from the
 e2e chr22 data. Produces a few-KB JSON the brute-force oracle test consumes with
-NO large files and NO crispritz. Run from /Users/lp698/Projects/test_crisprme.
+NO large files and NO crispritz.
+
+    python3 build_indel_snp_fixture.py <E2E DIR> [OUTPUT.json]
+
+<E2E DIR> is a working directory holding Genomes/, Dictionaries/ and VCFs/ of an
+hg38_chr22 + hg38_1000G run -- what `crisprme.py complete-test --chrom chr22` leaves
+behind. OUTPUT defaults to indel_snp_chr22_fixture.json beside this script.
+
+It took those two paths from module-level constants naming one developer's home
+directory, which made it unrunnable for anyone else -- and, since this file ships in the
+release tarball and the Docker image, published that directory layout to everyone who
+pulled them.
 """
-import sys, bisect, json, gzip
-sys.path.insert(0, '/Users/lp698/Projects/crisprme-plus/PostProcess')
+import os, sys, bisect, json, gzip
+
+if len(sys.argv) < 2:
+    raise SystemExit(__doc__.strip())
+BASE = os.path.abspath(sys.argv[1])
+OUT = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "indel_snp_chr22_fixture.json")
+if not os.path.isdir(BASE):
+    raise SystemExit("%s is not a directory" % BASE)
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import overlay_indel_snps as ov
 import indel_snp_cis as isc
-
-BASE = '/Users/lp698/Projects/test_crisprme/e2e'
 ENR  = f'{BASE}/Genomes/hg38_chr22+hg38_1000G/chr22.enriched.fa'
 FAKE = f'{BASE}/Genomes/hg38_chr22+hg38_1000G_INDELS/fake_hg38_1000G_chr22/fakechr22.fa'
 LOG  = f'{BASE}/Dictionaries/log_indels_hg38_1000G/logchr22.txt'
@@ -160,8 +178,8 @@ for r,tl in chosen:
                     "fake_pos":int(t[4]),"strand":t[6]} for t in tl],
     })
 
-out='/Users/lp698/Projects/crisprme-plus/PostProcess/fixtures/indel_snp_chr22_fixture.json'
-import os; os.makedirs(os.path.dirname(out), exist_ok=True)
+out = OUT
+os.makedirs(os.path.dirname(out), exist_ok=True)
 with open(out,'w') as f: json.dump(fixture,f,indent=1)
 sz=os.path.getsize(out)
 print(f"fixture: {len(fixture['indels'])} indels, {sum(len(i['targets']) for i in fixture['indels'])} targets, "

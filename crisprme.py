@@ -20,6 +20,7 @@ import itertools
 import pathlib
 import shutil
 import sys
+import contextlib
 import os
 import re
 import difflib
@@ -64,6 +65,30 @@ input_args = sys.argv
 # "You are sending unauthenticated requests to the HF Hub" (install P10). Before any
 # module that imports huggingface_hub, which reads it then; a value set stays.
 os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+
+
+def _show_help(printer, asked_for):
+    """Print a help text the way the shell expects, or the way a usage error does.
+
+    EVERY help printer here writes to stderr and exits 1, because every one of them was
+    written for the case where help is shown BECAUSE something was wrong -- no arguments,
+    a missing mandatory flag. That is correct for a usage error. It is wrong when the user
+    typed --help: `crisprme.py --help | less` showed nothing (it was on stderr) and
+    `crisprme.py --help && next-thing` never ran the next thing (exit 1). Measured on the
+    published 2.10.3 image: the top level and 14 of 17 subcommands exited 1 on --help.
+
+    So: asked for -> stdout, exit 0. Shown because of an error -> stderr, exit 1, which is
+    what a bare `crisprme.py` still does and what the README documents it doing.
+    """
+    if not asked_for:
+        printer()                       # stderr + sys.exit(1), unchanged
+        raise SystemExit(1)             # in case a printer ever forgets to exit
+    try:
+        with contextlib.redirect_stderr(sys.stdout):
+            printer()
+    except SystemExit:
+        pass
+    raise SystemExit(0)
 
 
 def _interrupted(exc_type, exc, tb, _default=sys.excepthook) -> None:
@@ -1592,6 +1617,45 @@ def _apply_cosmic_license(args: List[str], annotationfile: str) -> str:
     return stripped
 
 
+def print_help_cosmic_license() -> None:
+    """``cosmic-license --help``. The top-level help tells the reader to type
+    ``<function> --help``; this one answered "Error: Usage: ..." and exited 1."""
+    sys.stderr.write(
+        "Persist the COSMIC annotation licence attestation, so the choice need not be\n"
+        "repeated per search. COSMIC is EXCLUDED by default.\n\n"
+        "Usage: crisprme.py cosmic-license {enable|disable|status} [--accept]\n\n"
+        "  status            report the current setting (the default with no action)\n"
+        "  enable            attest a COSMIC licence and include COSMIC annotations\n"
+        "  disable           exclude COSMIC annotations again\n"
+        "  --accept, -y      confirm non-interactively (Docker, CI); 'enable' otherwise\n"
+        "                    asks for confirmation on the terminal\n\n"
+        "The choice is stored in <data>/Annotations/.cosmic_license.json, shared with\n"
+        "the web Settings toggle. COSMIC commercial use requires a licence (Genome\n"
+        "Research Ltd / Wellcome Sanger): https://www.cosmickb.org/terms/\n"
+    )
+    sys.exit(1)
+
+
+def print_help_scorer_env() -> None:
+    """``scorer-env --help``. As above: it had no help, only a usage error."""
+    sys.stderr.write(
+        "Manage the isolated conda environment of the CRISPR-Bulge ML off-target\n"
+        "scorer (TensorFlow), kept apart so its heavy pins never touch the main\n"
+        "environment.\n\n"
+        "Usage: crisprme.py scorer-env {create|check|update|list|doctor} [--gpu] [--force]\n\n"
+        "  create            build the 'cbulge' env and fetch the model weights\n"
+        "  check             report the env, its packages, and run a compute self-test\n"
+        "  update            rebuild it against the current pins\n"
+        "  list              list the scorer envs that exist\n"
+        "  doctor            diagnose a broken env and say what to do\n"
+        "  --gpu             prefer the CUDA build of TensorFlow where one exists\n"
+        "  --force           rebuild even if the env is already present\n\n"
+        "A search stops before it starts if this env is missing or broken, naming the\n"
+        "fix; set CRISPRME_SKIP_SCORER_ENV=1 to run CFD-only instead.\n"
+    )
+    sys.exit(1)
+
+
 def cosmic_license_cmd() -> None:
     """``crisprme.py cosmic-license {enable|disable|status}`` -- persist the COSMIC
     annotation licence attestation.
@@ -1607,6 +1671,8 @@ def cosmic_license_cmd() -> None:
 
     ann_dir = os.path.join(current_working_directory, "Annotations")
     args = sys.argv
+    if "--help" in args or "-h" in args:
+        _show_help(print_help_cosmic_license, True)
     action = args[2].lower() if len(args) > 2 else "status"
     if action not in ("enable", "disable", "status"):
         error("Usage: crisprme.py cosmic-license {enable|disable|status} [--accept]")
@@ -1666,6 +1732,8 @@ def scorer_env_cmd() -> None:
     import scorer_env as _se
 
     args = sys.argv
+    if "--help" in sys.argv or "-h" in sys.argv:
+        _show_help(print_help_scorer_env, True)
     action = args[2].lower() if len(args) > 2 else "check"
     if action not in ("create", "check", "update", "list", "doctor", "status"):
         error("Usage: crisprme.py scorer-env {create|check|update|list|doctor} [--gpu] [--force]")
@@ -3094,10 +3162,13 @@ def _per_sample_post_analysis_note() -> str:
 
 
 def complete_search() -> None:
-    warn_low_memory()  # non-fatal low-memory warning (Docker Desktop, etc.)
     args = input_args[2:]  # retrieve complete-search input arguments
     if "--help" in args or not args:  # print help
-        print_help_complete_search()
+        _show_help(print_help_complete_search, "--help" in args)
+    # AFTER the help, not before it. Reading the help uses no memory, and warning about
+    # RAM there put a WARNING on the stderr of a command that is only answering a
+    # question -- on a 15.6 GB CI runner, every time.
+    warn_low_memory()  # non-fatal low-memory warning (Docker Desktop, etc.)
     _check_unknown_flags(args)  # fail on a typo'd flag before doing any work
     check_crisprme_dirtree()  # check crisprme directory tree structure
     _check_mandatory_args(args)  # check mandatory arguments
@@ -5690,7 +5761,7 @@ def build_index_only() -> None:
     """
     args = input_args[2:]  # retrieve build-index-only input arguments
     if "--help" in args:
-        print_help_build_index()
+        _show_help(print_help_build_index, "--help" in args)
     # working directory under which genome_library/ is created (mirrors the
     # current_working_directory complete-search uses to locate genome_library/)
     workdir = os.getcwd()
@@ -7021,7 +7092,7 @@ def download_data() -> None:
     """
     args = input_args[2:]  # retrieve download input arguments
     if "--help" in args or "--what" not in args:
-        print_help_download()
+        _show_help(print_help_download, "--help" in args)
     what = args[args.index("--what") + 1]
     repo = args[args.index("--hf-repo") + 1] if "--hf-repo" in args else None
     ref = args[args.index("--ref") + 1] if "--ref" in args else "hg38"
@@ -7232,7 +7303,7 @@ def publish_index_cmd() -> None:
     """Uploads a locally built reference index to a HuggingFace dataset repo."""
     args = input_args[2:]  # retrieve publish-index input arguments
     if "--help" in args or "--index" not in args:
-        print_help_publish_index()
+        _show_help(print_help_publish_index, "--help" in args)
     index_dir = os.path.abspath(args[args.index("--index") + 1])
     repo = args[args.index("--hf-repo") + 1] if "--hf-repo" in args else None
     token = args[args.index("--token") + 1] if "--token" in args else None
@@ -7473,7 +7544,7 @@ def assembly_search() -> None:
     """
     args = input_args[2:]
     if "--help" in args or not args:
-        print_help_assembly_search()
+        _show_help(print_help_assembly_search, "--help" in args)
     check_crisprme_dirtree()
     _check_mandatory_args_assembly_search(args)
     check_liftover_available()
@@ -7913,7 +7984,7 @@ def gnomAD_converter():
 
     args = input_args[2:]  # recover gnomAD converter args
     if "--help" in args or not args:  # print help
-        print_help_gnomad_converter()
+        _show_help(print_help_gnomad_converter, "--help" in args)
         sys.exit(1)
     if "--gnomAD_VCFdir" not in args:
         raise ValueError(
@@ -8067,7 +8138,7 @@ def print_help_web_interface():
 def web_interface():
     args = input_args[2:]
     if "--help" in args or len(input_args) < 2:  # print help and exit
-        print_help_web_interface()
+        _show_help(print_help_web_interface, "--help" in args)
     # resolve index.py relative to this script's location
     # regardless of conda/source install layout
     index_script = os.path.join(corrected_web_path, "index.py")
@@ -8162,7 +8233,7 @@ def generate_report() -> None:
     """
     args = input_args[2:]
     if "--help" in args:
-        print_help_generate_report()
+        _show_help(print_help_generate_report, True)
 
     def _opt(*names):
         for name in names:
@@ -8282,10 +8353,11 @@ def complete_test_crisprme():
             prebuilt index, or no genome of it, to search), having said why on stderr.
     """
 
-    warn_low_memory()  # non-fatal low-memory warning (Docker Desktop, etc.)
     if "--help" in input_args or len(input_args) < 3:
-        print_help_complete_test()
-        sys.exit(1)
+        _show_help(print_help_complete_test, "--help" in input_args)
+    # AFTER the help, for the same reason as complete-search: answering a question
+    # needs no RAM, and the warning landed on the stderr of every --help.
+    warn_low_memory()  # non-fatal low-memory warning (Docker Desktop, etc.)
     chrom = "all"
     if "--chrom" in input_args:  # individual chrom to test
         try:
@@ -8410,8 +8482,7 @@ def validate_test():
             code, indicating that an error occurred during off-target validation.
     """
     if "--help" in input_args or len(input_args) < 2:
-        print_help_validate_test()
-        sys.exit(1)
+        _show_help(print_help_validate_test, "--help" in input_args)
     chrom = "all"
     if "--chrom" in input_args:  # individual chrom to test
         try:
@@ -8483,8 +8554,7 @@ def setup_database():
             database.
     """
     if "--help" in input_args or len(input_args) < 2:
-        print_help_setup_database_test()
-        sys.exit(1)
+        _show_help(print_help_setup_database_test, "--help" in input_args)
     working_dir = os.path.abspath(os.getcwd())
     if "--path" in input_args:
         try:
@@ -8759,8 +8829,7 @@ def extract_flanks_cmd():
     if "--help" in input_args or len(input_args) < 3:
         sys.path.insert(0, script_path)
         import extract_flanks as _ef
-        sys.stderr.write(_ef.help_text())
-        sys.exit(1)
+        _show_help(lambda: sys.stderr.write(_ef.help_text()), "--help" in input_args)
 
     def _val(flag, required=False):
         if flag not in input_args:
@@ -8920,7 +8989,7 @@ elif sys.argv[1] == "web-interface":  # run web interface
 elif sys.argv[1] == "--version":  # print version
     crisprme_version()
 elif sys.argv[1] in ("--help", "-h", "help"):  # explicit help request (no error)
-    crisprme_help()
+    _show_help(crisprme_help, True)
 else:
     sys.stderr.write(f"ERROR! {sys.argv[1]} is not an allowed command!\n\n")
     crisprme_help()  # print help if invalid command is given

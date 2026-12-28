@@ -1,3 +1,14 @@
 .git
 *.pyc
 __pycache__
+
+# NOT PART OF THE SOFTWARE, and it ships in the image and the release tarball unless
+# excluded here: the internal release runbook names version-sync points, the Bioconda
+# guard and decisions attributed to people by date. Harmless to run, but it is process
+# documentation, not something a user who pulls the image asked for.
+.claude
+
+# Build inputs and CI config, likewise not useful inside the image.
+.github
+.gitattributes
+.gitignore

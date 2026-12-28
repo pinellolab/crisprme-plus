@@ -1188,9 +1188,13 @@ class Cli(Case):
         cli = os.path.join(REPO, "crisprme.py")
         p = subprocess.run([sys.executable, cli, "extract-flanks", "--help"],
                            capture_output=True, text=True, cwd=self.dir)
-        self.assertEqual(p.returncode, 1)
-        self.assertIn("extract-flanks", p.stderr)
-        self.assertIn("--window", p.stderr)
+        # --help ASKED for is a question, not an error: stdout, exit 0. It used to go to
+        # stderr and exit 1, so `extract-flanks --help | less` showed nothing. A usage
+        # error (below, and the --targets case) still goes to stderr and exits non-zero.
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("extract-flanks", p.stdout)
+        self.assertIn("--window", p.stdout)
+        self.assertEqual(p.stderr, "")
         general = subprocess.run([sys.executable, cli], capture_output=True, text=True,
                                  cwd=self.dir)
         self.assertIn("crisprme.py extract-flanks", general.stderr)
@@ -1252,8 +1256,9 @@ class Cli(Case):
         # and the presets reach the subcommand's help
         helped = subprocess.run([sys.executable, cli, "extract-flanks", "--help"],
                                 capture_output=True, text=True, cwd=self.dir)
-        self.assertIn("PRESETS (--preset <name>)", helped.stderr)
-        self.assertIn("--upstream", helped.stderr)
+        self.assertEqual(helped.returncode, 0, helped.stderr)
+        self.assertIn("PRESETS (--preset <name>)", helped.stdout)
+        self.assertIn("--upstream", helped.stdout)
         for flag, text in (("--upstream", "nope"), ("--downstream", "-4"),
                            ("--length-policy", "nope"), ("--orientation", "nope"),
                            ("--pam-side", "nope")):
