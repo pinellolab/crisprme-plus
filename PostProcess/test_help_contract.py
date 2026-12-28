@@ -91,10 +91,12 @@ class HelpShownBecauseOfAnErrorStillFails(unittest.TestCase):
 
 
 class NoShippedFileNamesADevelopersHomeDirectory(unittest.TestCase):
-    """build_indel_snp_fixture.py carried four /Users/<name>/... constants, including a
-    sys.path.insert. It was unrunnable for anyone but its author, and because it ships in
-    the release tarball AND the Docker image it published that layout to everyone who
-    pulled either."""
+    """build_indel_snp_fixture.py carried four absolute constants naming a developer's
+    own home directory, including a sys.path.insert. It was unrunnable for anyone but its
+    author, and because it ships in the release tarball AND the Docker image it published
+    that layout to everyone who pulled either.
+
+    (Written without the literal path, so this file does not trip its own check.)"""
 
     def test_no_tracked_file_hardcodes_an_absolute_home_path(self):
         listing = subprocess.run(["git", "ls-files"], cwd=REPO,
@@ -103,6 +105,8 @@ class NoShippedFileNamesADevelopersHomeDirectory(unittest.TestCase):
         for rel in listing.stdout.split("\n"):
             if not rel or rel.startswith(".claude/"):
                 continue          # excluded from the image and the tarball
+            if os.path.abspath(os.path.join(REPO, rel)) == os.path.abspath(__file__):
+                continue          # the checker names the two prefixes it looks for
             if not rel.endswith((".py", ".sh", ".yml", ".yaml", ".cfg", ".toml")):
                 continue
             path = os.path.join(REPO, rel)
