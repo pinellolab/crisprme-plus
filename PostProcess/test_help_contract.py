@@ -65,8 +65,10 @@ def tearDownModule():
         shutil.rmtree(_STUB, ignore_errors=True)
 
 
-def run(args):
+def run(args, env_extra=None):
     env = dict(os.environ)
+    if env_extra:
+        env.update(env_extra)
     if _STUB:
         env["PYTHONPATH"] = _STUB + os.pathsep + env.get("PYTHONPATH", "")
     # NOT -I: it ignores PYTHONPATH, and the stub is how this runs at all where
@@ -95,6 +97,28 @@ class HelpAskedForIsNotAnError(unittest.TestCase):
                 self.assertEqual(rc, 0, "crisprme.py %s exited %d" % (flag, rc))
                 self.assertTrue(out.strip())
                 self.assertEqual(err, "")
+
+    def test_answering_a_question_does_not_warn_about_memory(self):
+        """complete-search and complete-test called warn_low_memory() BEFORE the help
+        check, so every --help on a machine under the threshold put a WARNING on stderr
+        -- which is what CI's 15.6 GB runner does, every time. Reading the help uses no
+        RAM. Reproduced here by forcing the threshold above any real machine, rather
+        than waiting to see it on a small runner."""
+        for sub in ("complete-search", "complete-test"):
+            with self.subTest(subcommand=sub):
+                rc, out, err = run([sub, "--help"], {"CRISPRME_MIN_GB": "9999"})
+                self.assertEqual(rc, 0, err)
+                self.assertTrue(out.strip())
+                self.assertEqual(err, "",
+                                 "%s --help warned about memory it will not use: %s"
+                                 % (sub, err[:200]))
+
+    def test_the_memory_warning_still_fires_on_a_real_invocation(self):
+        """The other half: moving it must not have disabled it."""
+        rc, _out, err = run(["complete-test", "--chrom", "chr22"],
+                            {"CRISPRME_MIN_GB": "9999"})
+        self.assertIn("CRISPRme detected only", err,
+                      "the low-memory warning no longer fires where it should")
 
     def test_the_help_names_every_subcommand_it_tells_you_to_ask_about(self):
         """It says to type `<function> --help`, so every function it lists must have one."""

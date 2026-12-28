@@ -26,6 +26,12 @@ and the `release-crisprme` skill.
   no `--help` at all — they answered `Error: Usage: ...` while the top-level help tells
   the reader to type `<function> --help` — and now have one each.
 
+- **Answering a question warned about memory.** `complete-search` and `complete-test`
+  called the low-memory check *before* the help check, so on any machine under the
+  threshold `--help` put a `WARNING: CRISPRme detected only N GB` on stderr — on CI's
+  15.6 GB runner, every time. Reading the help uses no RAM. The check now runs after it,
+  and still fires on a real invocation.
+
 - **A developer's home directory shipped in the release tarball and the Docker image.**
   `PostProcess/fixtures/build_indel_snp_fixture.py` carried four absolute
   `/Users/<name>/...` constants, including a `sys.path.insert`, which made it unrunnable

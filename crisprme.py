@@ -3162,10 +3162,13 @@ def _per_sample_post_analysis_note() -> str:
 
 
 def complete_search() -> None:
-    warn_low_memory()  # non-fatal low-memory warning (Docker Desktop, etc.)
     args = input_args[2:]  # retrieve complete-search input arguments
     if "--help" in args or not args:  # print help
         _show_help(print_help_complete_search, "--help" in args)
+    # AFTER the help, not before it. Reading the help uses no memory, and warning about
+    # RAM there put a WARNING on the stderr of a command that is only answering a
+    # question -- on a 15.6 GB CI runner, every time.
+    warn_low_memory()  # non-fatal low-memory warning (Docker Desktop, etc.)
     _check_unknown_flags(args)  # fail on a typo'd flag before doing any work
     check_crisprme_dirtree()  # check crisprme directory tree structure
     _check_mandatory_args(args)  # check mandatory arguments
@@ -8350,9 +8353,11 @@ def complete_test_crisprme():
             prebuilt index, or no genome of it, to search), having said why on stderr.
     """
 
-    warn_low_memory()  # non-fatal low-memory warning (Docker Desktop, etc.)
     if "--help" in input_args or len(input_args) < 3:
         _show_help(print_help_complete_test, "--help" in input_args)
+    # AFTER the help, for the same reason as complete-search: answering a question
+    # needs no RAM, and the warning landed on the stderr of every --help.
+    warn_low_memory()  # non-fatal low-memory warning (Docker Desktop, etc.)
     chrom = "all"
     if "--chrom" in input_args:  # individual chrom to test
         try:
