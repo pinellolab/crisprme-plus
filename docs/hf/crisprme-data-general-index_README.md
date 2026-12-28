@@ -110,8 +110,13 @@ at any width: use a dedicated index, which `crisprme.py build-index-only` builds
 # NRG_3_hg38, from lucapinello/crisprme-data)
 crisprme.py download --what all --path .
 
-# fetch the general index (routes here automatically on flank width)
-crisprme.py download --what index --index-name NNNNNNNN_3_hg38+hg38_HGDP1kGP --path .
+# fetch the general index (routes here automatically on flank width).
+# REFERENCE-ONLY -- this one 2.10.3 searches:
+crisprme.py download --what index --index-name NNNNNNNN_3_hg38 --path .
+
+# The VARIANT one here is format 1 and a 2.10.3 search REFUSES it (see the warning
+# above). Take the rebuilt one instead, from lucapinello/crisprme_plus_indices:
+crisprme.py download --what index --index-name 20-NNNNNNNN_3_hg38+hg38_HGDP1kGP --path .
 
 # then search with whatever PAM you need -- no rebuild
 crisprme.py complete-search --genome Genomes/hg38 \
