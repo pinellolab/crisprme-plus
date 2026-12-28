@@ -19,7 +19,9 @@ test_complete_search_flags pins the sentence.
 """
 import os
 import subprocess
+import shutil
 import sys
+import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,9 +36,43 @@ SUBCOMMANDS = [
 ]
 
 
+# crisprme.py imports Bio.Seq at module level, and the light CI job installs no
+# scientific stack -- so without this, every case below failed as ModuleNotFoundError
+# before a line of help code ran, which says nothing about the help. Stub it the way
+# test_validate_test._load_crisprme and test_bulge_cap already do, and ONLY where the
+# real Biopython is absent, so an environment that has it tests the real thing.
+_STUB = None
+
+
+def setUpModule():
+    global _STUB
+    try:
+        import Bio.Seq  # noqa: F401
+        return
+    except Exception:
+        pass
+    _STUB = tempfile.mkdtemp(prefix="help_contract_bio_")
+    pkg = os.path.join(_STUB, "Bio")
+    os.makedirs(pkg)
+    with open(os.path.join(pkg, "__init__.py"), "w") as fh:
+        fh.write("from . import Seq\n")
+    with open(os.path.join(pkg, "Seq.py"), "w") as fh:
+        fh.write("class Seq(object):\n    pass\n")
+
+
+def tearDownModule():
+    if _STUB:
+        shutil.rmtree(_STUB, ignore_errors=True)
+
+
 def run(args):
-    p = subprocess.run([sys.executable, "-I", CRISPRME] + args,
-                       capture_output=True, text=True, cwd="/tmp")
+    env = dict(os.environ)
+    if _STUB:
+        env["PYTHONPATH"] = _STUB + os.pathsep + env.get("PYTHONPATH", "")
+    # NOT -I: it ignores PYTHONPATH, and the stub is how this runs at all where
+    # Biopython is absent.
+    p = subprocess.run([sys.executable, CRISPRME] + args, capture_output=True,
+                       text=True, cwd=tempfile.gettempdir(), env=env)
     return p.returncode, p.stdout, p.stderr
 
 
