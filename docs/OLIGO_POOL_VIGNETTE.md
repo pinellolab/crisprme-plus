@@ -22,6 +22,33 @@ validation problem a carrier roster cannot reach.
 
 ---
 
+## Which window does your assay need?
+
+**This is the one decision that cannot be undone later.** The window the flanks are cut
+at has to match the integrant the pool is built for, and the two are named by a *pair* of
+presets. Mismatch them and the build refuses — but only because it checks; the numbers
+themselves look perfectly ordinary.
+
+| your assay | `extract-flanks --preset` | `oligo_library --preset` | nominal integrant | ordered oligo |
+|---|---|---|---|---|
+| **Cas9 nuclease** | `oligo` | `absolve-seq` | 32 nt = 3 + 20 + 3 + **6** | 85–99 nt |
+| **prime editing** | `prime-editing` | `absolve-seq-pe` | 39 nt = 3 + 20 + 3 + **13** | 89–102 nt |
+
+A nuclease oligo needs only enough context to read the cut. A prime-editing one must also
+hold what the pegRNA's **reverse transcriptase template** copies, which reaches further 3′
+of the PAM than any nuclease window.
+
+> **The number no preset can choose for you.** 13 nt downstream fits a **10 nt RTT
+> homology arm plus 3 nt spare** (van Bauer, 2026-12-29, for the SBDS `c.258+2T>C`
+> pegRNA). The arm length is a property of **your pegRNA, not of the site** — a longer arm
+> needs a wider window *and* a larger `--integrant-length`, and nothing in the tool can
+> know that. If your arms vary across the panel, size the window to the longest.
+
+Everything that follows is written for the nuclease geometry, because that is the run the
+numbers come from. **To build for prime editing, change the two presets and nothing else**
+— every other command, column and check is identical. Where the two differ in outcome, it
+is called out in place.
+
 ## Step 1 — the search
 
 Nothing special; this is an ordinary `complete-search`. Use **your** guide, PAM and edit
@@ -55,10 +82,14 @@ crisprme.py extract-flanks \
   --pam-file PAMs/20bp-NRR-SpCas9.txt \
   --block highest_CRISPR_BULGE \
   --filter 'col("CRISPR_BULGE_score_(highest_CRISPR_BULGE)") >= CB_SENSITIVE' \
-  --upstream 3 --downstream 6 --orientation guide \
+  --preset oligo \
   --max-haplotypes 0 \
   --out flanks/my_run
 ```
+
+> **Prime editing:** `--preset prime-editing` instead, and nothing else on this line.
+> It is 3 nt upstream and 13 beyond the PAM; `--preset oligo` is 3 and 6. Naming the
+> window rather than typing the numbers is what lets step 3 check that the two agree.
 
 `CB_SENSITIVE` is the fitted 95%-recall CRISPR-Bulge operating point (0.00019 today),
 read from `cb_operating_point` rather than written as a number, so the filter still means
@@ -140,6 +171,24 @@ python3 scripts/oligo_library.py \
   --out my_pool.tsv \
   --vendor-csv my_order.csv
 ```
+
+> **Prime editing:** `--preset absolve-seq-pe`, paired with the `prime-editing` flanks
+> from step 2.
+>
+> **The pairing is checked.** The flanks file records the window it was cut at, and this
+> step reads it. Hand it 3/6 flanks while asking for a 39 nt integrant and it refuses,
+> before writing anything:
+>
+> ```
+> Error: the flanks were cut at up3+down6 and this build wants a 39 nt integrant, which
+> needs 13 nt beyond the PAM, not 6. Every member would be 7 nt off, which is a
+> mismatched WINDOW and not the genome -- re-cut the flanks with
+> `extract-flanks --preset prime-editing` ...
+> ```
+>
+> That refusal exists because the failure is otherwise silent and total: every member
+> comes out the same 7 nt short, so the mixed-length warning never fires, and the pool
+> ships as prime-editing oligos with no RT template to copy.
 
 `my_pool.tsv` is the record — every column, every coordinate, every carrier. `my_order.csv`
 is what you send: `Name,Sequence,Length_nt`, one row per member. **Both are written by that
@@ -318,8 +367,23 @@ of those are reported, not refused.
 ## Check the pool before you order it
 
 ```bash
-python3 scripts/oligo_library_check.py my_pool.tsv --ref-scores Results/my_run/*_integrated_results.tsv
+python3 scripts/oligo_library_check.py my_pool.tsv \
+  --ref-scores Results/my_run/*_integrated_results.tsv \
+  --reserved the_pool_you_ordered.tsv      # only when extending or re-cutting an order
 ```
+
+> **In prime-editing mode a `J2` failure is expected, and is not a defect.** The longer
+> window plus an insertion at the site can push an oligo past the 100 nt ceiling the spec
+> sets. The check names the offenders rather than dropping or truncating them, because the
+> decision belongs to you and your synthesis vendor:
+>
+> ```
+> J2  oligo length < 100 nt   FAIL   89-102 nt; 2 at or over 100:
+>                                    chrX_5952713_alt (102 nt), chr5_164876159_alt (101 nt)
+> ```
+>
+> So a correct prime-editing pool exits 1. Read the table, not the exit status. If 100 nt
+> is a hard limit for your vendor, drop those members; if it is a convention, keep them.
 
 It reads a pool back and recomputes every requirement from the sequences — barcode length,
 pairwise Hamming, GC, homopolymer runs inside the barcode **and across both junctions**,
@@ -414,6 +478,42 @@ combined set still resolving at Hamming 5.
 
 It accepts this tool's TSV or a vendor order in the assay's geometry, and refuses a record
 of another shape by name rather than mis-slicing it.
+
+### Re-cutting a panel you have already ordered
+
+This is the case that bites. If you change the window — nuclease to prime editing, say —
+**every aligned integrant changes length**, so nothing matches by sequence. A barcode
+therefore follows the **site and its variant set**, which a window change does not alter.
+
+**Reserve from this tool's pool `.tsv`, not from the vendor CSV.** A `Name,Sequence` order
+carries no coordinates, so site matching is impossible from it and every member would draw
+a fresh barcode — orphaning the reads you already have. The two formats are interchangeable
+for a same-window extension and are *not* for a re-cut; `oligo_library_check` says so
+explicitly when a reserved pool matches nothing.
+
+```bash
+python3 scripts/oligo_library.py ... --preset absolve-seq-pe   --reserve-barcodes the_pool_you_ordered.tsv
+```
+
+Measured, re-cutting the worked 236-member nuclease panel at the prime-editing window:
+
+```
+275 member(s) over 185 site(s)
+234 member(s) already in a reserved pool kept the barcode they were ordered under
+  225 of those matched on their SITE and variant set rather than on the sequence
+   41 new barcode(s) were generated clear of every reserved one
+```
+
+**275, not 236, and nothing was lost.** A flank is written once per *distinct* sequence, so
+a wider window can tell apart haplotypes a narrower one could not: 28 sites resolved into
+more haplotypes (+35 members) and 4 appeared at sites the earlier pool did not reach. One
+member became three — at `chr7:12656626` the wider window reveals `chr7_12656659_G_C`, and
+the site separates into two ALT haplotypes plus the reference. Those are genuinely three
+molecules; at the nuclease window two of them were indistinguishable.
+
+A haplotype whose variant set is unchanged keeps its barcode. One whose variants genuinely
+differ draws its own — which is why `chr6_33096288_alt`, where the wider window exposes a
+fourth variant, is correctly treated as a new molecule rather than inheriting.
 
 ---
 

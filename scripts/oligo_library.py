@@ -112,6 +112,45 @@ PRESETS = {
         "gc_hi": 0.60,
         "max_homopolymer": 2,
     },
+    "absolve-seq-pe": {
+        # SAME ASSAY, LONGER INTEGRANT. Everything the molecule is made of -- the
+        # handles, the UMI, the 14 nt tBC, the forbidden sites, the Hamming floor -- is
+        # absolve-seq's, and is inherited below. The ONE number that differs is the
+        # integrant, because prime editing needs what the pegRNA's reverse transcriptase
+        # template copies, and that reaches further 3' of the PAM than any nuclease
+        # window does.
+        #
+        # van Bauer, 2026-12-29: the SBDS c.258+2T>C pegRNA has a 10 nt RTT homology arm,
+        # so the downstream flank is 13 -- the arm plus 3 nt of spare genomic sequence.
+        # 3 + 20 + 3 + 13 = 39, seven longer than the nuclease geometry's 32. The
+        # matching extract-flanks window is the `prime-editing` preset in
+        # PostProcess/flank_presets.conf; cut the flanks with that and build with this.
+        #
+        # THE ARM LENGTH IS THE pegRNA'S, NOT THE SITE'S, so 39 is this panel's number
+        # and not a universal one. A longer arm needs a longer window and a longer
+        # --integrant-length, and nothing here can check that for you.
+        #
+        # It also pushes the ordered oligo up by 7: a 39-mer gives 97 nt and a 43-mer --
+        # which an insertion at the site produces -- gives 101, past the 100 nt ceiling
+        # this pool's spec sets. oligo_library_check's J2 names any oligo over it rather
+        # than dropping or truncating it; that is a decision for the synthesis vendor.
+        "description": "ABSOLVE-seq for PRIME EDITING: Lin et al. 2024 "
+                       "(doi:10.1101/2024.07.24.605019) with a 13 nt downstream flank "
+                       "for the RTT homology arm (van Bauer, 2026-12-29)",
+        "integrant_length": 39,
+        "five_prime": "CTACACGACGCTCTTCCGATCT",
+        "umi_length": 16,
+        "forward_tail": "CCAACCTCATAGAACACTCATCC",
+        "reverse_head": "AGACGTGTGCTCTTCCGATCT",
+        "reverse_tail": "GGATGAGTGTTCTATGAGGTTGG",
+        "barcode_length": 14,
+        "avoid": {"BsmBI": "CGTCTC", "BsmBI_rc": "GAGACG",
+                  "PacI": "TTAATTAA", "AsiSI": "GCGATCGC"},
+        "min_distance": 5,
+        "gc_lo": 0.40,
+        "gc_hi": 0.60,
+        "max_homopolymer": 2,
+    },
     "generic": {
         "description": "no assay assumptions; supply the shape through the flags",
         "integrant_length": 0,
@@ -141,6 +180,10 @@ DEFAULT_REVERSE_HEAD = _P["reverse_head"]
 DEFAULT_REVERSE_TAIL = _P["reverse_tail"]
 DEFAULT_BARCODE_LENGTH = _P["barcode_length"]
 DEFAULT_INTEGRANT_LENGTH = _P["integrant_length"]
+# The protospacer + PAM the nominal geometry assumes: 20 + 3. It is what turns a window
+# (3 nt upstream, N beyond the PAM) into an integrant length, and the only way to check a
+# flanks file's recorded window against the length a preset declares.
+DEFAULT_SPACER_PAM = 23
 DEFAULT_AVOID = dict(_P["avoid"])
 DEFAULT_MIN_DISTANCE = _P["min_distance"]
 DEFAULT_GC_LO = _P["gc_lo"]
@@ -594,6 +637,24 @@ def _norm_variants(text):
     return ",".join(sorted(p.strip() for p in s.split(",") if p.strip()))
 
 
+def _site_key(chrom, start, strand, variants):
+    """What identifies a MOLECULE-OF-RECORD across two cuts of the same run.
+
+    An integrant is a sequence, and a sequence changes the moment the window does: widen
+    the downstream flank for a prime-editing RTT arm and every aligned integrant grows,
+    so a ledger keyed on the sequence matches nothing and every member draws a fresh
+    barcode -- orphaning whatever data the earlier order already produced.
+
+    The site and its variant set do not change with the window. They are therefore what a
+    barcode should follow. NOT candidate_id: a wider window can split one haplotype into
+    two, which renumbers hap1..hapN, so the name moves even where the molecule does not.
+    And a haplotype whose VARIANT SET differs genuinely is a different molecule and must
+    draw its own barcode -- which falls out of keying on the set rather than the name.
+    """
+    return (str(chrom or "").strip(), str(start or "").strip(),
+            str(strand or "").strip(), _norm_variants(variants))
+
+
 def load_scores(path):
     """``{(chrom, variant set): row}`` from a per-haplotype companion, or ``{}``."""
     if not path:
@@ -677,7 +738,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     # silently did not run is worse than none. One that does not spell it has nothing
     # to be judged by and is skipped -- see THE REFERENCE GATE below.
     ref_min = ref_min_score if ref_scores_path else None   # None == no table == no gate
-    reserved_ledger, reserved_barcodes = read_reserved(
+    reserved_ledger, reserved_barcodes, reserved_sites = read_reserved(
         reserve_paths, barcode_length, reverse_head, reverse_tail)
     if reserve_paths:
         say("oligo-library: %d barcode(s) reserved from %d already-ordered pool(s); "
@@ -692,8 +753,13 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     n_extra = 0
     ref_judged = ref_joined = 0
     first_ref_site = ""
+    flank_window = flank_down = flank_up = ""
     for rec in read_tsv(flanks):
         n_rows += 1
+        if n_rows == 1:
+            flank_window = (rec.get("window_spec") or "").strip()
+            flank_down = (rec.get("pad_downstream") or "").strip()
+            flank_up = (rec.get("pad_upstream") or "").strip()
         found = (rec.get("target_found") or "").strip().lower()
         hap = rec.get("haplotype", "") or "-"
         allele = "reference" if hap.lower() in ("ref", "reference") else "alternative"
@@ -962,6 +1028,31 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
         and r.get("pad_added", "-") == "-")
     padded = collections.Counter(
         len(r["integrant"]) for r in rows if r.get("pad_added", "-") != "-")
+    # THE FLANKS FILE RECORDS THE WINDOW IT WAS CUT AT. Nothing used to read it, so
+    # feeding nuclease flanks (3/6) to the prime-editing preset (expecting 3/13) built a
+    # pool of 32-mers, shipped it under a header promising a 13 nt RTT arm, and explained
+    # every single off-nominal member with "an indel or a bulge MOVES the target span, so
+    # this is the genome, not an error". That sentence is true of a scattering and false
+    # of a wholesale mismatch -- and the wholesale case is the QUIETEST, because when
+    # every member is wrong by the same amount the mixed-length WARNING never fires.
+    #
+    # Refuse rather than warn: the output is oligos a lab orders, the geometry is the one
+    # thing the preset exists to fix, and there is no reading under which 236 of 236
+    # members being 7 nt short is what the user meant.
+    if integrant_length and flank_down.isdigit() and flank_up.isdigit():
+        expect_down = integrant_length - int(flank_up) - DEFAULT_SPACER_PAM
+        if int(flank_down) != expect_down:
+            raise LibraryError(
+                "the flanks were cut at %s and this build wants a %d nt integrant, which "
+                "needs %d nt beyond the PAM, not %s. Every member would be %d nt off, "
+                "which is a mismatched WINDOW and not the genome -- re-cut the flanks "
+                "with `extract-flanks --preset %s` (or pass --integrant-length %d to "
+                "build at the window you actually have)."
+                % (flank_window or "an unrecorded window", integrant_length, expect_down,
+                   flank_down, abs(int(flank_down) - expect_down),
+                   "prime-editing" if expect_down == 13 else "oligo",
+                   int(flank_up) + DEFAULT_SPACER_PAM + int(flank_down)))
+
     if off_length or padded:
         total = sum(off_length.values()) + sum(padded.values())
         what = {"variable": "KEPT at their own lengths, so the pool is MIXED-LENGTH",
@@ -1028,9 +1119,31 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     # under. Regenerating it would relabel a molecule already in a freezer and make the
     # two runs' reads impossible to pool -- the exact failure --reserve-barcodes exists
     # to prevent. Pinned members are settled first and never consume a fresh draw.
+    # TWO KEYS, SEQUENCE FIRST. The integrant is the stronger claim -- it is the same
+    # molecule, byte for byte -- so it wins where it matches. The site key catches the
+    # case the sequence key cannot: the SAME site and the SAME variant set, cut at a
+    # different window. Changing the downstream flank from 6 to 13 for a prime-editing
+    # RTT arm moves every aligned integrant, so without this every member would draw a
+    # new barcode and the earlier order's reads would map to nothing.
     ledger = reserved_ledger or {}
-    pinned = [ledger.get(r["integrant"]) for r in rows]
+    site_ledger = reserved_sites or {}
+    pinned, pinned_by = [], []
+    for r in rows:
+        bc = ledger.get(r["integrant"])
+        how = "sequence" if bc else None
+        if not bc and site_ledger and r.get("target_found") != "unaligned":
+            bc = site_ledger.get(_site_key(r.get("chrom"), r.get("target_start"),
+                                           r.get("target_strand"), r.get("variants")))
+            how = "site" if bc else None
+        pinned.append(bc)
+        pinned_by.append(how)
     adopted = sum(1 for p in pinned if p)
+    by_site = sum(1 for h in pinned_by if h == "site")
+    if by_site:
+        say("oligo-library: %d of those %d matched on their SITE and variant set rather "
+            "than on the sequence -- the same molecule cut at a different window. Their "
+            "integrant is NOT the one that was ordered; only the barcode carries over."
+            % (by_site, adopted))
     # A RESERVED POOL THAT ADOPTS NOTHING IS WORTH SAYING OUT LOUD. From a vendor order
     # the barcode is recovered BY POSITION, so a file whose tBC is not --barcode-length
     # (the paper's 9 against this lab's 14, say) slices into the target: the derived
@@ -1081,15 +1194,18 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     for i, bc in zip(fresh_ix, fresh):
         pinned[i] = bc
 
-    for row, bc, cid in zip(rows, pinned, _ids):
+    for row, bc, cid, how in zip(rows, pinned, _ids, pinned_by):
         row["candidate_id"] = cid
         row["barcode"] = bc
-        if ledger.get(row["integrant"]):
+        if how:
             # ON THE ROW, not only in the header's count. Which members are already in a
             # freezer is the one thing a lab needs per-molecule when deciding what to
             # synthesise, and a total at the top of the file cannot answer it.
             row["notes"] = ((row["notes"] + "; ") if row["notes"] != "-" else "") + \
-                "ALREADY-ORDERED: kept the barcode this molecule was ordered under"
+                ("ALREADY-ORDERED: kept the barcode this molecule was ordered under"
+                 if how == "sequence" else
+                 "ALREADY-ORDERED(by site): same site and variant set, cut at a "
+                 "different window -- the barcode carries over, the integrant does not")
         row["forward_oligo"] = "%s%s%s" % (five_prime, "N" * umi_length, forward_tail)
         row["reverse_oligo"] = "%s%s%s%s" % (reverse_head, _revcomp(row["integrant"]),
                                              bc, reverse_tail)
@@ -1174,6 +1290,7 @@ def read_reserved(paths, barcode_length, reverse_head, reverse_tail):
     record that does not is refused by name rather than silently mis-sliced.
     """
     ledger, seen = collections.OrderedDict(), {}
+    sites = collections.OrderedDict()
     for path in (paths or ()):
         with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
             head = fh.read(8192)
@@ -1183,6 +1300,20 @@ def read_reserved(paths, barcode_length, reverse_head, reverse_tail):
                 bc, integ = (r.get("barcode") or "").strip(), (r.get("integrant") or "").strip()
                 if bc and integ:
                     pairs.append((r.get("candidate_id", "?"), integ.upper(), bc.upper()))
+                # THE SITE LEDGER IS OURS ALONE. It needs coordinates and a variant set,
+                # which only this tool's TSV carries -- a vendor Name,Sequence order has
+                # neither, so there is nothing to key on and nothing is guessed from it.
+                if bc and r.get("chrom") and (r.get("target_found") or "") != "unaligned":
+                    k = _site_key(r.get("chrom"), r.get("target_start"),
+                                  r.get("target_strand"), r.get("variants"))
+                    prev = sites.get(k)
+                    if prev is not None and prev != bc.upper():
+                        raise LibraryError(
+                            "--reserve-barcodes: %s carries barcode %s in one reserved "
+                            "pool and %s in another. One molecule cannot have two "
+                            "barcodes; resolve it before extending the order."
+                            % (r.get("candidate_id", "?"), prev, bc.upper()))
+                    sites[k] = bc.upper()
         else:
             if path.lower().endswith((".fa", ".fasta")):
                 raw = list(read_fasta(path).items())
@@ -1229,7 +1360,7 @@ def read_reserved(paths, barcode_length, reverse_head, reverse_tail):
                     "barcodes; resolve it before extending the order." % (name, prev, bc))
             ledger[integ] = bc
             seen[bc] = name
-    return ledger, set(seen)
+    return ledger, set(seen), sites
 
 
 def _check(rows, avoid, say, min_distance=None, reverse_head="", reverse_tail=""):
@@ -1388,18 +1519,40 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
     # supplies no geometry, and printing "the integrant is 0 nt -- 3 + 20 + 3 + 6"
     # under a heading reading THE GEOMETRY IS THE PAPER'S describes a pool that does
     # not exist, in the file a vendor is sent.
+    # A PRESET THAT DECLARES A LENGTH IS NOT "not the paper's". Branching on 32 alone
+    # made the CORRECT prime-editing pool -- 39 nt, deliberately, for the RTT homology
+    # arm -- announce "this run did not use the paper's" and then recite 6 nt downstream,
+    # under its own `Assay preset: absolve-seq-pe` line two inches above. The file a
+    # vendor and a wet lab read contradicted itself, and the reason for the 39 appeared
+    # in it nowhere.
+    _declared = (PRESETS.get(preset_name) or {}).get("integrant_length")
     if integrant_length == DEFAULT_INTEGRANT_LENGTH:
+        # 32 nt IS the paper's, however it was asked for -- by the preset, by the flag,
+        # or by the library default. Branching on the preset alone lost this for a
+        # caller that names none, which is how build() is reached from a test or a
+        # script rather than from the CLI.
         line("# THE GEOMETRY IS THE PAPER'S, AND IT IS A FLAG. The integrant is %d nt --"
              % integrant_length)
         line("#   3 nt upstream + 20 nt protospacer + 3 nt PAM + 6 nt downstream, which")
         line("#   is extract-flanks' own default window. A different spacer or PAM")
         line("#   length changes it; re-cut the flanks and pass --integrant-length.")
+    elif integrant_length and integrant_length == _declared:
+        line("# THE GEOMETRY IS THE PRESET'S, AND IT IS A FLAG. The integrant is %d nt."
+             % integrant_length)
+        if True:
+            line("#   %s" % (PRESETS[preset_name].get("description") or preset_name))
+            line("#   Cut the flanks at the window this preset expects -- for")
+            line("#   absolve-seq-pe that is `extract-flanks --preset prime-editing`")
+            line("#   (3 nt upstream, 13 nt beyond the PAM, for a 10 nt RTT homology")
+            line("#   arm plus 3 spare). The arm length is a property of YOUR pegRNA,")
+            line("#   not of the site, so a longer arm needs a wider window and a")
+            line("#   larger --integrant-length.")
     elif integrant_length:
-        line("# THE GEOMETRY IS A FLAG, and this run did not use the paper's. The")
-        line("#   nominal integrant is %d nt, not the %d nt of Lin et al. (3 upstream +"
-             % (integrant_length, DEFAULT_INTEGRANT_LENGTH))
-        line("#   20 protospacer + 3 PAM + 6 downstream). It is whatever the")
-        line("#   extract-flanks window cut and --integrant-length declared.")
+        line("# THE GEOMETRY IS A FLAG, and this run declared its own: the nominal")
+        line("#   integrant is %d nt, where the %s preset carries %s. It is whatever"
+             % (integrant_length, preset_name or "(none)",
+                "%d nt" % _declared if _declared else "none"))
+        line("#   the extract-flanks window cut and --integrant-length declared.")
     else:
         line("# NO NOMINAL GEOMETRY WAS DECLARED (--integrant-length was not given, and")
         line("#   the preset supplies none). Integrants are whatever the flanks file")
@@ -1498,7 +1651,18 @@ def header_text(flanks, fasta, scores_path, roster_path, rows, integrant_length,
 def main(argv=None):
     p = argparse.ArgumentParser(
         description="A synthesis-ready ABSOLVE-seq stand-in library from a CRISPRme+ "
-                    "flanking run.")
+                    "flanking run.",
+        epilog="NEXT: audit the pool before you order it --\n"
+               "  python3 scripts/oligo_library_check.py <the --out file> "
+               "[--ref-scores <the run's integrated_results.tsv>] "
+               "[--reserved <a pool already ordered>]\n"
+               "It reads only the delivered file, so it audits a pool from any tool, and "
+               "exits 1 if a required check fails.\n"
+               "The flanks come from `crisprme.py extract-flanks`, whose --preset must "
+               "match this one's: `oligo` with --preset absolve-seq, `prime-editing` "
+               "with --preset absolve-seq-pe. A mismatch is refused.\n"
+               "Worked end to end: docs/OLIGO_POOL_VIGNETTE.md",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--preset", default=DEFAULT_PRESET, choices=sorted(PRESETS),
                    help="the assay's oligo shape (default %s: %s). 'generic' assumes "
                         "nothing. Any individual value below overrides the preset."
@@ -1510,6 +1674,9 @@ def main(argv=None):
                    help="its companion .fa -- the TSV names the sequences, the FASTA "
                         "holds them, and both are needed")
     p.add_argument("--out", required=False, help="the library .tsv to write")
+    # WHAT TO RUN NEXT. The chain was only traversable in reverse: the auditor names the
+    # builder, the builder named nothing, so a pool could be ordered without anyone
+    # learning that a check for it exists.
     p.add_argument("--vendor-csv", default=None,
                    help="ALSO write the order itself: Name,Sequence,Length_nt, one row "
                         "per member, the sequence being reverse_oligo. This is the file "

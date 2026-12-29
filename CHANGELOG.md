@@ -13,6 +13,101 @@ and the `release-crisprme` skill.
 
 ## [Unreleased]
 
+### Added
+
+- **A prime-editing window, and the pool geometry that goes with it.** ABSOLVE-seq was
+  specified for Cas9 nuclease: 3 nt beyond the protospacer, 6 beyond the PAM, a 32-mer.
+  Prime editing also has to hold what the pegRNA's reverse transcriptase template copies,
+  which reaches further 3′ than any nuclease window. van Bauer (2026-12-29), on the SBDS
+  `c.258+2T>C` pegRNA: a 10 nt RTT homology arm, so **13 nt downstream** — the arm plus
+  3 nt spare — and a **39-mer**, seven longer.
+
+  `extract-flanks` gains a `prime-editing` preset in `PostProcess/flank_presets.conf`,
+  the file's own documented extension point; `oligo_library.py` gains `absolve-seq-pe`,
+  which differs from `absolve-seq` in exactly one value. Both numbers were always
+  reachable as flags (`--downstream 13`, `--integrant-length 39`) — naming them is what
+  makes the pool's header state the geometry instead of "did not use the paper's", and
+  what makes the run reproducible from the preset rather than from a shell history. The
+  RTT arm is a property of the **pegRNA, not the site**, so 39 is this panel's number and
+  not a universal one; both entries say so.
+
+### Changed
+
+- **The assay chain is reachable.** `docs/VALIDATION_PANEL_VIGNETTE.md` — the one page
+  that walks search → flanks → pool → conformance check — was linked from **nothing**, for
+  its whole life; `git ls-files | xargs grep -l` found only the file itself. The tooling it
+  documents was absent from both front doors: `oligo_library` appeared **0 times** in
+  `README.md` and 0 times in `docs/index.html`. The code was tested and worked; a stranger
+  could not find any of it. There is now a README section, a TOC entry, a docs-site card,
+  and a test (`test_docs_reachable`) that fails when a shipped document is reachable from
+  nothing — with an allowlist whose every entry carries a reason.
+
+  Renamed to **`docs/OLIGO_POOL_VIGNETTE.md`** while it was still free to do so: the old
+  name pointed at `scripts/validation_panel.py`, which is a *different* path (amplicon,
+  real carriers), and the document says so in its own second paragraph.
+
+- **The chain can be followed forwards.** It was only traversable in reverse — the auditor
+  named the builder, the builder named nothing, so a pool could be ordered without its
+  owner ever learning a check for it exists. `oligo_library.py --help` now ends with the
+  audit command and the preset pairing; `oligo_library_check.py`'s only positional had no
+  `help=` at all and rendered as a bare `panel`.
+
+- **`--reserve-barcodes` follows the molecule, not the sequence.** The ledger was keyed on
+  the integrant, and an integrant changes the moment the window does: re-cutting the same
+  run at 13 nt downstream grows every aligned integrant by 7, so the ledger matched
+  **nothing** and all 227 members drew fresh barcodes — orphaning whatever reads the
+  earlier order had produced. A second ledger is now keyed on **site + variant set**,
+  which survives a window change, and is consulted when the sequence does not match.
+
+  The sequence key still wins where it applies: it is the stronger claim, the same
+  molecule byte for byte. Not `candidate_id` — a wider window can split one haplotype in
+  two and renumber `hap1..hapN`, moving the name where the molecule did not. A haplotype
+  whose variant set genuinely differs draws its own barcode, which falls out of keying on
+  the set. The site key needs coordinates, so it exists only for this tool's own TSV; a
+  vendor `Name,Sequence` order has no sites and none is invented from it. Each adopted row
+  says in `notes` which key matched, and the transcript counts them apart.
+
+### Fixed
+
+- **The checker rejected the very pool the new feature produces.** The builder carries a
+  barcode across a re-cut on site + variant set; the checker still defined "the same
+  molecule" as the same integrant *sequence* — exactly what a re-cut changes. On the real
+  prime-editing panel it reported `X2a FAIL 225 of 236 reserved barcode(s) misused` while
+  the builder's own transcript said 234 had been carried over on purpose: two tools
+  calling one pool right and wrong, with the red one telling the lab to re-barcode and
+  orphan its first run's reads. The checker now uses the builder's identity rule, in the
+  same order — sequence first, site second.
+
+  `X2c` passed throughout, because `len(same) == len(both)` is also true of `0 == 0`: a
+  reserved pool that matched **nothing** scored a PASS, which is the failure the flag
+  exists to prevent. It now fails, and says the likely cause — reserving from a vendor
+  order across a re-cut, which carries no coordinates and so cannot match by site.
+
+- **A wrong-window pool shipped clean, under a header promising an RTT arm it did not
+  have.** `extract-flanks` records the window it cut (`window_spec`, `pad_upstream`,
+  `pad_downstream`) and nothing read any of it. So nuclease flanks handed to the
+  prime-editing preset built 32-mers, shipped them as prime-editing oligos, and explained
+  every off-nominal member with *"an indel or a bulge MOVES the target span, so this is
+  the genome, not an error"* — true of a scattering, false of a wholesale mismatch. And
+  the wholesale case was the **quietest**: when every member is wrong by the same amount,
+  the mixed-length warning never fires either. The build now refuses, naming the window it
+  was given, the one it wanted, the size of the gap, and both ways out.
+
+- **The pool header contradicted its own preset.** It branched on the 32-mer alone, so the
+  *correct* 39 nt prime-editing pool announced "this run did not use the paper's" and then
+  recited 6 nt downstream, two inches under its own `Assay preset: absolve-seq-pe` line —
+  and the reason for the 39, the RTT homology arm, appeared in the file a vendor reads
+  nowhere at all. It now branches on the length the active preset declares, and prints
+  that preset's own description and the window to cut for it.
+
+- **`oligo_library_check` J2 named no oligo.** It printed the range — `85-101 nt` — where
+  what a lab needs to take to its synthesis vendor is *which* oligo is over. A pool may
+  ship one deliberately: at the prime-editing window an insertion at the site produces a
+  43 nt integrant and a **101 nt** oligo, past the 100 nt ceiling that pool's spec sets,
+  and the decision was to keep it and ask rather than truncate. It now names the
+  offenders and their lengths.
+
+
 ### Fixed
 
 - **`--help` was an error.** Every help printer here was written for the case where help

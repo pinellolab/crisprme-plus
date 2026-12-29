@@ -41,7 +41,10 @@ import oligo_library as al  # noqa: E402
 
 FLANK_COLS = ["row_id", "rank", "guide", "chrom", "target_start", "target_end",
               "target_strand", "haplotype", "fasta_id", "target_found",
-              "n_carriers", "carriers", "variants", "notes"]
+              "n_carriers", "carriers", "variants", "notes",
+              # extract-flanks records the window it cut at; the builder checks it
+              # against the length its preset declares (TestTheWindowMustMatch).
+              "window_spec", "pad_upstream", "pad_downstream"]
 
 # 32 nt: 3 + 20 + 3 + 6, the paper's integrant
 INTEGRANT = "ACG" + "AAAACCCCGGGGTTTTAAAA" + "TGG" + "GATTAC"
@@ -49,7 +52,8 @@ INTEGRANT = "ACG" + "AAAACCCCGGGGTTTTAAAA" + "TGG" + "GATTAC"
 
 def _flank(fid="r1_hap1", chrom="chr1", start="100", found="yes",
            hap="hap1", variants="chr1_110_A_C", carriers="NA00001:0"):
-    return {"row_id": "1", "rank": "1", "guide": "AAAACCCCGGGGTTTTAAAANNN",
+    return {"window_spec": "up3+down6", "pad_upstream": "3", "pad_downstream": "6",
+            "row_id": "1", "rank": "1", "guide": "AAAACCCCGGGGTTTTAAAANNN",
             "chrom": chrom, "target_start": start, "target_end": str(int(start) + 22),
             "target_strand": "+", "haplotype": hap, "fasta_id": fid,
             "target_found": found, "n_carriers": "1", "carriers": carriers,
@@ -536,9 +540,17 @@ class TestTheToolIsAssayAgnostic(LibraryFixture):
         self.assertEqual(r["reverse_oligo"], al._revcomp(INTEGRANT) + r["barcode"])
 
     def test_a_longer_window_is_a_wider_flanks_run_not_a_new_tool(self):
-        """An assay wanting more context re-cuts extract-flanks; this accepts it."""
+        """An assay wanting more context re-cuts extract-flanks; this accepts it.
+
+        The flanks row must SAY it was cut wider -- the builder checks the recorded
+        window against the length asked for (TestTheWindowMustMatchTheGeometryAsked),
+        so a wider --integrant-length over an unchanged 3/6 window is now refused,
+        which is the whole point of that guard."""
         long_seq = "TTTT" + INTEGRANT + "AAAA"
-        _res, body, _m, _t = self._run([_flank()], {"r1_hap1": long_seq},
+        wide = _flank()
+        wide["window_spec"], wide["pad_upstream"], wide["pad_downstream"] = \
+            "up7+down10", "7", "10"          # 7 + 23 + 10 = 40 = len(long_seq)
+        _res, body, _m, _t = self._run([wide], {"r1_hap1": long_seq},
                                        integrant_length=len(long_seq))
         self.assertEqual(body[0]["integrant"], long_seq)
         self.assertEqual(body[0]["integrant_length"], str(len(long_seq)))
@@ -1227,9 +1239,175 @@ class TestOnlyThePapersPresetClaimsThePapersGeometry(LibraryFixture):
         self.assertNotIn("integrant is 0 nt", text)
 
     def test_another_length_says_it_is_not_the_papers(self):
-        _res, _out, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT},
+        r = _flank()
+        r["window_spec"], r["pad_downstream"] = "up3+down10", "10"   # 3 + 23 + 10 = 36
+        _res, _out, _m, text = self._run([r], {"r1_hap1": INTEGRANT},
                                          integrant_length=32 + 4)
-        self.assertIn("did not use the paper's", text)
+        self.assertIn("declared its own", text)
+
+
+class TestABarcodeFollowsTheMoleculeAcrossAWindowChange(LibraryFixture):
+    """The reserved ledger was keyed on the INTEGRANT, and an integrant is a sequence:
+    it changes the moment the window does. Widening the downstream flank from 6 to 13 nt
+    for a prime-editing RTT arm (van Bauer, 2026-12-29) grows every aligned integrant by
+    7, so a sequence-keyed ledger matches NOTHING and all 227 members draw fresh
+    barcodes -- orphaning whatever reads the earlier order already produced.
+
+    The site and its variant set survive the window change, so that is what a barcode
+    follows. Not candidate_id: a wider window can split one haplotype into two and
+    renumber hap1..hapN, moving the name where the molecule did not move.
+    """
+
+    WIDE = INTEGRANT + "GATTAC"          # the same site, cut 6 nt wider
+
+    def _ordered(self, rows_out):
+        """The v4-shaped reserved pool: this tool's own TSV, with coordinates."""
+        p = os.path.join(self.dir, "ordered.tsv")
+        cols = ["candidate_id", "allele", "barcode", "integrant", "integrant_length",
+                "reverse_oligo", "target_found", "is_control", "chrom", "target_start",
+                "target_strand", "variants"]
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(cols) + "\n")
+            for r in rows_out:
+                fh.write("\t".join(str(r.get(c, "-")) for c in cols) + "\n")
+        return p
+
+    def test_the_same_site_cut_wider_keeps_its_barcode(self):
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        ordered = self._ordered(first)
+
+        _res2, out2, msgs, _t2 = self._run(rows, {"a": self.WIDE},
+                                           reserve_paths=[ordered])
+        self.assertEqual(out2[0]["integrant"], self.WIDE, "the fixture must re-cut")
+        self.assertNotEqual(out2[0]["integrant"], first[0]["integrant"])
+        self.assertEqual(out2[0]["barcode"], first[0]["barcode"],
+                         "a molecule already in a freezer was relabelled by a re-cut")
+        self.assertIn("ALREADY-ORDERED(by site)", out2[0]["notes"])
+        self.assertTrue([m for m in msgs if "matched on their SITE" in m], msgs)
+
+    def test_a_different_variant_set_at_the_same_site_draws_a_new_barcode(self):
+        """A haplotype the wider window SPLIT is genuinely a different molecule."""
+        rows = [_flank(fid="a", hap="hap1", found="yes", variants="chr1_110_A_C")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        ordered = self._ordered(first)
+
+        split = [_flank(fid="a", hap="hap1", found="yes",
+                        variants="chr1_110_A_C,chr1_136_G_T")]
+        _res2, out2, _m2, _t2 = self._run(split, {"a": self.WIDE},
+                                          reserve_paths=[ordered])
+        self.assertNotEqual(out2[0]["barcode"], first[0]["barcode"],
+                            "a different variant set must not inherit a barcode")
+        self.assertNotIn("ALREADY-ORDERED", out2[0]["notes"])
+
+    def test_the_sequence_key_still_wins_where_it_matches(self):
+        """Same window: every member must match on the integrant, none on the site."""
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        _res2, out2, msgs, _t2 = self._run(rows, {"a": INTEGRANT},
+                                           reserve_paths=[self._ordered(first)])
+        self.assertEqual(out2[0]["barcode"], first[0]["barcode"])
+        self.assertIn("ALREADY-ORDERED:", out2[0]["notes"])
+        self.assertNotIn("by site", out2[0]["notes"])
+        self.assertFalse([m for m in msgs if "matched on their SITE" in m], msgs)
+
+    def test_a_vendor_order_offers_no_site_key_and_none_is_invented(self):
+        """A Name,Sequence CSV carries no coordinates and no variant set. The sequence
+        key still works from it; the site key must simply not exist, not be guessed."""
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        vendor = os.path.join(self.dir, "vendor.csv")
+        with io.open(vendor, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\n%s,%s\n"
+                     % (first[0]["candidate_id"], first[0]["reverse_oligo"]))
+        _res2, out2, _m2, _t2 = self._run(rows, {"a": self.WIDE},
+                                          reserve_paths=[vendor])
+        self.assertNotEqual(out2[0]["barcode"], first[0]["barcode"],
+                            "a site key was invented from a pool that has no sites")
+        self.assertNotIn("ALREADY-ORDERED", out2[0]["notes"])
+
+    def test_an_unaligned_target_never_matches_by_site(self):
+        """It has no coordinates -- chrom holds its id. Two different Caliper
+        nominations must not collide on an empty site key."""
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        ordered = self._ordered(first + [{
+            "candidate_id": "caliper_x", "allele": "unspecified",
+            "barcode": "ACGTACGTACGTAC", "integrant": "A" * 41,
+            "integrant_length": "41", "reverse_oligo": "-",
+            "target_found": "unaligned", "is_control": "-",
+            "chrom": "caliper_x", "target_start": "-", "target_strand": "-",
+            "variants": "-"}])
+        extras = os.path.join(self.dir, "x.csv")
+        with io.open(extras, "w", encoding="utf-8") as fh:
+            fh.write("id,sequence\ncaliper_y,%s\n" % ("C" * 41))
+        _res2, out2, _m2, _t2 = self._run(rows, {"a": self.WIDE},
+                                          reserve_paths=[ordered],
+                                          extra_targets_path=extras)
+        y = [r for r in out2 if r["candidate_id"] == "caliper_y"][0]
+        self.assertNotEqual(y["barcode"], "ACGTACGTACGTAC",
+                            "an unaligned target inherited another one's barcode")
+
+
+class TestTheWindowMustMatchTheGeometryAsked(LibraryFixture):
+    """extract-flanks records the window it cut at -- window_spec, pad_upstream,
+    pad_downstream -- and nothing read any of them.
+
+    So nuclease flanks (3/6) handed to the prime-editing preset (which wants 3/13) built
+    a pool of 32-mers, shipped it under a header promising a 13 nt RTT homology arm, and
+    explained every off-nominal member with "an indel or a bulge MOVES the target span,
+    so this is the genome, not an error". That is true of a scattering and false of a
+    wholesale mismatch -- and the wholesale case is the quietest, because when every
+    member is wrong by the same amount the mixed-length WARNING never fires either.
+
+    It refuses now: the output is oligos a lab orders, and there is no reading under
+    which every member being 7 nt short is what was meant.
+    """
+
+    def _at(self, up, down, fid="r1_hap1"):
+        r = _flank(fid=fid)
+        r["window_spec"] = "up%s+down%s" % (up, down)
+        r["pad_upstream"], r["pad_downstream"] = str(up), str(down)
+        return r
+
+    def test_nuclease_flanks_with_the_prime_editing_preset_are_refused(self):
+        with self.assertRaises(al.LibraryError) as cm:
+            self._run([self._at(3, 6)], {"r1_hap1": INTEGRANT},
+                      preset_name="absolve-seq-pe", integrant_length=39)
+        msg = str(cm.exception)
+        self.assertIn("up3+down6", msg, "it must name the window it was given")
+        self.assertIn("13 nt beyond the PAM", msg, "and the one it wanted")
+        self.assertIn("7 nt off", msg, "and by how much")
+        self.assertIn("prime-editing", msg, "and how to fix it")
+
+    def test_the_other_direction_is_refused_too(self):
+        """Prime-editing flanks into the nuclease preset is the same mistake."""
+        with self.assertRaises(al.LibraryError) as cm:
+            self._run([self._at(3, 13)], {"r1_hap1": INTEGRANT + "GATTACA"},
+                      preset_name="absolve-seq", integrant_length=32)
+        self.assertIn("up3+down13", str(cm.exception))
+
+    def test_a_matching_window_builds(self):
+        for up, down, length, seq in ((3, 6, 32, INTEGRANT),
+                                      (3, 13, 39, INTEGRANT + "GATTACA")):
+            with self.subTest(window="up%d+down%d" % (up, down)):
+                _res, out, _m, _t = self._run([self._at(up, down)], {"r1_hap1": seq},
+                                              integrant_length=length)
+                self.assertEqual(len(out), 1)
+
+    def test_a_flanks_file_that_records_no_window_is_not_refused(self):
+        """An older flanks file has no window columns. Silence is not a mismatch."""
+        r = _flank()
+        r["window_spec"] = r["pad_upstream"] = r["pad_downstream"] = ""
+        _res, out, _m, _t = self._run([r], {"r1_hap1": INTEGRANT},
+                                      preset_name="absolve-seq-pe", integrant_length=39)
+        self.assertEqual(len(out), 1)
+
+    def test_the_escape_hatch_the_message_names_actually_works(self):
+        """It says "or pass --integrant-length 32 to build at the window you have"."""
+        _res, out, _m, _t = self._run([self._at(3, 6)], {"r1_hap1": INTEGRANT},
+                                      preset_name="absolve-seq-pe", integrant_length=32)
+        self.assertEqual(len(out), 1)
 
 
 class TestTheOrderItself(LibraryFixture):

@@ -50,7 +50,10 @@ guide](#what-changed-vs-stock-crisprme-migration-guide) below; the detail behind
   for function and for cancer-driver genes, per-tier downloads, and a **recommended validation
   panel**. `extract-flanks` then gives the sequence around a site for the reference and for **each
   distinct haplotype observed** in the panel (10 by default, all of them on request), so primers
-  for a site that exists only on an ALT haplotype are not ordered off the reference.
+  for a site that exists only on an ALT haplotype are not ordered off the reference — and
+  [`scripts/oligo_library.py`](#from-flanks-to-an-orderable-pool-scriptsoligo_librarypy) turns
+  those flanks into a synthesis-ready pool for a **stand-in assay**, which can test a haplotype
+  nobody carries.
 - **An assembled personal genome, searched directly.** `assembly-search` takes a diploid
   assembly — two haplotype FASTAs — lifts each to hg38 and reconciles them. No variant calling,
   no VCF.
@@ -584,6 +587,7 @@ so the search above works out of the box on a fresh install.
 <br>&nbsp;&nbsp;&nbsp;&nbsp; 2.2.10 [Reference-Index and Data-Distribution Commands](#2210-reference-index-and-data-distribution-commands)
 <br>&nbsp;&nbsp;&nbsp;&nbsp; 2.2.11 [Targets Scoring](#2211-targets-scoring)
 <br>&nbsp;&nbsp;&nbsp;&nbsp; 2.2.12 [Extract Flanks](#2212-extract-flanks)
+<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; [From flanks to an orderable pool](#from-flanks-to-an-orderable-pool-scriptsoligo_librarypy) — the stand-in-assay chain end to end
 <br>3 [Test](#3-test)
 <br>&nbsp;&nbsp;3.1 [Quick Test](#31-quick-test)
 <br>&nbsp;&nbsp;3.2 [Detailed Test](#32-detailed-test)
@@ -3403,7 +3407,8 @@ measured on a real guide: 598 rows × 40 columns, zero.
 `suggested_assay` states what each row is **eligible for**, never which to run: a
 haplotype with a buyable carrier can be tested by amplicon sequencing on that line, and
 one without can still be tested by a stand-in assay, which synthesises the sequence and
-needs no carrier at all. Which to run turns on budget and on whether the edit is being
+needs no carrier at all — see
+[From flanks to an orderable pool](#from-flanks-to-an-orderable-pool-scriptsoligo_librarypy). Which to run turns on budget and on whether the edit is being
 made in that very line — yours to decide, not this file's.
 
 Rows are ordered by risk (target-bearing first, then score, then the input's own rank),
@@ -3436,6 +3441,49 @@ It is the regression net for the defects that are invisible in a complete-lookin
 happened to be read, a `--targets` list that silently drops sites. `--threshold` supplies
 the operating point when the file's own header does not state it; `--quiet` prints only
 the verdict, which is what a CI step wants.
+
+##### From flanks to an orderable pool: `scripts/oligo_library.py`
+
+`extract-flanks` gives you the sequence; a **stand-in assay** needs those sequences as
+oligos you can buy. `scripts/oligo_library.py` builds the pool, and
+`scripts/oligo_library_check.py` audits one — reading only the delivered file, so a pool
+from any tool can be checked, including this one's.
+
+The chain is three commands, and **the two presets must be paired**: the window the
+flanks are cut at has to match the integrant length the pool is built for.
+
+| assay | `extract-flanks --preset` | `oligo_library --preset` | integrant | ordered oligo |
+|---|---|---|---|---|
+| Cas9 nuclease | `oligo` | `absolve-seq` | 32 nt | 85–99 nt |
+| prime editing | `prime-editing` | `absolve-seq-pe` | 39 nt | 89–102 nt |
+
+```bash
+crisprme.py extract-flanks --preset prime-editing --results Results/my_run   --reference Genomes/hg38 --pam-file PAMs/20bp-NRR-SpCas9.txt   --max-haplotypes 0 --out flanks/my_run
+
+python3 scripts/oligo_library.py --preset absolve-seq-pe   --flanks flanks/my_run.tsv --fasta flanks/my_run.fa   --ref-scores Results/my_run/*_integrated_results.tsv   --out my_pool.tsv --vendor-csv my_order.csv
+
+python3 scripts/oligo_library_check.py my_pool.tsv   --ref-scores Results/my_run/*_integrated_results.tsv
+```
+
+`--vendor-csv` writes the order itself — `Name,Sequence,Length_nt`, one row per member.
+The forward oligo is deliberately **not** in it: it is one universal primer for the whole
+pool, not one per member.
+
+Mismatch the presets and the build **refuses**, naming the window it was given and the
+one it wanted — a pool of 32-mers shipped as prime-editing oligos has no RT template to
+copy, and every member would be wrong by the same 7 nt.
+
+`oligo_library_check.py` **exits 1** when any required check fails. In prime-editing mode
+a `J2` failure is expected and not a defect: a longer window plus an insertion at the site
+can push an oligo past the 100 nt ceiling, so the check names the offenders and leaves the
+decision to you and your synthesis vendor.
+
+> In a conda or Docker install the scripts sit beside `crisprme.py` —
+> `/opt/conda/opt/crisprme/scripts/oligo_library.py` in the published image.
+
+> **Worked end to end, with real numbers:**
+> [docs/OLIGO_POOL_VIGNETTE.md](docs/OLIGO_POOL_VIGNETTE.md) — one SBDSP1 run, through
+> both windows, including what changes when you re-cut a panel that is already ordered.
 
 ## 3 Test
 
