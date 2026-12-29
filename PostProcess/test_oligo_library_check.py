@@ -315,6 +315,39 @@ class TestWhatNoBarcodeCanRemoveIsReportedNotRefused(CheckFixture):
         self.assertEqual(code, 0, text)
 
 
+class TestAnOverLongOligoIsNamed(CheckFixture):
+    """J2 printed only the range, "85-101 nt". A pool may ship a known over-length oligo
+    deliberately -- a prime-editing window plus an insertion at the site reaches 101 nt,
+    and the lab decided to keep it and ask its vendor -- so the check has to say WHICH
+    one. The maximum alone cannot be taken to a vendor."""
+
+    def _long(self, extra):
+        bad = list(self.GOOD)
+        bad[0] = (bad[0][0] + extra, bad[0][1])
+        return self._csv(bad)
+
+    def test_it_names_the_oligo_and_its_length(self):
+        code, text = self._run(self._long("GATTACAGATTACA"))     # +14 -> 104 nt
+        self.assertEqual(self.verdict(text, "J2"), "FAIL", text)
+        line = [l for l in text.splitlines() if l.split()[:1] == ["J2"]][0]
+        self.assertIn("m0", line, "J2 did not name the offender: " + line)
+        self.assertIn("104", line, "J2 did not give its length: " + line)
+        self.assertEqual(code, 1)
+
+    def test_a_pool_inside_the_limit_still_just_reports_the_range(self):
+        code, text = self._run(self._csv(self.GOOD))
+        self.assertEqual(self.verdict(text, "J2"), "PASS", text)
+        line = [l for l in text.splitlines() if l.split()[:1] == ["J2"]][0]
+        self.assertNotIn("at or over 100", line)
+        self.assertEqual(code, 0)
+
+    def test_exactly_100_is_over_the_line(self):
+        """'< 100 nt' -- 100 itself fails."""
+        pad = 100 - len(_oligo(*self.GOOD[0]))
+        code, text = self._run(self._long("A" * pad))
+        self.assertEqual(self.verdict(text, "J2"), "FAIL", text)
+
+
 class TestTwoMoleculesCannotShareAName(CheckFixture):
     """The name is the only handle the vendor, the plate map and the readout share. A
     delivered pool once had 219 members under 207 names; the builder refuses that now,

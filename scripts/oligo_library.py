@@ -112,6 +112,45 @@ PRESETS = {
         "gc_hi": 0.60,
         "max_homopolymer": 2,
     },
+    "absolve-seq-pe": {
+        # SAME ASSAY, LONGER INTEGRANT. Everything the molecule is made of -- the
+        # handles, the UMI, the 14 nt tBC, the forbidden sites, the Hamming floor -- is
+        # absolve-seq's, and is inherited below. The ONE number that differs is the
+        # integrant, because prime editing needs what the pegRNA's reverse transcriptase
+        # template copies, and that reaches further 3' of the PAM than any nuclease
+        # window does.
+        #
+        # van Bauer, 2026-12-29: the SBDS c.258+2T>C pegRNA has a 10 nt RTT homology arm,
+        # so the downstream flank is 13 -- the arm plus 3 nt of spare genomic sequence.
+        # 3 + 20 + 3 + 13 = 39, seven longer than the nuclease geometry's 32. The
+        # matching extract-flanks window is the `prime-editing` preset in
+        # PostProcess/flank_presets.conf; cut the flanks with that and build with this.
+        #
+        # THE ARM LENGTH IS THE pegRNA'S, NOT THE SITE'S, so 39 is this panel's number
+        # and not a universal one. A longer arm needs a longer window and a longer
+        # --integrant-length, and nothing here can check that for you.
+        #
+        # It also pushes the ordered oligo up by 7: a 39-mer gives 97 nt and a 43-mer --
+        # which an insertion at the site produces -- gives 101, past the 100 nt ceiling
+        # this pool's spec sets. oligo_library_check's J2 names any oligo over it rather
+        # than dropping or truncating it; that is a decision for the synthesis vendor.
+        "description": "ABSOLVE-seq for PRIME EDITING: Lin et al. 2024 "
+                       "(doi:10.1101/2024.07.24.605019) with a 13 nt downstream flank "
+                       "for the RTT homology arm (van Bauer, 2026-12-29)",
+        "integrant_length": 39,
+        "five_prime": "CTACACGACGCTCTTCCGATCT",
+        "umi_length": 16,
+        "forward_tail": "CCAACCTCATAGAACACTCATCC",
+        "reverse_head": "AGACGTGTGCTCTTCCGATCT",
+        "reverse_tail": "GGATGAGTGTTCTATGAGGTTGG",
+        "barcode_length": 14,
+        "avoid": {"BsmBI": "CGTCTC", "BsmBI_rc": "GAGACG",
+                  "PacI": "TTAATTAA", "AsiSI": "GCGATCGC"},
+        "min_distance": 5,
+        "gc_lo": 0.40,
+        "gc_hi": 0.60,
+        "max_homopolymer": 2,
+    },
     "generic": {
         "description": "no assay assumptions; supply the shape through the flags",
         "integrant_length": 0,
@@ -594,6 +633,24 @@ def _norm_variants(text):
     return ",".join(sorted(p.strip() for p in s.split(",") if p.strip()))
 
 
+def _site_key(chrom, start, strand, variants):
+    """What identifies a MOLECULE-OF-RECORD across two cuts of the same run.
+
+    An integrant is a sequence, and a sequence changes the moment the window does: widen
+    the downstream flank for a prime-editing RTT arm and every aligned integrant grows,
+    so a ledger keyed on the sequence matches nothing and every member draws a fresh
+    barcode -- orphaning whatever data the earlier order already produced.
+
+    The site and its variant set do not change with the window. They are therefore what a
+    barcode should follow. NOT candidate_id: a wider window can split one haplotype into
+    two, which renumbers hap1..hapN, so the name moves even where the molecule does not.
+    And a haplotype whose VARIANT SET differs genuinely is a different molecule and must
+    draw its own barcode -- which falls out of keying on the set rather than the name.
+    """
+    return (str(chrom or "").strip(), str(start or "").strip(),
+            str(strand or "").strip(), _norm_variants(variants))
+
+
 def load_scores(path):
     """``{(chrom, variant set): row}`` from a per-haplotype companion, or ``{}``."""
     if not path:
@@ -677,7 +734,7 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     # silently did not run is worse than none. One that does not spell it has nothing
     # to be judged by and is skipped -- see THE REFERENCE GATE below.
     ref_min = ref_min_score if ref_scores_path else None   # None == no table == no gate
-    reserved_ledger, reserved_barcodes = read_reserved(
+    reserved_ledger, reserved_barcodes, reserved_sites = read_reserved(
         reserve_paths, barcode_length, reverse_head, reverse_tail)
     if reserve_paths:
         say("oligo-library: %d barcode(s) reserved from %d already-ordered pool(s); "
@@ -1028,9 +1085,31 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     # under. Regenerating it would relabel a molecule already in a freezer and make the
     # two runs' reads impossible to pool -- the exact failure --reserve-barcodes exists
     # to prevent. Pinned members are settled first and never consume a fresh draw.
+    # TWO KEYS, SEQUENCE FIRST. The integrant is the stronger claim -- it is the same
+    # molecule, byte for byte -- so it wins where it matches. The site key catches the
+    # case the sequence key cannot: the SAME site and the SAME variant set, cut at a
+    # different window. Changing the downstream flank from 6 to 13 for a prime-editing
+    # RTT arm moves every aligned integrant, so without this every member would draw a
+    # new barcode and the earlier order's reads would map to nothing.
     ledger = reserved_ledger or {}
-    pinned = [ledger.get(r["integrant"]) for r in rows]
+    site_ledger = reserved_sites or {}
+    pinned, pinned_by = [], []
+    for r in rows:
+        bc = ledger.get(r["integrant"])
+        how = "sequence" if bc else None
+        if not bc and site_ledger and r.get("target_found") != "unaligned":
+            bc = site_ledger.get(_site_key(r.get("chrom"), r.get("target_start"),
+                                           r.get("target_strand"), r.get("variants")))
+            how = "site" if bc else None
+        pinned.append(bc)
+        pinned_by.append(how)
     adopted = sum(1 for p in pinned if p)
+    by_site = sum(1 for h in pinned_by if h == "site")
+    if by_site:
+        say("oligo-library: %d of those %d matched on their SITE and variant set rather "
+            "than on the sequence -- the same molecule cut at a different window. Their "
+            "integrant is NOT the one that was ordered; only the barcode carries over."
+            % (by_site, adopted))
     # A RESERVED POOL THAT ADOPTS NOTHING IS WORTH SAYING OUT LOUD. From a vendor order
     # the barcode is recovered BY POSITION, so a file whose tBC is not --barcode-length
     # (the paper's 9 against this lab's 14, say) slices into the target: the derived
@@ -1081,15 +1160,18 @@ def build(flanks, fasta, out_path, scores_path=None, roster_path=None,
     for i, bc in zip(fresh_ix, fresh):
         pinned[i] = bc
 
-    for row, bc, cid in zip(rows, pinned, _ids):
+    for row, bc, cid, how in zip(rows, pinned, _ids, pinned_by):
         row["candidate_id"] = cid
         row["barcode"] = bc
-        if ledger.get(row["integrant"]):
+        if how:
             # ON THE ROW, not only in the header's count. Which members are already in a
             # freezer is the one thing a lab needs per-molecule when deciding what to
             # synthesise, and a total at the top of the file cannot answer it.
             row["notes"] = ((row["notes"] + "; ") if row["notes"] != "-" else "") + \
-                "ALREADY-ORDERED: kept the barcode this molecule was ordered under"
+                ("ALREADY-ORDERED: kept the barcode this molecule was ordered under"
+                 if how == "sequence" else
+                 "ALREADY-ORDERED(by site): same site and variant set, cut at a "
+                 "different window -- the barcode carries over, the integrant does not")
         row["forward_oligo"] = "%s%s%s" % (five_prime, "N" * umi_length, forward_tail)
         row["reverse_oligo"] = "%s%s%s%s" % (reverse_head, _revcomp(row["integrant"]),
                                              bc, reverse_tail)
@@ -1174,6 +1256,7 @@ def read_reserved(paths, barcode_length, reverse_head, reverse_tail):
     record that does not is refused by name rather than silently mis-sliced.
     """
     ledger, seen = collections.OrderedDict(), {}
+    sites = collections.OrderedDict()
     for path in (paths or ()):
         with io.open(path, "r", encoding="utf-8", errors="replace") as fh:
             head = fh.read(8192)
@@ -1183,6 +1266,20 @@ def read_reserved(paths, barcode_length, reverse_head, reverse_tail):
                 bc, integ = (r.get("barcode") or "").strip(), (r.get("integrant") or "").strip()
                 if bc and integ:
                     pairs.append((r.get("candidate_id", "?"), integ.upper(), bc.upper()))
+                # THE SITE LEDGER IS OURS ALONE. It needs coordinates and a variant set,
+                # which only this tool's TSV carries -- a vendor Name,Sequence order has
+                # neither, so there is nothing to key on and nothing is guessed from it.
+                if bc and r.get("chrom") and (r.get("target_found") or "") != "unaligned":
+                    k = _site_key(r.get("chrom"), r.get("target_start"),
+                                  r.get("target_strand"), r.get("variants"))
+                    prev = sites.get(k)
+                    if prev is not None and prev != bc.upper():
+                        raise LibraryError(
+                            "--reserve-barcodes: %s carries barcode %s in one reserved "
+                            "pool and %s in another. One molecule cannot have two "
+                            "barcodes; resolve it before extending the order."
+                            % (r.get("candidate_id", "?"), prev, bc.upper()))
+                    sites[k] = bc.upper()
         else:
             if path.lower().endswith((".fa", ".fasta")):
                 raw = list(read_fasta(path).items())
@@ -1229,7 +1326,7 @@ def read_reserved(paths, barcode_length, reverse_head, reverse_tail):
                     "barcodes; resolve it before extending the order." % (name, prev, bc))
             ledger[integ] = bc
             seen[bc] = name
-    return ledger, set(seen)
+    return ledger, set(seen), sites
 
 
 def _check(rows, avoid, say, min_distance=None, reverse_head="", reverse_tail=""):

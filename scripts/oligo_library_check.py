@@ -366,8 +366,18 @@ def main(argv=None):
           "%d/%d exact%s" % (n - len(bad), n, "  e.g. " + bad[0] if bad else ""))
 
     ol = [len(p["oligo"]) for p in P]
-    R.add("J2", "Jiecong", "oligo length < 100 nt", max(ol) < 100,
-          "%d-%d nt" % (min(ol), max(ol)))
+    # NAME THE OFFENDERS. A range is not actionable: a pool may ship a known over-length
+    # oligo deliberately (a prime-editing window plus an insertion at the site reaches
+    # 101 nt) and the lab then has to tell its vendor WHICH one, not that the maximum
+    # was 101.
+    over = sorted(((len(p["oligo"]), p["name"]) for p in P if len(p["oligo"]) >= 100),
+                  reverse=True)
+    R.add("J2", "Jiecong", "oligo length < 100 nt", not over,
+          "%d-%d nt%s" % (min(ol), max(ol),
+                          "; %d at or over 100: %s" % (
+                              len(over),
+                              ", ".join("%s (%d nt)" % (nm, L) for L, nm in over[:4]))
+                          if over else ""))
 
     spans = [UMI_LEN + len(CONSTANT) + BC_LEN + len(p["target"]) for p in P]
     R.add("J3", "Jiecong", "R1 insert span fits PE150", max(spans) <= 150,

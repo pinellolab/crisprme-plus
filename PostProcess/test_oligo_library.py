@@ -1232,6 +1232,109 @@ class TestOnlyThePapersPresetClaimsThePapersGeometry(LibraryFixture):
         self.assertIn("did not use the paper's", text)
 
 
+class TestABarcodeFollowsTheMoleculeAcrossAWindowChange(LibraryFixture):
+    """The reserved ledger was keyed on the INTEGRANT, and an integrant is a sequence:
+    it changes the moment the window does. Widening the downstream flank from 6 to 13 nt
+    for a prime-editing RTT arm (van Bauer, 2026-12-29) grows every aligned integrant by
+    7, so a sequence-keyed ledger matches NOTHING and all 227 members draw fresh
+    barcodes -- orphaning whatever reads the earlier order already produced.
+
+    The site and its variant set survive the window change, so that is what a barcode
+    follows. Not candidate_id: a wider window can split one haplotype into two and
+    renumber hap1..hapN, moving the name where the molecule did not move.
+    """
+
+    WIDE = INTEGRANT + "GATTAC"          # the same site, cut 6 nt wider
+
+    def _ordered(self, rows_out):
+        """The v4-shaped reserved pool: this tool's own TSV, with coordinates."""
+        p = os.path.join(self.dir, "ordered.tsv")
+        cols = ["candidate_id", "allele", "barcode", "integrant", "integrant_length",
+                "reverse_oligo", "target_found", "is_control", "chrom", "target_start",
+                "target_strand", "variants"]
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(cols) + "\n")
+            for r in rows_out:
+                fh.write("\t".join(str(r.get(c, "-")) for c in cols) + "\n")
+        return p
+
+    def test_the_same_site_cut_wider_keeps_its_barcode(self):
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        ordered = self._ordered(first)
+
+        _res2, out2, msgs, _t2 = self._run(rows, {"a": self.WIDE},
+                                           reserve_paths=[ordered])
+        self.assertEqual(out2[0]["integrant"], self.WIDE, "the fixture must re-cut")
+        self.assertNotEqual(out2[0]["integrant"], first[0]["integrant"])
+        self.assertEqual(out2[0]["barcode"], first[0]["barcode"],
+                         "a molecule already in a freezer was relabelled by a re-cut")
+        self.assertIn("ALREADY-ORDERED(by site)", out2[0]["notes"])
+        self.assertTrue([m for m in msgs if "matched on their SITE" in m], msgs)
+
+    def test_a_different_variant_set_at_the_same_site_draws_a_new_barcode(self):
+        """A haplotype the wider window SPLIT is genuinely a different molecule."""
+        rows = [_flank(fid="a", hap="hap1", found="yes", variants="chr1_110_A_C")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        ordered = self._ordered(first)
+
+        split = [_flank(fid="a", hap="hap1", found="yes",
+                        variants="chr1_110_A_C,chr1_136_G_T")]
+        _res2, out2, _m2, _t2 = self._run(split, {"a": self.WIDE},
+                                          reserve_paths=[ordered])
+        self.assertNotEqual(out2[0]["barcode"], first[0]["barcode"],
+                            "a different variant set must not inherit a barcode")
+        self.assertNotIn("ALREADY-ORDERED", out2[0]["notes"])
+
+    def test_the_sequence_key_still_wins_where_it_matches(self):
+        """Same window: every member must match on the integrant, none on the site."""
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        _res2, out2, msgs, _t2 = self._run(rows, {"a": INTEGRANT},
+                                           reserve_paths=[self._ordered(first)])
+        self.assertEqual(out2[0]["barcode"], first[0]["barcode"])
+        self.assertIn("ALREADY-ORDERED:", out2[0]["notes"])
+        self.assertNotIn("by site", out2[0]["notes"])
+        self.assertFalse([m for m in msgs if "matched on their SITE" in m], msgs)
+
+    def test_a_vendor_order_offers_no_site_key_and_none_is_invented(self):
+        """A Name,Sequence CSV carries no coordinates and no variant set. The sequence
+        key still works from it; the site key must simply not exist, not be guessed."""
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        vendor = os.path.join(self.dir, "vendor.csv")
+        with io.open(vendor, "w", encoding="utf-8") as fh:
+            fh.write("Name,Sequence\n%s,%s\n"
+                     % (first[0]["candidate_id"], first[0]["reverse_oligo"]))
+        _res2, out2, _m2, _t2 = self._run(rows, {"a": self.WIDE},
+                                          reserve_paths=[vendor])
+        self.assertNotEqual(out2[0]["barcode"], first[0]["barcode"],
+                            "a site key was invented from a pool that has no sites")
+        self.assertNotIn("ALREADY-ORDERED", out2[0]["notes"])
+
+    def test_an_unaligned_target_never_matches_by_site(self):
+        """It has no coordinates -- chrom holds its id. Two different Caliper
+        nominations must not collide on an empty site key."""
+        rows = [_flank(fid="a", hap="hap1", found="yes")]
+        _res, first, _m, _t = self._run(rows, {"a": INTEGRANT})
+        ordered = self._ordered(first + [{
+            "candidate_id": "caliper_x", "allele": "unspecified",
+            "barcode": "ACGTACGTACGTAC", "integrant": "A" * 41,
+            "integrant_length": "41", "reverse_oligo": "-",
+            "target_found": "unaligned", "is_control": "-",
+            "chrom": "caliper_x", "target_start": "-", "target_strand": "-",
+            "variants": "-"}])
+        extras = os.path.join(self.dir, "x.csv")
+        with io.open(extras, "w", encoding="utf-8") as fh:
+            fh.write("id,sequence\ncaliper_y,%s\n" % ("C" * 41))
+        _res2, out2, _m2, _t2 = self._run(rows, {"a": self.WIDE},
+                                          reserve_paths=[ordered],
+                                          extra_targets_path=extras)
+        y = [r for r in out2 if r["candidate_id"] == "caliper_y"][0]
+        self.assertNotEqual(y["barcode"], "ACGTACGTACGTAC",
+                            "an unaligned target inherited another one's barcode")
+
+
 class TestTheOrderItself(LibraryFixture):
     """The .tsv is the record; what a vendor takes is two columns. Turning one into the
     other was the last step of the job and the only one left to the reader."""
