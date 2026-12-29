@@ -2976,6 +2976,31 @@ reported rather than refused. The corollary matters for
 what a tool tells a human: a site is the *genome's*, and undesignable, only when it lies
 **wholly inside** the integrant; one that straddles a junction is the design's.
 
+*The window is part of the design, and the two ends must agree.* A nuclease oligo needs
+only the context to read the cut -- 3 nt beyond the protospacer, 6 beyond the PAM, the
+32-mer of Lin et al. A **prime-editing** one must also hold what the pegRNA's reverse
+transcriptase template copies, which reaches further 3': 13 nt beyond the PAM for a 10 nt
+RTT homology arm plus 3 spare, a 39-mer (van Bauer, 2026-12-29). Each end is a named
+preset -- `extract-flanks --preset oligo|prime-editing`, `oligo_library --preset
+absolve-seq|absolve-seq-pe` -- and they are **paired**: the flanks file records the window
+it was cut at, and the builder refuses a length that window cannot have produced. The
+failure it prevents is silent and total, because when every member is short by the same
+amount no mixed-length warning fires. **The arm length is a property of the pegRNA, not of
+the site**, so 39 is one panel's number and not a universal one.
+
+*A barcode follows the molecule, not the sequence.* Re-cutting a panel at a different
+window changes every aligned integrant, so a ledger keyed on the sequence matches nothing
+and re-barcodes everything -- orphaning the reads the earlier order produced. The ledger
+is therefore keyed on the **site and its variant set**, which a window change does not
+alter, with the sequence tried first as the stronger claim. Not the candidate's name: a
+wider window can split one haplotype into two and renumber them, moving the name where
+the molecule did not. Measured on the SBDSP1 panel re-cut from 32 to 39 nt: 236 members
+became **275** (28 sites resolved into more haplotypes, 4 appeared at sites the earlier
+pool did not reach, none was lost), and **234 kept the barcode they were ordered under**
+-- 225 matched on their site, 9 on their sequence, and not one shared molecule moved. The
+site key needs coordinates, so it works only from this tool's own TSV; a vendor
+`Name,Sequence` order has none, and none is invented from it.
+
 Barcodes are a deterministic function of each candidate's identity, so two pools designed
 independently give the same molecule two different barcodes: measured on a real pair, 174
 integrants were in both pools and **none** shared a barcode, the closest cross-pool pair

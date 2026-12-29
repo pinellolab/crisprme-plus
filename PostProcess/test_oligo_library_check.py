@@ -369,6 +369,80 @@ class TestTwoMoleculesCannotShareAName(CheckFixture):
         self.assertEqual(code, 0)
 
 
+class TestTheCheckerAgreesWithTheBuilderAboutIdentity(CheckFixture):
+    """The builder carries a barcode across a re-cut on site + variant set; the checker
+    defined "the same molecule" as the same integrant SEQUENCE, which is exactly what a
+    re-cut changes. On the real 275-member prime-editing panel that read `X2a FAIL 225 of
+    236 reserved barcode(s) misused` while the builder's own transcript said 234 had been
+    carried over deliberately -- the two tools calling one pool right and wrong, with the
+    red one telling the lab to re-barcode and orphan its first run's reads.
+
+    X2c passed throughout, because `len(same) == len(both)` is also true of 0 == 0.
+    """
+
+    def _tsv(self, name, members, bc_of=None, chrom="chr1", start=100):
+        """This tool's own TSV -- the only form that carries coordinates."""
+        p = os.path.join(self.dir, name)
+        cols = ["candidate_id", "allele", "barcode", "integrant", "integrant_length",
+                "reverse_oligo", "target_found", "is_control", "chrom", "target_start",
+                "target_strand", "variants"]
+        with io.open(p, "w", encoding="utf-8") as fh:
+            fh.write("\t".join(cols) + "\n")
+            for i, (t, b) in enumerate(members):
+                b = (bc_of or {}).get(i, b)
+                fh.write("\t".join(["m%d" % i, "alternative", b, t, str(len(t)),
+                                     _oligo(t, b), "yes", "-", chrom,
+                                     str(start + i), "+",
+                                     "%s_%d_A_C" % (chrom, start + 10 + i)]) + "\n")
+        return p
+
+    def test_a_re_cut_pool_that_kept_its_barcodes_passes(self):
+        """Same sites, same variants, wider integrants, same barcodes -- which is what a
+        correct re-cut looks like."""
+        ordered = self._tsv("ordered.tsv", self.GOOD)
+        wider = [(t + "GATTACA", b) for t, b in self.GOOD]      # +7, as 6 -> 13 does
+        recut = self._tsv("recut.tsv", wider)
+        code, text = self._run(recut, "--reserved", ordered)
+        self.assertEqual(self.verdict(text, "X2a"), "PASS", text)
+        self.assertEqual(self.verdict(text, "X2c"), "PASS", text)
+        line = [l for l in text.splitlines() if l.split()[:1] == ["X2c"]][0]
+        self.assertIn("by site", line, "it must say how it matched: " + line)
+        self.assertIn("3 molecule(s) in both pools", line)
+        # not `code == 0`: this synthetic pool has no on-target, so D10 fails and sets
+        # the exit status. What this class is about is the X2 verdicts above.
+        self.assertNotIn("X2", [l.split()[0] for l in text.splitlines()
+                                if "FAIL" in l and l.split()])
+
+    def test_a_re_cut_that_LOST_a_barcode_still_fails(self):
+        """The check must not have been softened into uselessness."""
+        ordered = self._tsv("ordered.tsv", self.GOOD)
+        wider = [(t + "GATTACA", b) for t, b in self.GOOD]
+        recut = self._tsv("recut.tsv", wider, bc_of={0: "TTTGCGCATCAGAA"})
+        code, text = self._run(recut, "--reserved", ordered)
+        self.assertEqual(self.verdict(text, "X2c"), "FAIL", text)
+        self.assertEqual(code, 1)
+
+    def test_a_reserved_pool_that_matches_nothing_no_longer_passes_vacuously(self):
+        """0 == 0 used to be a PASS -- the very failure --reserve-barcodes prevents."""
+        ordered = self._tsv("ordered.tsv", self.GOOD)
+        other = [("TTGAAAACCCCGGGGTTTTAAAATGGCATTAG", "TCGTGTATAGCAGT")]
+        code, text = self._run(self._tsv("other.tsv", other, chrom="chr9", start=900),
+                               "--reserved", ordered)
+        self.assertEqual(self.verdict(text, "X2c"), "FAIL", text)
+        line = [l for l in text.splitlines() if l.split()[:1] == ["X2c"]][0]
+        self.assertIn("NONE of the", line)
+        self.assertIn("vendor order", line, "it must name the likely cause: " + line)
+
+    def test_a_vendor_order_reserved_across_a_re_cut_says_why_it_matched_nothing(self):
+        """A Name,Sequence CSV carries no coordinates, so site matching is impossible
+        from it -- the user needs telling that, not left to guess."""
+        ordered = self._csv(self.GOOD, "ordered.csv")
+        wider = [(t + "GATTACA", b) for t, b in self.GOOD]
+        code, text = self._run(self._tsv("recut.tsv", wider), "--reserved", ordered)
+        self.assertEqual(self.verdict(text, "X2c"), "FAIL", text)
+        self.assertIn("carries no coordinates", text)
+
+
 class TestWhatAPoolMustNotGetAwayWith(CheckFixture):
     """Constructed defects the checker did NOT claim to catch, each one a thing a lab
     would act on. A pool from another tool is exactly what this script exists to audit,

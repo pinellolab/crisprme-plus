@@ -41,7 +41,10 @@ import oligo_library as al  # noqa: E402
 
 FLANK_COLS = ["row_id", "rank", "guide", "chrom", "target_start", "target_end",
               "target_strand", "haplotype", "fasta_id", "target_found",
-              "n_carriers", "carriers", "variants", "notes"]
+              "n_carriers", "carriers", "variants", "notes",
+              # extract-flanks records the window it cut at; the builder checks it
+              # against the length its preset declares (TestTheWindowMustMatch).
+              "window_spec", "pad_upstream", "pad_downstream"]
 
 # 32 nt: 3 + 20 + 3 + 6, the paper's integrant
 INTEGRANT = "ACG" + "AAAACCCCGGGGTTTTAAAA" + "TGG" + "GATTAC"
@@ -49,7 +52,8 @@ INTEGRANT = "ACG" + "AAAACCCCGGGGTTTTAAAA" + "TGG" + "GATTAC"
 
 def _flank(fid="r1_hap1", chrom="chr1", start="100", found="yes",
            hap="hap1", variants="chr1_110_A_C", carriers="NA00001:0"):
-    return {"row_id": "1", "rank": "1", "guide": "AAAACCCCGGGGTTTTAAAANNN",
+    return {"window_spec": "up3+down6", "pad_upstream": "3", "pad_downstream": "6",
+            "row_id": "1", "rank": "1", "guide": "AAAACCCCGGGGTTTTAAAANNN",
             "chrom": chrom, "target_start": start, "target_end": str(int(start) + 22),
             "target_strand": "+", "haplotype": hap, "fasta_id": fid,
             "target_found": found, "n_carriers": "1", "carriers": carriers,
@@ -536,9 +540,17 @@ class TestTheToolIsAssayAgnostic(LibraryFixture):
         self.assertEqual(r["reverse_oligo"], al._revcomp(INTEGRANT) + r["barcode"])
 
     def test_a_longer_window_is_a_wider_flanks_run_not_a_new_tool(self):
-        """An assay wanting more context re-cuts extract-flanks; this accepts it."""
+        """An assay wanting more context re-cuts extract-flanks; this accepts it.
+
+        The flanks row must SAY it was cut wider -- the builder checks the recorded
+        window against the length asked for (TestTheWindowMustMatchTheGeometryAsked),
+        so a wider --integrant-length over an unchanged 3/6 window is now refused,
+        which is the whole point of that guard."""
         long_seq = "TTTT" + INTEGRANT + "AAAA"
-        _res, body, _m, _t = self._run([_flank()], {"r1_hap1": long_seq},
+        wide = _flank()
+        wide["window_spec"], wide["pad_upstream"], wide["pad_downstream"] = \
+            "up7+down10", "7", "10"          # 7 + 23 + 10 = 40 = len(long_seq)
+        _res, body, _m, _t = self._run([wide], {"r1_hap1": long_seq},
                                        integrant_length=len(long_seq))
         self.assertEqual(body[0]["integrant"], long_seq)
         self.assertEqual(body[0]["integrant_length"], str(len(long_seq)))
@@ -1227,9 +1239,11 @@ class TestOnlyThePapersPresetClaimsThePapersGeometry(LibraryFixture):
         self.assertNotIn("integrant is 0 nt", text)
 
     def test_another_length_says_it_is_not_the_papers(self):
-        _res, _out, _m, text = self._run([_flank()], {"r1_hap1": INTEGRANT},
+        r = _flank()
+        r["window_spec"], r["pad_downstream"] = "up3+down10", "10"   # 3 + 23 + 10 = 36
+        _res, _out, _m, text = self._run([r], {"r1_hap1": INTEGRANT},
                                          integrant_length=32 + 4)
-        self.assertIn("did not use the paper's", text)
+        self.assertIn("declared its own", text)
 
 
 class TestABarcodeFollowsTheMoleculeAcrossAWindowChange(LibraryFixture):
@@ -1333,6 +1347,67 @@ class TestABarcodeFollowsTheMoleculeAcrossAWindowChange(LibraryFixture):
         y = [r for r in out2 if r["candidate_id"] == "caliper_y"][0]
         self.assertNotEqual(y["barcode"], "ACGTACGTACGTAC",
                             "an unaligned target inherited another one's barcode")
+
+
+class TestTheWindowMustMatchTheGeometryAsked(LibraryFixture):
+    """extract-flanks records the window it cut at -- window_spec, pad_upstream,
+    pad_downstream -- and nothing read any of them.
+
+    So nuclease flanks (3/6) handed to the prime-editing preset (which wants 3/13) built
+    a pool of 32-mers, shipped it under a header promising a 13 nt RTT homology arm, and
+    explained every off-nominal member with "an indel or a bulge MOVES the target span,
+    so this is the genome, not an error". That is true of a scattering and false of a
+    wholesale mismatch -- and the wholesale case is the quietest, because when every
+    member is wrong by the same amount the mixed-length WARNING never fires either.
+
+    It refuses now: the output is oligos a lab orders, and there is no reading under
+    which every member being 7 nt short is what was meant.
+    """
+
+    def _at(self, up, down, fid="r1_hap1"):
+        r = _flank(fid=fid)
+        r["window_spec"] = "up%s+down%s" % (up, down)
+        r["pad_upstream"], r["pad_downstream"] = str(up), str(down)
+        return r
+
+    def test_nuclease_flanks_with_the_prime_editing_preset_are_refused(self):
+        with self.assertRaises(al.LibraryError) as cm:
+            self._run([self._at(3, 6)], {"r1_hap1": INTEGRANT},
+                      preset_name="absolve-seq-pe", integrant_length=39)
+        msg = str(cm.exception)
+        self.assertIn("up3+down6", msg, "it must name the window it was given")
+        self.assertIn("13 nt beyond the PAM", msg, "and the one it wanted")
+        self.assertIn("7 nt off", msg, "and by how much")
+        self.assertIn("prime-editing", msg, "and how to fix it")
+
+    def test_the_other_direction_is_refused_too(self):
+        """Prime-editing flanks into the nuclease preset is the same mistake."""
+        with self.assertRaises(al.LibraryError) as cm:
+            self._run([self._at(3, 13)], {"r1_hap1": INTEGRANT + "GATTACA"},
+                      preset_name="absolve-seq", integrant_length=32)
+        self.assertIn("up3+down13", str(cm.exception))
+
+    def test_a_matching_window_builds(self):
+        for up, down, length, seq in ((3, 6, 32, INTEGRANT),
+                                      (3, 13, 39, INTEGRANT + "GATTACA")):
+            with self.subTest(window="up%d+down%d" % (up, down)):
+                _res, out, _m, _t = self._run([self._at(up, down)], {"r1_hap1": seq},
+                                              integrant_length=length)
+                self.assertEqual(len(out), 1)
+
+    def test_a_flanks_file_that_records_no_window_is_not_refused(self):
+        """An older flanks file has no window columns. Silence is not a mismatch."""
+        r = _flank()
+        r["window_spec"] = r["pad_upstream"] = r["pad_downstream"] = ""
+        _res, out, _m, _t = self._run([r], {"r1_hap1": INTEGRANT},
+                                      preset_name="absolve-seq-pe", integrant_length=39)
+        self.assertEqual(len(out), 1)
+
+    def test_the_escape_hatch_the_message_names_actually_works(self):
+        """It says "or pass --integrant-length 32 to build at the window you have"."""
+        _res, out, _m, _t = self._run([self._at(3, 6)], {"r1_hap1": INTEGRANT},
+                                      preset_name="absolve-seq-pe", integrant_length=32)
+        self.assertEqual(len(out), 1)
 
 
 class TestTheOrderItself(LibraryFixture):

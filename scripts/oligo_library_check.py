@@ -217,7 +217,11 @@ def ref_lookup(tbl, chrom, start):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("panel")
+    ap.add_argument("panel", metavar="POOL",
+                    help="the pool to audit: this tool's own .tsv (every check runs), "
+                         "or a vendor order -- Name,Sequence CSV or FASTA -- in the "
+                         "assay's geometry, where the checks that need CRISPRme columns "
+                         "are skipped rather than passed")
     ap.add_argument("--ref-scores", default=None,
                     help="integrated_results.tsv (or an extract of it) carrying the "
                          "REFERENCE alignment's CRISPR-Bulge score, for check D9")
@@ -473,27 +477,66 @@ def main(argv=None):
         # carry the barcode it was ordered under -- that is the point. What must not
         # happen is a reserved barcode landing on a DIFFERENT molecule, or a genuinely
         # new barcode sitting too close to a reserved one.
+        # WHAT COUNTS AS "THE SAME MOLECULE" MUST MATCH THE BUILDER'S ANSWER. It used to
+        # be the integrant alone -- a sequence -- and a sequence is exactly what a re-cut
+        # changes: widen the window for a prime-editing RTT arm and every aligned
+        # integrant grows. The builder carries a barcode across that on site + variant
+        # set, so against a correctly re-cut pool this read 225 of 236 reserved barcodes
+        # as MISUSED while the builder's own transcript said 234 had been carried over on
+        # purpose -- the two tools calling the same pool right and wrong, with the red one
+        # telling the lab to re-barcode and orphan its first run's reads.
+        #
+        # So: the sequence first, the site second, the same order and the same key the
+        # builder uses. The site key needs coordinates, so it exists only where BOTH
+        # pools are this tool's TSV; a vendor order carries none and none is invented.
+        def _site(p):
+            r = p.get("row") or {}
+            if not r.get("chrom") or r.get("target_found") == "unaligned":
+                return None
+            v = ",".join(sorted(x.strip() for x in (r.get("variants") or "").split(",")
+                                if x.strip() and x.strip() != "-"))
+            return (r["chrom"], r.get("target_start", ""), r.get("target_strand", ""), v)
+
         byseq = {p["target"]: p["barcode_rev"] for p in Q}
-        bybc = {p["barcode_rev"]: p["target"] for p in Q}
+        bysite = {k: p["barcode_rev"] for p in Q for k in (_site(p),) if k}
+
+        def reserved_bc(p):
+            """The barcode this member was ordered under, by either key, or None."""
+            if p["target"] in byseq:
+                return byseq[p["target"]]
+            k = _site(p)
+            return bysite.get(k) if k else None
+
+        bybc = {p["barcode_rev"]: p for p in Q}
         misused = [p["name"] for p in P
-                   if p["barcode_rev"] in bybc and bybc[p["barcode_rev"]] != p["target"]]
+                   if p["barcode_rev"] in bybc
+                   and reserved_bc(p) != p["barcode_rev"]]
         R.add("X2a", "ours", "no reserved barcode landed on a different molecule",
               not misused, "%d of %d reserved barcode(s) misused%s"
               % (len(misused), len(bybc), "  " + str(misused[:3]) if misused else ""))
-        fresh = [p for p in P if p["target"] not in byseq]
+        fresh = [p for p in P if reserved_bc(p) is None]
         cross = min((ham(p["barcode_rev"], b) for p in fresh for b in bybc),
                     default=BC_LEN)
         R.add("X2b", "ours",
               "new barcodes stay >= %d from every reserved one" % MIN_HAM,
               cross >= MIN_HAM,
               "%d new member(s); closest to a reserved barcode is %d" % (len(fresh), cross))
-        both = [p["name"] for p in P if p["target"] in byseq]
-        same = [p["name"] for p in P
-                if p["target"] in byseq and p["barcode_rev"] == byseq[p["target"]]]
+        both = [p["name"] for p in P if reserved_bc(p) is not None]
+        same = [p["name"] for p in P if reserved_bc(p) == p["barcode_rev"]]
+        byseq_n = sum(1 for p in P if p["target"] in byseq)
+        # NOT VACUOUS. `len(same) == len(both)` is also true of 0 == 0, so a ledger that
+        # matched NOTHING passed this check -- which is the failure --reserve-barcodes
+        # exists to prevent, scoring a PASS. A reserved pool was supplied; if not one
+        # molecule in it is here, say so.
         R.add("X2c", "ours", "returning molecules keep their ordered barcode",
-              len(same) == len(both),
-              "%d integrant(s) in both pools, %d keep the ordered barcode"
-              % (len(both), len(same)))
+              bool(both) and len(same) == len(both),
+              "%d molecule(s) in both pools (%d by sequence, %d by site), %d keep the "
+              "ordered barcode%s"
+              % (len(both), byseq_n, len(both) - byseq_n, len(same),
+                 "  -- NONE of the %d reserved molecule(s) is in this pool: either it is "
+                 "a different panel, or you reserved from a vendor order across a re-cut, "
+                 "which carries no coordinates and so cannot match by site" % len(Q)
+                 if not both else ""))
         allbc = bcs + [b for b in bybc if b not in set(bcs)]
         comb = min((ham(a, b) for a, b in itertools.combinations(allbc, 2)),
                    default=BC_LEN)
